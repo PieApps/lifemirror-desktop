@@ -1151,13 +1151,59 @@ impl DbState {
                 confidence REAL NOT NULL DEFAULT 1.0,
                 embedding_id INTEGER,
                 status TEXT NOT NULL DEFAULT 'raw',
-                timestamp TEXT NOT NULL
+                timestamp TEXT NOT NULL,
+                embed_attempts INTEGER NOT NULL DEFAULT 0,
+                next_retry_at INTEGER NULL,
+                last_error TEXT NULL
             );",
             [],
         )?;
+
+        // Idempotent migration for existing databases (checks PRAGMA table_info first; SQLCipher-safe)
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(memory_nodes);")?;
+            let existing_cols: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .collect();
+            if !existing_cols.iter().any(|c| c == "embed_attempts") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN embed_attempts INTEGER NOT NULL DEFAULT 0;",
+                    [],
+                )?;
+            }
+            if !existing_cols.iter().any(|c| c == "next_retry_at") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN next_retry_at INTEGER NULL;",
+                    [],
+                )?;
+            }
+            if !existing_cols.iter().any(|c| c == "last_error") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN last_error TEXT NULL;",
+                    [],
+                )?;
+            }
+        }
         
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_memory_nodes_timestamp ON memory_nodes (timestamp);",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_nodes_status_retry ON memory_nodes (status, next_retry_at);",
+            [],
+        )?;
+
+        // One-time idempotent repair for poisoned placeholder summaries from earlier versions
+        conn.execute(
+            "UPDATE memory_nodes
+             SET summary = NULL,
+                 status = 'processed',
+                 embed_attempts = 0,
+                 next_retry_at = NULL,
+                 last_error = NULL
+             WHERE summary = 'Could not generate summary.';",
             [],
         )?;
 
@@ -1303,6 +1349,20 @@ impl DbState {
             |row| row.get(0),
         );
         Ok(val.unwrap_or_else(|_| "false".to_string()))
+    }
+
+    /// Returns `Some(trimmed)` if the setting exists and is not empty, `"false"`, or `"disabled"`.
+    pub fn get_setting_opt(&self, key: &str) -> Option<String> {
+        let raw = self.get_setting(key).ok()?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("disabled")
+        {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
     }
 
     pub fn get_ai_provider_mode(&self) -> AiProviderMode {
@@ -1494,6 +1554,29 @@ impl DbState {
         Ok(entries)
     }
 
+    pub fn get_journal_entries_for_range(&self, start_date: &str, end_date: &str) -> Result<Vec<JournalEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, timestamp, notes
+             FROM journal_entries
+             WHERE date(timestamp, 'localtime') >= ?1 AND date(timestamp, 'localtime') <= ?2
+             ORDER BY timestamp ASC",
+        )?;
+        let entry_iter = stmt.query_map(params![start_date, end_date], |row| {
+            Ok(JournalEntry {
+                id: Some(row.get(0)?),
+                timestamp: row.get(1)?,
+                notes: row.get(2)?,
+            })
+        })?;
+
+        let mut entries = Vec::new();
+        for entry in entry_iter {
+            entries.push(entry?);
+        }
+        Ok(entries)
+    }
+
     pub fn get_journal_entries_for_day(&self, date: &str) -> Result<Vec<JournalEntry>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -1550,7 +1633,7 @@ impl DbState {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE memory_nodes 
-             SET embedding_id = ?1, status = ?2 
+             SET embedding_id = ?1, status = ?2, embed_attempts = 0, next_retry_at = NULL, last_error = NULL
              WHERE id = ?3"
         )?;
         stmt.execute(params![embedding_id, status, node_id])?;
@@ -1700,6 +1783,8 @@ impl DbState {
         Ok(events)
     }
 
+    pub const MAX_STAGE_ATTEMPTS: i64 = 6;
+
     pub fn get_nodes_by_status(&self, status: &str, limit: i64) -> Result<Vec<MemoryNode>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -1731,6 +1816,129 @@ impl DbState {
             nodes.push(n?);
         }
         Ok(nodes)
+    }
+
+    /// Batch selection for background AI stages (entity, summary, embed).
+    /// Excludes nodes in backoff (`next_retry_at > now_ts`) or past `max_attempts`,
+    /// and orders never-failed nodes (`embed_attempts = 0`) ahead of previously failing ones.
+    pub fn get_nodes_for_stage(
+        &self,
+        status: &str,
+        limit: i64,
+        now_ts: i64,
+        max_attempts: i64,
+    ) -> Result<Vec<MemoryNode>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp
+             FROM memory_nodes
+             WHERE status = ?1
+               AND embed_attempts < ?2
+               AND (next_retry_at IS NULL OR next_retry_at <= ?3)
+             ORDER BY embed_attempts ASC, timestamp DESC
+             LIMIT ?4"
+        )?;
+
+        let iter = stmt.query_map(params![status, max_attempts, now_ts, limit], |row| {
+            Ok(MemoryNode {
+                id: Some(row.get(0)?),
+                title: row.get(1)?,
+                summary: row.get(2)?,
+                node_type: row.get(3)?,
+                importance_score: row.get(4)?,
+                confidence: row.get(5)?,
+                embedding_id: row.get(6)?,
+                status: row.get(7)?,
+                timestamp: row.get(8)?,
+                activities: None,
+                sub_events: None,
+            })
+        })?;
+
+        let mut nodes = Vec::new();
+        for n in iter {
+            nodes.push(n?);
+        }
+        Ok(nodes)
+    }
+
+    /// Atomically records a stage failure in a single UPDATE statement.
+    /// Exponential backoff: min(60 * 2^attempts, 6h) + jitter.
+    /// Connection/offline errors (`increment_attempts = false`) apply backoff without burning the cap.
+    /// When entity stage hits cap (`failed_status == "processed"`), resets attempts and advances to
+    /// `'processed'` so summarization & embedding are never blocked.
+    pub fn record_node_stage_failure(
+        &self,
+        node_id: i64,
+        failed_status: &str,
+        err_msg: &str,
+        increment_attempts: bool,
+        now_ts: i64,
+        jitter_secs: i64,
+        max_attempts: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let inc_flag: i64 = if increment_attempts { 1 } else { 0 };
+        let safe_jitter = jitter_secs.max(0);
+        conn.execute(
+            "UPDATE memory_nodes
+             SET
+                 embed_attempts = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 AND ?5 = 'processed' THEN 0
+                     WHEN ?1 = 1 THEN embed_attempts + 1
+                     ELSE embed_attempts
+                 END,
+                 next_retry_at = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 THEN NULL
+                     WHEN ?1 = 1 THEN ?3 + MIN(60 * (1 << MIN(embed_attempts + 1, 10)), 21600) + ?4
+                     ELSE ?3 + 60 + ?4
+                 END,
+                 status = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 THEN ?5
+                     ELSE status
+                 END,
+                 last_error = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 AND ?5 = 'processed' THEN NULL
+                     ELSE ?6
+                 END
+             WHERE id = ?7",
+            params![inc_flag, max_attempts, now_ts, safe_jitter, failed_status, err_msg, node_id],
+        )?;
+        Ok(())
+    }
+
+    /// Resets failure/backoff state for all failed or backed-off memory nodes (recovery path
+    /// when provider/model settings change or user triggers an explicit retry).
+    pub fn reset_failed_memory_nodes(&self) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.execute(
+            "UPDATE memory_nodes
+             SET embed_attempts = 0,
+                 next_retry_at = NULL,
+                 last_error = NULL,
+                 status = CASE status
+                     WHEN 'entity_failed' THEN 'raw'
+                     WHEN 'summary_failed' THEN 'processed'
+                     WHEN 'embed_failed' THEN 'summarized'
+                     ELSE status
+                 END
+             WHERE embed_attempts > 0
+                OR next_retry_at IS NOT NULL
+                OR last_error IS NOT NULL
+                OR status IN ('entity_failed', 'summary_failed', 'embed_failed')",
+            [],
+        )?;
+        Ok(updated)
+    }
+
+    pub fn has_embedded_nodes(&self) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_nodes WHERE embedding_id IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
     }
 
     pub fn run_daily_rollup(&self) -> Result<()> {
@@ -3770,6 +3978,373 @@ mod tests {
 
         db.set_setting("ai_processing_mode", "continuous").unwrap();
         assert_eq!(db.get_ai_processing_mode(), AiProcessingMode::Continuous);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_memory_nodes_migration_idempotent_on_populated_db() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_mig_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("mig.db");
+        let key = "mig_test_key_123456";
+
+        // Pre-populate an older DB without embed_attempts / next_retry_at / last_error
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "key", key).unwrap();
+            conn.execute(
+                "CREATE TABLE memory_nodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    summary TEXT,
+                    node_type TEXT NOT NULL,
+                    importance_score REAL NOT NULL DEFAULT 0.0,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    embedding_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'raw',
+                    timestamp TEXT NOT NULL
+                );",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp)
+                 VALUES ('Legacy Session', 'Old work', 'session', 'summarized', '2026-11-01T10:00:00Z');",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Run migration twice cleanly
+        let db1 = DbState::new_with_key(&db_path, key).unwrap();
+        drop(db1);
+        let db2 = DbState::new_with_key(&db_path, key).unwrap();
+
+        let conn = db2.conn.lock().unwrap();
+        let mut stmt = conn.prepare("PRAGMA table_info(memory_nodes);").unwrap();
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(cols.contains(&"embed_attempts".to_string()));
+        assert!(cols.contains(&"next_retry_at".to_string()));
+        assert!(cols.contains(&"last_error".to_string()));
+
+        let (attempts, next_retry, title): (i64, Option<i64>, String) = conn
+            .query_row(
+                "SELECT embed_attempts, next_retry_at, title FROM memory_nodes WHERE id = 1;",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Legacy Session");
+        assert_eq!(attempts, 0);
+        assert_eq!(next_retry, None);
+
+        let idx_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_memory_nodes_status_retry';",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx_count, 1);
+
+        drop(stmt);
+        drop(conn);
+        drop(db2);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage_retry_backoff_cap_and_ordering() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_backoff_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("backoff.db");
+        let db = DbState::new_with_key(&db_path, "backoff_key_123").unwrap();
+
+        let n_failing = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Failing Node".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T09:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        let n_fresh_old = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Fresh Old".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T08:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        let n_fresh_new = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Fresh New".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T10:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        // Failure #1 at t=1000 -> 60 * 2^1 = 120s -> next_retry_at = 1120
+        db.record_node_stage_failure(n_failing, "embed_failed", "bad payload", true, 1000, 0, 6)
+            .unwrap();
+
+        // At t=1050: failing node is in backoff; only fresh nodes returned (newest first)
+        let batch = db.get_nodes_for_stage("summarized", 10, 1050, 6).unwrap();
+        let ids: Vec<i64> = batch.iter().filter_map(|n| n.id).collect();
+        assert_eq!(ids, vec![n_fresh_new, n_fresh_old]);
+
+        // At t=1120: failing node is eligible again, but ordered AFTER never-failed nodes
+        let batch = db.get_nodes_for_stage("summarized", 10, 1120, 6).unwrap();
+        let ids: Vec<i64> = batch.iter().filter_map(|n| n.id).collect();
+        assert_eq!(ids, vec![n_fresh_new, n_fresh_old, n_failing]);
+
+        // Failures #2..#5: 240s, 480s, 960s, 1920s
+        let mut t = 1120;
+        for expected_delay in [240, 480, 960, 1920] {
+            db.record_node_stage_failure(n_failing, "embed_failed", "bad payload", true, t, 0, 6)
+                .unwrap();
+            let next_retry: Option<i64> = db
+                .conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT next_retry_at FROM memory_nodes WHERE id = ?1",
+                    params![n_failing],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(next_retry, Some(t + expected_delay));
+            t += expected_delay;
+        }
+
+        // Failure #6 hits MAX_ATTEMPTS=6 -> flips status to embed_failed and excludes from queue
+        db.record_node_stage_failure(n_failing, "embed_failed", "http_400:rejected", true, t, 0, 6)
+            .unwrap();
+        let (status, attempts, next_retry): (String, i64, Option<i64>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at FROM memory_nodes WHERE id = ?1",
+                params![n_failing],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "embed_failed");
+        assert_eq!(attempts, 6);
+        assert_eq!(next_retry, None);
+
+        let batch = db.get_nodes_for_stage("summarized", 10, t + 99999, 6).unwrap();
+        assert!(!batch.iter().any(|n| n.id == Some(n_failing)));
+
+        // Recovery path resets embed_failed -> summarized with 0 attempts
+        let reset_n = db.reset_failed_memory_nodes().unwrap();
+        assert_eq!(reset_n, 1);
+        let batch = db.get_nodes_for_stage("summarized", 10, t + 99999, 6).unwrap();
+        assert!(batch.iter().any(|n| n.id == Some(n_failing)));
+
+        // Entity-stage cap must NOT block the node: advances to 'processed' with 0 attempts
+        let n_entity = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Entity Cap Node".into(),
+                summary: None,
+                node_type: "session".into(),
+                importance_score: 0.0,
+                confidence: 1.0,
+                embedding_id: None,
+                status: "raw".into(),
+                timestamp: "2026-11-30T11:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+        let mut et = 2000;
+        for _ in 0..6 {
+            db.record_node_stage_failure(n_entity, "processed", "api_error", true, et, 0, 6)
+                .unwrap();
+            et += 4000;
+        }
+        let (e_status, e_attempts, e_next, e_err): (String, i64, Option<i64>, Option<String>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at, last_error FROM memory_nodes WHERE id = ?1",
+                params![n_entity],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(e_status, "processed", "Entity cap must advance node to processed");
+        assert_eq!(e_attempts, 0, "Advancing to processed must reset attempts for summary stage");
+        assert_eq!(e_next, None);
+        assert_eq!(e_err, None);
+        let processed_batch = db.get_nodes_for_stage("processed", 10, et, 6).unwrap();
+        assert!(processed_batch.iter().any(|n| n.id == Some(n_entity)));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_repair_placeholder_summaries_migration_idempotent() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_repair_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("repair.db");
+        let key = "repair_test_key_123";
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "key", key).unwrap();
+            conn.execute(
+                "CREATE TABLE memory_nodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    summary TEXT,
+                    node_type TEXT NOT NULL,
+                    importance_score REAL NOT NULL DEFAULT 0.0,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    embedding_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'raw',
+                    timestamp TEXT NOT NULL,
+                    embed_attempts INTEGER NOT NULL DEFAULT 0,
+                    next_retry_at INTEGER NULL,
+                    last_error TEXT NULL
+                );",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp, embed_attempts, next_retry_at, last_error)
+                 VALUES ('Poisoned', 'Could not generate summary.', 'session', 'summarized', '2026-11-29T10:00:00Z', 3, 99999, 'err');",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp)
+                 VALUES ('Healthy', 'Built feature X.', 'session', 'summarized', '2026-11-29T11:00:00Z');",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Run init_tables twice
+        let db1 = DbState::new_with_key(&db_path, key).unwrap();
+        drop(db1);
+        let db2 = DbState::new_with_key(&db_path, key).unwrap();
+
+        let conn = db2.conn.lock().unwrap();
+        let (p_sum, p_status, p_att, p_next, p_err): (Option<String>, String, i64, Option<i64>, Option<String>) = conn
+            .query_row(
+                "SELECT summary, status, embed_attempts, next_retry_at, last_error FROM memory_nodes WHERE title = 'Poisoned';",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(p_sum, None);
+        assert_eq!(p_status, "processed");
+        assert_eq!(p_att, 0);
+        assert_eq!(p_next, None);
+        assert_eq!(p_err, None);
+
+        let (h_sum, h_status): (Option<String>, String) = conn
+            .query_row(
+                "SELECT summary, status FROM memory_nodes WHERE title = 'Healthy';",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(h_sum.as_deref(), Some("Built feature X."));
+        assert_eq!(h_status, "summarized");
+
+        drop(conn);
+        drop(db2);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_offline_error_does_not_increment_cap() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_offline_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("offline.db");
+        let db = DbState::new_with_key(&db_path, "offline_key_123").unwrap();
+
+        let node_id = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Offline Node".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T09:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        // 10 offline errors must NEVER increment embed_attempts or flip to embed_failed
+        for i in 0..10 {
+            let now = 1000 + i * 100;
+            db.record_node_stage_failure(node_id, "embed_failed", "connection refused", false, now, 0, 6)
+                .unwrap();
+        }
+
+        let (status, attempts, next_retry): (String, i64, Option<i64>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at FROM memory_nodes WHERE id = ?1",
+                params![node_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "summarized");
+        assert_eq!(attempts, 0);
+        assert_eq!(next_retry, Some(1000 + 9 * 100 + 60));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

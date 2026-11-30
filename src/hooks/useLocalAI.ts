@@ -66,6 +66,9 @@ export function useLocalAI({
   const [volatileChatHistory, setVolatileChatHistory] = useState<ChatMessage[]>([]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const reflectionInFlightRef = useRef(false);
+  const chatInFlightRef = useRef(false);
+  const suggestionsInFlightRef = useRef(false);
 
   // Load saved reflection on mount
   const loadReflection = async () => {
@@ -228,6 +231,8 @@ ${compileContextRollup()}`;
   // ─── Reflection ────────────────────────────────────────
 
   const generateAIReflection = async () => {
+    if (reflectionInFlightRef.current || aiLoading) return;
+
     if (aiMode === "off") {
       setAiReflection("AI is currently turned off. You can enable On-Device or Online AI in Settings.");
       return;
@@ -256,14 +261,17 @@ ${compileContextRollup()}`;
       return;
     }
 
+    reflectionInFlightRef.current = true;
     setAiLoading(true);
     setAiReflection("");
     
     try {
-      // Just-In-Time (JIT) memory indexing for on-demand mode
-      invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-        console.debug("JIT memory sync notice:", e);
-      });
+      // Just-In-Time (JIT) memory indexing only in Local mode (never in Cloud mode)
+      if (aiMode === "local") {
+        invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
+          console.debug("JIT memory sync notice:", e);
+        });
+      }
 
       const summaryText = safeActivities.slice(0, 10).map(node => 
         `- App: ${node.app_name}, Session Title: ${node.window_title}, Spent: ${formatDurationForAI(node.duration)}`
@@ -322,6 +330,7 @@ Insights (exactly 3 lines):`;
         setAiReflection(`Mindfulness engine failed: ${err.message || err}. Check that Ollama is running locally (${aiUrl}) and that you ran 'ollama pull ${aiModel}' first.`);
       }
     } finally {
+      reflectionInFlightRef.current = false;
       setAiLoading(false);
     }
   };
@@ -331,7 +340,10 @@ Insights (exactly 3 lines):`;
 
 
   const handleGenerateSuggestions = async () => {
-    if (!aiUrl || aiUrl === "false" || !aiModel || aiModel === "false") return;
+    if (suggestionsInFlightRef.current || loadingSuggestions) return;
+    if (aiMode === "off") return;
+    if (aiMode === "local" && (!aiUrl || aiUrl === "false" || !aiModel || aiModel === "false")) return;
+    suggestionsInFlightRef.current = true;
     setLoadingSuggestions(true);
     try {
       const suggestions = await invoke<string[]>("generate_chat_suggestions");
@@ -339,6 +351,7 @@ Insights (exactly 3 lines):`;
     } catch (e) {
       console.error("Failed to generate chat suggestions:", e);
     } finally {
+      suggestionsInFlightRef.current = false;
       setLoadingSuggestions(false);
     }
   };
@@ -363,14 +376,17 @@ Insights (exactly 3 lines):`;
     invoke("log_debug", { msg: startMsg }).catch(console.error);
 
     const textToSend = (overrideText || chatInput).trim();
-    if (!textToSend || chatLoading) {
+    if (!textToSend || chatLoading || chatInFlightRef.current) {
       const skipMsg = "[DEBUG Chat Flow] Skipping request because text is empty or already loading.";
       console.log(skipMsg);
       invoke("log_debug", { msg: skipMsg }).catch(console.error);
       return;
     }
 
-    if (!aiUrl || aiUrl === "false" || aiUrl === "disabled" || !aiModel || aiModel === "false" || aiModel === "disabled") {
+    if (
+      aiMode === "local" &&
+      (!aiUrl || aiUrl === "false" || aiUrl === "disabled" || !aiModel || aiModel === "false" || aiModel === "disabled")
+    ) {
       const skipMsg2 = `[DEBUG Chat Flow] Skipping request because Local AI is disabled or incomplete. URL: ${aiUrl}, Model: ${aiModel}`;
       console.log(skipMsg2);
       invoke("log_debug", { msg: skipMsg2 }).catch(console.error);
@@ -391,15 +407,18 @@ Insights (exactly 3 lines):`;
       return;
     }
 
-    const prepMsg = `[DEBUG Chat Flow] Preparing to send request. URL: ${aiUrl}, Model: ${aiModel}`;
+    const prepMsg = `[DEBUG Chat Flow] Preparing to send request. Mode: ${aiMode}`;
     console.log(prepMsg);
     invoke("log_debug", { msg: prepMsg }).catch(console.error);
 
-    // On-Demand JIT memory sync: process pending sessions in background
-    invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-      console.debug("JIT chat sync notice:", e);
-    });
+    // On-Demand JIT memory sync only in Local mode (never in Cloud mode)
+    if (aiMode === "local") {
+      invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
+        console.debug("JIT chat sync notice:", e);
+      });
+    }
 
+    chatInFlightRef.current = true;
     setChatLoading(true);
     setChatInput("");
     abortControllerRef.current?.abort();
@@ -429,6 +448,7 @@ Insights (exactly 3 lines):`;
         currentHistory = history;
       } catch (err: any) {
         console.error(err);
+        chatInFlightRef.current = false;
         setChatLoading(false);
         return;
       }
@@ -451,6 +471,7 @@ Insights (exactly 3 lines):`;
           return next;
         });
       }
+      chatInFlightRef.current = false;
       setChatLoading(false);
       return;
     }
@@ -500,6 +521,7 @@ Insights (exactly 3 lines):`;
             });
           }
         } finally {
+          chatInFlightRef.current = false;
           setChatLoading(false);
         }
         return;
@@ -656,6 +678,7 @@ Insights (exactly 3 lines):`;
         });
       }
     } finally {
+      chatInFlightRef.current = false;
       setChatLoading(false);
       abortControllerRef.current = null;
 

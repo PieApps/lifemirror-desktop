@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { X, Sparkles, Copy, CheckCheck, BookOpen, Moon, Compass, Award, Check, Play, Camera } from 'lucide-react';
 import { formatDuration } from '../utils/formatDuration';
@@ -39,6 +39,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [isSealing, setIsSealing] = useState(false);
+  const sealInFlightRef = useRef(false);
   const [isSealed, setIsSealed] = useState(false);
   const [isPlayingReel, setIsPlayingReel] = useState(false);
   const [activeReelIndex, setActiveReelIndex] = useState<number | null>(null);
@@ -80,7 +81,8 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     }));
 
   const handleSealCeremony = async () => {
-    if (isSealing || isSealed) return;
+    if (sealInFlightRef.current || isSealing || isSealed) return;
+    sealInFlightRef.current = true;
     setIsSealing(true);
     try {
       await invoke('compile_period_note', {
@@ -92,6 +94,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     } catch (err) {
       console.error('Failed to seal chapter in vault:', err);
     } finally {
+      sealInFlightRef.current = false;
       setIsSealing(false);
     }
   };

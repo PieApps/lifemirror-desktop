@@ -501,7 +501,24 @@ fn set_db_setting(
     if value.len() > 65536 {
         return Err("Setting value exceeds maximum length (64KB)".to_string());
     }
-    state.set_setting(&key, &value).map_err(|e| e.to_string())
+    state.set_setting(&key, &value).map_err(|e| e.to_string())?;
+    if matches!(
+        key.as_str(),
+        "ai_provider"
+            | "cloud_provider"
+            | "cloud_model"
+            | "cloud_embed_model"
+            | "cloud_base_url"
+            | "cloud_api_key"
+            | "ollama_url"
+            | "ollama_model"
+            | "ollama_embedding_model"
+    ) {
+        let _ = state.reset_failed_memory_nodes();
+        crate::memory_engine::queue::reset_stage_pauses();
+        crate::inference::cloud::reset_cloud_circuit_breaker();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -614,6 +631,48 @@ fn get_memory_nodes_for_day(
     Ok(frontend_nodes)
 }
 
+fn hydrate_frontend_nodes(db: &DbState, nodes: Vec<db::MemoryNode>) -> Vec<FrontendMemoryNode> {
+    let mut frontend_nodes = Vec::new();
+    for node in nodes {
+        let node_id = node.id.unwrap_or(0);
+        let activities = db.get_activities_for_node(node_id).unwrap_or_default();
+        let sub_events = db.get_sub_events_for_node(node_id).unwrap_or_default();
+        frontend_nodes.push(FrontendMemoryNode {
+            node,
+            activities,
+            sub_events,
+        });
+    }
+    frontend_nodes
+}
+
+async fn search_memory_nodes_impl(
+    db: &Arc<DbState>,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<FrontendMemoryNode>, String> {
+    let limit = limit.clamp(1, 100);
+    let can_semantic = db.get_ai_provider_mode() == AiProviderMode::Local
+        && query.trim().chars().count() >= 3
+        && db.has_embedded_nodes().unwrap_or(false);
+
+    if can_semantic {
+        use crate::inference::{get_inference_provider, InferenceOrigin};
+        use memory_engine::retriever::Retriever;
+        let provider = get_inference_provider(db.clone());
+        if let Ok((query_vector, _, _)) = provider.embed(query, InferenceOrigin::Background).await {
+            let retriever = Retriever::new(db.clone());
+            if let Ok(scored_nodes) = retriever.retrieve(&query_vector, limit as usize).await {
+                let nodes: Vec<db::MemoryNode> = scored_nodes.into_iter().map(|(n, _)| n).collect();
+                return Ok(hydrate_frontend_nodes(db, nodes));
+            }
+        }
+    }
+
+    let nodes = db.search_memory_nodes(query, limit).map_err(|e| e.to_string())?;
+    Ok(hydrate_frontend_nodes(db, nodes))
+}
+
 #[tauri::command]
 #[allow(dead_code)]
 async fn search_memory_nodes(
@@ -621,51 +680,7 @@ async fn search_memory_nodes(
     query: String,
     limit: i64,
 ) -> Result<Vec<FrontendMemoryNode>, String> {
-    let limit = limit.clamp(1, 100);
-    use crate::inference::get_inference_provider;
-    use memory_engine::retriever::Retriever;
-    let provider = get_inference_provider(state.inner().clone());
-    match provider.embed(&query).await {
-        Ok((query_vector, _, _)) => {
-            let retriever = Retriever::new(state.inner().clone());
-            match retriever.retrieve(&query_vector, limit as usize).await {
-                Ok(scored_nodes) => {
-                    let mut frontend_nodes = Vec::new();
-                    for (node, _score) in scored_nodes {
-                        let node_id = node.id.unwrap_or(0);
-                        let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                        let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-                    }
-                    Ok(frontend_nodes)
-                },
-                Err(e) => {
-                    println!("[search_memory_nodes] Semantic retrieval failed: {}. Falling back to SQL LIKE.", e);
-                    let nodes = state.search_memory_nodes(&query, limit).map_err(|e| e.to_string())?;
-                    let mut frontend_nodes = Vec::new();
-                    for node in nodes {
-                        let node_id = node.id.unwrap_or(0);
-                        let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                        let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-                    }
-                    Ok(frontend_nodes)
-                }
-            }
-        },
-        Err(e) => {
-            println!("[search_memory_nodes] Embedding failed: {}. Falling back to SQL LIKE.", e);
-            let nodes = state.search_memory_nodes(&query, limit).map_err(|e| e.to_string())?;
-            let mut frontend_nodes = Vec::new();
-            for node in nodes {
-                let node_id = node.id.unwrap_or(0);
-                let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-            }
-            Ok(frontend_nodes)
-        }
-    }
+    search_memory_nodes_impl(state.inner(), &query, limit).await
 }
 
 #[tauri::command]
@@ -1148,58 +1163,7 @@ async fn test_cloud_connection(
     api_key: String,
     model: String,
 ) -> Result<bool, String> {
-    let clean_url = base_url.trim().trim_end_matches('/');
-    if clean_url.is_empty() {
-        return Err("Cloud base URL is empty.".to_string());
-    }
-    if api_key.trim().is_empty() {
-        return Err("API key is empty.".to_string());
-    }
-
-    // SSRF validation against private/internal networks and cloud metadata endpoints
-    let validated_url = crate::inference::validate_cloud_url(clean_url).map_err(|e| e.to_string())?;
-
-    let endpoint = if validated_url.ends_with("/chat/completions") {
-        validated_url
-    } else {
-        format!("{validated_url}/chat/completions")
-    };
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-
-    let payload = serde_json::json!({
-        "model": if model.trim().is_empty() { "gpt-4o-mini" } else { model.trim() },
-        "messages": [
-            { "role": "user", "content": "ping" }
-        ],
-        "max_tokens": 1
-    });
-
-    let res = client
-        .post(&endpoint)
-        .header("Authorization", format!("Bearer {}", api_key.trim()))
-        .header("Content-Type", "application/json")
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("Network connection failed: {e}"))?;
-
-    let status = res.status();
-    if status.is_success() {
-        Ok(true)
-    } else {
-        let err_text = res.text().await.unwrap_or_default();
-        if status.as_u16() == 401 {
-            Err("Authentication failed: Invalid API key.".to_string())
-        } else if status.as_u16() == 429 {
-            Err("Rate limit reached or quota exceeded on your cloud provider account.".to_string())
-        } else {
-            Err(format!("Provider returned HTTP {status}: {err_text}"))
-        }
-    }
+    crate::inference::cloud::CloudProvider::test_connection(&base_url, &api_key, &model).await
 }
 
 #[tauri::command]
@@ -1265,7 +1229,25 @@ fn clear_cloud_ai_key(
     state.set_setting("cloud_api_key", "").map_err(|e| e.to_string())?;
     state.set_setting("cloud_disclosure_accepted", "false").map_err(|e| e.to_string())?;
     state.set_setting("ai_provider", "off").map_err(|e| e.to_string())?;
+    let _ = state.reset_failed_memory_nodes();
+    crate::memory_engine::queue::reset_stage_pauses();
+    crate::inference::cloud::reset_cloud_circuit_breaker();
     Ok(())
+}
+
+#[tauri::command]
+fn retry_failed_memory_nodes(
+    state: tauri::State<'_, Arc<DbState>>,
+) -> Result<usize, String> {
+    let reset_count = state.reset_failed_memory_nodes().map_err(|e| e.to_string())?;
+    crate::memory_engine::queue::reset_stage_pauses();
+    crate::inference::cloud::reset_cloud_circuit_breaker();
+    Ok(reset_count)
+}
+
+#[tauri::command]
+fn get_cloud_request_stats() -> crate::inference::cloud::CloudRequestStats {
+    crate::inference::cloud::get_cloud_request_stats()
 }
 
 #[tauri::command]
@@ -1273,11 +1255,12 @@ async fn run_cloud_ai_completion(
     state: tauri::State<'_, Arc<DbState>>,
     prompt: String,
 ) -> Result<String, String> {
-    use crate::inference::InferenceProvider;
-    let provider = crate::inference::cloud::CloudProvider {
-        db: state.inner().clone(),
-    };
-    provider.prompt(&prompt).await.map_err(|e| e.to_string())
+    use crate::inference::{InferenceOrigin, InferenceProvider};
+    let provider = crate::inference::cloud::CloudProvider::new(state.inner().clone());
+    provider
+        .prompt(&prompt, InferenceOrigin::Explicit)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1514,7 +1497,7 @@ pub fn run() {
             let app_handle = app.handle().clone();
             let db_for_setup = db_arc_setup.clone();
             tauri::async_runtime::spawn(async move {
-                if db_for_setup.get_ai_provider_mode() == AiProviderMode::Off {
+                if db_for_setup.get_ai_provider_mode() != AiProviderMode::Local {
                     return;
                 }
                 if db_for_setup.get_ai_processing_mode() != AiProcessingMode::Continuous {
@@ -1523,11 +1506,18 @@ pub fn run() {
                     return;
                 }
                 let provider = crate::inference::get_inference_provider(db_for_setup.clone());
-                match provider.check_health(crate::inference::ModelPurpose::Embedding).await {
+                match provider
+                    .check_health(
+                        crate::inference::ModelPurpose::Embedding,
+                        crate::inference::InferenceOrigin::Background,
+                    )
+                    .await
+                {
                     Ok(true) => {},
                     Ok(false) => {
-                        let mut model = db_for_setup.get_setting("ollama_embedding_model").unwrap_or_default();
-                        if model.is_empty() || model == "false" { model = "nomic-embed-text".to_string(); }
+                        let model = db_for_setup
+                            .get_setting_opt("ollama_embedding_model")
+                            .unwrap_or_else(|| "nomic-embed-text".to_string());
                         let _ = app_handle.emit("embedding-model-missing", serde_json::json!({
                             "model": model
                         }));
@@ -1622,6 +1612,7 @@ pub fn run() {
             fix_autostart_registry_path,
             generate_resume_context,
             sync_day_memories,
+            retry_failed_memory_nodes,
             ai::generate_chat_suggestions,
             pull_ai_model,
             get_excluded_domains,
@@ -1633,6 +1624,7 @@ pub fn run() {
             test_cloud_connection,
             get_recent_preview_payload,
             clear_cloud_ai_key,
+            get_cloud_request_stats,
             run_cloud_ai_completion,
             vault::get_vault_directory,
             vault::set_vault_directory,
@@ -1653,4 +1645,73 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn test_search_memory_nodes_cloud_mode_uses_like_with_zero_http_hits() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicU64::new(0));
+        let hits_c = hits.clone();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await;
+            }
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_search_cloud_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("search.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "search_key_123").unwrap());
+
+        db.set_setting("ai_provider", "cloud").unwrap();
+        db.set_setting("cloud_disclosure_accepted", "true").unwrap();
+        db.set_setting("cloud_api_key", "test-key").unwrap();
+        db.set_setting("cloud_base_url", &format!("http://127.0.0.1:{}/v1", addr.port()))
+            .unwrap();
+
+        db.insert_memory_node(&db::MemoryNode {
+            id: None,
+            title: "Rust Refactoring Session".into(),
+            summary: Some("Hardened Cloud AI pipeline".into()),
+            node_type: "session".into(),
+            importance_score: 0.8,
+            confidence: 0.9,
+            embedding_id: None,
+            status: "summarized".into(),
+            timestamp: "2026-11-30T09:00:00Z".into(),
+            activities: None,
+            sub_events: None,
+        })
+        .unwrap();
+
+        let results = search_memory_nodes_impl(&db, "Cloud AI", 10).await.unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].node.title, "Rust Refactoring Session");
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "Cloud search must make 0 HTTP requests");
+
+        // Single-character SQL LIKE query must also work with 0 HTTP hits
+        let single_char_results = search_memory_nodes_impl(&db, "R", 10).await.unwrap();
+        assert_eq!(single_char_results.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

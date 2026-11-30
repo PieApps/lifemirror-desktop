@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldAlert, Clock, Target, BookOpen, Maximize2, Minimize2,
@@ -58,6 +58,7 @@ interface TimelinePanelProps {
   isZenMode?: boolean;
   onToggleZenMode?: () => void;
   onResumeClick?: () => void;
+  isResuming?: boolean;
   isEpilogueOpen?: boolean;
   setIsEpilogueOpen?: (open: boolean) => void;
   onOpenMorningPrelude?: () => void;
@@ -94,6 +95,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   isZenMode,
   onToggleZenMode,
   onResumeClick,
+  isResuming = false,
   isEpilogueOpen: propIsEpilogueOpen,
   setIsEpilogueOpen: propSetIsEpilogueOpen,
   onOpenMorningPrelude,
@@ -101,6 +103,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [mainTab, setMainTab] = useState<"timeline" | "vault">("timeline");
   const [isGeneratingPeriodNote, setIsGeneratingPeriodNote] = useState(false);
+  const compileInFlightRef = useRef(false);
   const [timelinePerspective, setTimelinePerspective] = useState<"story" | "stream">("story");
   const [initialVaultFile, setInitialVaultFile] = useState<string | undefined>(undefined);
   const [localIsEpilogueOpen, setLocalIsEpilogueOpen] = useState(false);
@@ -148,6 +151,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   }, [activities]);
 
   const handleGeneratePeriodNote = async () => {
+    if (compileInFlightRef.current || isGeneratingPeriodNote) return;
+    compileInFlightRef.current = true;
     setIsGeneratingPeriodNote(true);
     try {
       const pType = viewMode === "monthly" ? "month" : viewMode === "weekly" ? "week" : "day";
@@ -171,6 +176,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     } catch (err) {
       console.error("Failed to compile periodic note:", err);
     } finally {
+      compileInFlightRef.current = false;
       setIsGeneratingPeriodNote(false);
     }
   };
@@ -481,7 +487,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             sound.playTactileTick();
                             onResumeClick();
                           }}
-                          className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/30 text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white text-[10px] font-semibold transition-all cursor-pointer shadow-xs shrink-0"
+                          disabled={isResuming}
+                          className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/30 text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white text-[10px] font-semibold transition-all cursor-pointer shadow-xs shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                           title="Reconstruct context and pick up where you left off"
                         >
                           <Sparkles className="w-3 h-3 text-violet-500 dark:text-violet-400" />
@@ -591,6 +598,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             }}
             timelinePerspective={timelinePerspective}
             onResumeClick={onResumeClick}
+            isResuming={isResuming}
           />
         ) : viewMode === "weekly" ? (
           <div className="p-6">

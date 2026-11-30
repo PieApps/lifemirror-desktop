@@ -326,6 +326,7 @@ interface SCurveTimelineProps {
   isGrouped?: boolean;
   onToggleGrouped?: (grouped: boolean) => void;
   onResumeClick?: () => void;
+  isResuming?: boolean;
   timelinePerspective?: 'story' | 'stream';
 }
 
@@ -382,6 +383,7 @@ export function SCurveTimeline({
   isGrouped = true,
   onToggleGrouped,
   onResumeClick,
+  isResuming = false,
   timelinePerspective = 'story',
 }: SCurveTimelineProps) {
   const rowHeight = 200;
@@ -1342,7 +1344,8 @@ export function SCurveTimeline({
                             e.stopPropagation();
                             onResumeClick();
                           }}
-                          className="ml-0.5 flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200 hover:text-white bg-emerald-600/40 hover:bg-emerald-500 rounded-md transition-colors cursor-pointer"
+                          disabled={isResuming}
+                          className="ml-0.5 flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200 hover:text-white bg-emerald-600/40 hover:bg-emerald-500 rounded-md transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           title="Resume Flow context where you left off"
                         >
                           <Sparkles className="w-2.5 h-2.5 text-emerald-300" />

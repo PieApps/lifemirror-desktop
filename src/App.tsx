@@ -435,10 +435,13 @@ function App() {
   const [missingModel, setMissingModel] = useState<string | null>(null);
 
   const [isResuming, setIsResuming] = useState(false);
+  const resumeInFlightRef = useRef(false);
   const [resumeContext, setResumeContext] = useState<ResumeContextResponse | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
 
   const handleResumeProject = async () => {
+    if (resumeInFlightRef.current || isResuming) return;
+    resumeInFlightRef.current = true;
     setIsResuming(true);
     setResumeContext(null);
     setResumeError(null);
@@ -449,6 +452,7 @@ function App() {
       console.error("Failed to generate resume context:", e);
       setResumeError(typeof e === "string" ? e : "Failed to generate context. Please check if your AI engine is running and you have recent activity.");
     } finally {
+      resumeInFlightRef.current = false;
       setIsResuming(false);
     }
   };
@@ -605,6 +609,7 @@ function App() {
           isZenMode={isZenMode}
           onToggleZenMode={toggleZenMode}
           onResumeClick={handleResumeProject}
+          isResuming={isResuming}
           isEpilogueOpen={isEpilogueOpen}
           setIsEpilogueOpen={setIsEpilogueOpen}
           onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}

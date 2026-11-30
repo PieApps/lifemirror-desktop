@@ -1,4 +1,4 @@
-use super::{InferenceError, InferenceProvider, ModelPurpose};
+use super::{InferenceError, InferenceOrigin, InferenceProvider, ModelPurpose};
 use crate::db::DbState;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -57,19 +57,23 @@ impl OllamaProvider {
             
         let ai_model = match purpose {
             ModelPurpose::TextGeneration => {
-                let mut m = self.db.get_setting("ollama_model").unwrap_or_default();
-                if m == "false" || m.is_empty() {
-                    m = "llama3.2".to_string();
+                if self.db.get_setting("ollama_model").ok().as_deref() == Some("disabled") {
+                    "disabled".to_string()
+                } else {
+                    self.db
+                        .get_setting_opt("ollama_model")
+                        .unwrap_or_else(|| "llama3.2".to_string())
                 }
-                m
-            },
+            }
             ModelPurpose::Embedding => {
-                let mut m = self.db.get_setting("ollama_embedding_model").unwrap_or_default();
-                if m == "false" || m.is_empty() {
-                    m = "nomic-embed-text".to_string();
+                if self.db.get_setting("ollama_embedding_model").ok().as_deref() == Some("disabled") {
+                    "disabled".to_string()
+                } else {
+                    self.db
+                        .get_setting_opt("ollama_embedding_model")
+                        .unwrap_or_else(|| "nomic-embed-text".to_string())
                 }
-                m
-            },
+            }
         };
 
         if ai_model == "disabled" {
@@ -95,11 +99,11 @@ impl InferenceProvider for OllamaProvider {
         }
     }
 
-    async fn prompt(&self, prompt: &str) -> Result<String, InferenceError> {
+    async fn prompt(&self, prompt: &str, _origin: InferenceOrigin) -> Result<String, InferenceError> {
         let (ai_url, ai_model) = self.get_config(ModelPurpose::TextGeneration)?;
 
         if !self.is_available().await {
-            return Err(InferenceError::Api("Local AI server is not running or unreachable".into()));
+            return Err(InferenceError::Offline("Local AI server is not running or unreachable".into()));
         }
 
         let client = get_inference_client();
@@ -115,9 +119,12 @@ impl InferenceProvider for OllamaProvider {
             .await?;
 
         if !res.status().is_success() {
-            let status = res.status();
+            let status = res.status().as_u16();
             let text = res.text().await.unwrap_or_default();
-            return Err(InferenceError::Api(format!("Status {}: {}", status, text)));
+            if status == 404 || text.to_lowercase().contains("not found") {
+                return Err(InferenceError::ModelNotFound(format!("{ai_model}: {text}")));
+            }
+            return Err(InferenceError::HttpStatus { status, message: text });
         }
 
         let json: serde_json::Value = res.json().await?;
@@ -128,11 +135,11 @@ impl InferenceProvider for OllamaProvider {
         }
     }
 
-    async fn embed(&self, text: &str) -> Result<(Vec<f32>, String, String), InferenceError> {
+    async fn embed(&self, text: &str, _origin: InferenceOrigin) -> Result<(Vec<f32>, String, String), InferenceError> {
         let (ai_url, ai_model) = self.get_config(ModelPurpose::Embedding)?;
 
         if !self.is_available().await {
-            return Err(InferenceError::Api("Local AI server is not running or unreachable".into()));
+            return Err(InferenceError::Offline("Local AI server is not running or unreachable".into()));
         }
 
         let client = get_inference_client();
@@ -147,9 +154,12 @@ impl InferenceProvider for OllamaProvider {
             .await?;
 
         if !res.status().is_success() {
-            let status = res.status();
+            let status = res.status().as_u16();
             let err_text = res.text().await.unwrap_or_default();
-            return Err(InferenceError::Api(format!("Status {}: {}", status, err_text)));
+            if status == 404 || err_text.to_lowercase().contains("not found") {
+                return Err(InferenceError::ModelNotFound(format!("{ai_model}: {err_text}")));
+            }
+            return Err(InferenceError::HttpStatus { status, message: err_text });
         }
 
         let json: serde_json::Value = res.json().await?;
@@ -162,13 +172,13 @@ impl InferenceProvider for OllamaProvider {
                     return Err(InferenceError::Api("Invalid number format in embeddings array".into()));
                 }
             }
-            Ok((vector, ai_model, "ollama".to_string()))
+            Ok((vector, "ollama".to_string(), ai_model))
         } else {
             Err(InferenceError::Api("Missing 'embedding' field in output".into()))
         }
     }
 
-    async fn check_health(&self, purpose: ModelPurpose) -> Result<bool, InferenceError> {
+    async fn check_health(&self, purpose: ModelPurpose, _origin: InferenceOrigin) -> Result<bool, InferenceError> {
         let (ai_url, target_model) = match self.get_config(purpose) {
             Ok(cfg) => cfg,
             Err(_) => return Ok(false), // Disabled configuration is "unhealthy" but shouldn't crash

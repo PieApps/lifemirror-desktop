@@ -679,7 +679,7 @@ pub async fn enrich_session_note(
     session_title: String,
     activities_summary: String,
 ) -> Result<String, String> {
-    use crate::inference::get_inference_provider;
+    use crate::inference::{get_inference_provider, InferenceOrigin};
     let provider = get_inference_provider(state.inner().clone());
     let prompt = format!(
         "You are an observant biographer of human focus and craft. Analyze this chapter of work: '{}'.\n\
@@ -687,7 +687,7 @@ pub async fn enrich_session_note(
         Write a concise, 2-3 sentence reflection that captures the true essence of what was created, the depth of focus, and the intellectual ground covered. Speak with dignity, warmth, and literary clarity. Do not write a robotic changelog, bullet points, or corporate filler.",
         session_title, activities_summary
     );
-    provider.prompt(&prompt).await.map_err(|e| e.to_string())
+    provider.prompt(&prompt, InferenceOrigin::Explicit).await.map_err(|e| e.to_string())
 }
 
 /// Format duration seconds into a human-friendly short string like "5h 24m" or "45m".
@@ -910,20 +910,44 @@ fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64) {
     (format!("{time_prefix}{title}{dur_suffix}"), dur_secs)
 }
 
-/// Compiles a periodic review note (day, week, or month), saves it to periodic/, and returns its relative path.
-#[tauri::command]
-pub async fn compile_period_note(
-    db: State<'_, Arc<DbState>>,
-    period_type: String,
-    date_key: String,
+/// Extracts existing lines under `## 💭 Personal Reflections` from a periodic markdown note so manual edits survive recompiles.
+fn extract_existing_personal_reflections(path: &Path) -> Vec<String> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut in_section = false;
+    let mut lines = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## ") {
+            if trimmed.contains("Personal Reflections") {
+                in_section = true;
+                continue;
+            } else if in_section {
+                break;
+            }
+        }
+        if in_section && !trimmed.is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    lines
+}
+
+/// Core implementation for periodic note compilation, testable without Tauri `State`.
+pub async fn compile_period_note_impl(
+    db: &Arc<DbState>,
+    period_type: &str,
+    date_key: &str,
+    skip_ai: Option<bool>,
 ) -> Result<String, String> {
-    let vault_path = resolve_vault_path(&db);
+    let vault_path = resolve_vault_path(db);
     ensure_vault_initialized(&vault_path)?;
 
     let periodic_dir = vault_path.join("periodic");
     let _ = std::fs::create_dir_all(&periodic_dir);
 
-    let (start_date, end_date, period_title, filename) = parse_period_bounds(&period_type, &date_key);
+    let (start_date, end_date, period_title, filename) = parse_period_bounds(period_type, date_key);
 
     let (total_duration, app_breakdown, project_breakdown) = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -992,7 +1016,7 @@ pub async fn compile_period_note(
     sorted_projs.sort_by(|a, b| b.1.cmp(&a.1));
 
     // Determine 3-tier hierarchy content (Monthly -> Weeks, Weekly -> Days, Daily -> Sessions)
-    let (breadcrumbs, breakdown_section, extra_fm_key, extra_fm_val) = match period_type.as_str() {
+    let (breadcrumbs, breakdown_section, extra_fm_key, extra_fm_val) = match period_type {
         "month" => {
             let (year, month) = if start_date.len() >= 7 && start_date.contains('-') {
                 let parts: Vec<&str> = start_date.split('-').collect();
@@ -1088,7 +1112,7 @@ pub async fn compile_period_note(
         }
     };
 
-    // AI executive synthesis tailored by review level
+    // AI executive synthesis tailored by review level (or deterministic fallback when skip_ai=true)
     let top_apps_summary = sorted_apps.iter().take(3).map(|(app, dur)| format!("{} ({})", app, format_duration_short(*dur))).collect::<Vec<_>>().join(", ");
     let projects_summary = if sorted_projs.is_empty() {
         "General tasks and tooling".to_string()
@@ -1096,26 +1120,36 @@ pub async fn compile_period_note(
         sorted_projs.iter().take(3).map(|(p, dur)| format!("{} ({})", p, format_duration_short(*dur))).collect::<Vec<_>>().join(", ")
     };
 
-    let prompt = format!(
-        "You are an executive productivity intelligence assistant. Summarize this work review: '{}' ({} to {}).\n\
-        Total active work time: {}.\n\
-        Top applications used: {}.\n\
-        Active projects: {}.\n\n\
-        Write a concise, high-impact 2-3 sentence executive review highlighting accomplishments, technical focus areas, and momentum. Do not use conversational filler.",
-        period_title, start_date, end_date, dur_display,
-        if top_apps_summary.is_empty() { "None recorded" } else { &top_apps_summary },
-        projects_summary
+    let deterministic_summary = format!(
+        "Recorded {} of active work across {} from {} to {}.",
+        dur_display,
+        if top_apps_summary.is_empty() { "applications" } else { &top_apps_summary },
+        start_date, end_date
     );
 
-    let provider = crate::inference::get_inference_provider(db.inner().clone());
-    let ai_summary = provider.prompt(&prompt).await.unwrap_or_else(|_| {
-        format!(
-            "Recorded {} of active work across {} from {} to {}.",
-            dur_display,
-            if top_apps_summary.is_empty() { "applications" } else { &top_apps_summary },
-            start_date, end_date
-        )
-    });
+    let should_skip_ai = skip_ai.unwrap_or(false)
+        || db.get_ai_provider_mode() == crate::db::AiProviderMode::Off;
+
+    let ai_summary = if should_skip_ai {
+        deterministic_summary
+    } else {
+        let prompt = format!(
+            "You are an executive productivity intelligence assistant. Summarize this work review: '{}' ({} to {}).\n\
+            Total active work time: {}.\n\
+            Top applications used: {}.\n\
+            Active projects: {}.\n\n\
+            Write a concise, high-impact 2-3 sentence executive review highlighting accomplishments, technical focus areas, and momentum. Do not use conversational filler.",
+            period_title, start_date, end_date, dur_display,
+            if top_apps_summary.is_empty() { "None recorded" } else { &top_apps_summary },
+            projects_summary
+        );
+
+        let provider = crate::inference::get_inference_provider(db.clone());
+        provider
+            .prompt(&prompt, crate::inference::InferenceOrigin::Explicit)
+            .await
+            .unwrap_or(deterministic_summary)
+    };
 
     // Build Distribution Table
     let mut distribution_table = String::from("| Tool / Project | Duration | Share |\n|---|---|---|\n");
@@ -1135,13 +1169,38 @@ pub async fn compile_period_note(
         }
     }
 
+    let full_path = vault_path.join(&filename);
+
+    // Preserve Personal Reflections from both journal_entries and any existing periodic file on disk
+    let mut reflection_lines: Vec<String> = Vec::new();
+    let db_journals = db.get_journal_entries_for_range(&start_date, &end_date).unwrap_or_default();
+    for j in db_journals {
+        let trimmed = j.notes.trim();
+        if !trimmed.is_empty() {
+            let entry_line = format!("- {trimmed}");
+            if !reflection_lines.contains(&entry_line) {
+                reflection_lines.push(entry_line);
+            }
+        }
+    }
+    for existing_line in extract_existing_personal_reflections(&full_path) {
+        let normalized = existing_line.trim().to_string();
+        if !normalized.is_empty() && !reflection_lines.iter().any(|l| l.trim() == normalized) {
+            reflection_lines.push(existing_line);
+        }
+    }
+    let reflections_section = if reflection_lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n## 💭 Personal Reflections\n{}\n", reflection_lines.join("\n"))
+    };
+
     let top_proj_name = sorted_projs.first().map(|(p, _)| p.as_str()).unwrap_or("General");
 
     let content = format!(
-        "---\ntitle: \"{period_title}\"\ntype: periodic\nperiod: {period_type}\nstart_date: \"{start_date}\"\nend_date: \"{end_date}\"\nactive_duration: \"{dur_display}\"\ntotal_seconds: {total_duration}\ntop_project: \"{top_proj_name}\"\n{extra_fm_key}: {extra_fm_val}\n---\n\n{breadcrumbs}# {period_title}\n\n## 🧠 Executive Synthesis\n{ai_summary}\n\n## 📊 Distribution & Projects\n{distribution_table}\n{breakdown_section}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
+        "---\ntitle: \"{period_title}\"\ntype: periodic\nperiod: {period_type}\nstart_date: \"{start_date}\"\nend_date: \"{end_date}\"\nactive_duration: \"{dur_display}\"\ntotal_seconds: {total_duration}\ntop_project: \"{top_proj_name}\"\n{extra_fm_key}: {extra_fm_val}\n---\n\n{breadcrumbs}# {period_title}\n\n## 🧠 Executive Synthesis\n{ai_summary}\n{reflections_section}\n## 📊 Distribution & Projects\n{distribution_table}\n{breakdown_section}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
     );
 
-    let full_path = vault_path.join(&filename);
     std::fs::write(&full_path, &content).map_err(|e| format!("Failed to save periodic note: {e}"))?;
 
     // Update index.md with link under Periodic Notes
@@ -1174,6 +1233,17 @@ pub async fn compile_period_note(
     }
 
     Ok(filename)
+}
+
+/// Compiles a periodic review note (day, week, or month), saves it to periodic/, and returns its relative path.
+#[tauri::command]
+pub async fn compile_period_note(
+    db: State<'_, Arc<DbState>>,
+    period_type: String,
+    date_key: String,
+    skip_ai: Option<bool>,
+) -> Result<String, String> {
+    compile_period_note_impl(db.inner(), &period_type, &date_key, skip_ai).await
 }
 
 /// Moves a vault note to .trash/ and cleanly removes references to it from index.md and log.md.
@@ -1453,6 +1523,90 @@ mod tests {
         assert_eq!(days[0].0, "2026-11-16");
         assert_eq!(days[6].0, "2026-11-22");
         assert_eq!(days[0].2, "periodic/daily_2026-11-16");
+    }
+
+    #[tokio::test]
+    async fn test_compile_period_note_skip_ai_and_preserves_reflections() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicU64::new(0));
+        let hits_c = hits.clone();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"choices":[{"message":{"content":"Explicit AI Executive Synthesis"}}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_compile_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let _ = std::fs::create_dir_all(&vault_dir);
+        let db_path = temp_dir.join("vault.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "vault_key_123").unwrap());
+        db.set_setting(DEFAULT_VAULT_SETTING_KEY, vault_dir.to_str().unwrap())
+            .unwrap();
+        db.set_setting("ai_provider", "cloud").unwrap();
+        db.set_setting("cloud_disclosure_accepted", "true").unwrap();
+        db.set_setting("cloud_api_key", "test-key").unwrap();
+        db.set_setting("cloud_base_url", &format!("http://127.0.0.1:{}/v1", addr.port()))
+            .unwrap();
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let now_rfc3339 = chrono::Local::now().to_rfc3339();
+        db.insert_journal_entry(&now_rfc3339, "Shipped Phase 3 safeguards cleanly.")
+            .unwrap();
+
+        // 1. Save reflection flow: skip_ai=Some(true) must make 0 HTTP hits across day/week/month
+        let day_rel = compile_period_note_impl(&db, "day", &today, Some(true))
+            .await
+            .unwrap();
+        let _week_rel = compile_period_note_impl(&db, "week", &today, Some(true))
+            .await
+            .unwrap();
+        let _month_rel = compile_period_note_impl(&db, "month", &today, Some(true))
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "skip_ai=true must make 0 HTTP hits");
+
+        let day_md = std::fs::read_to_string(vault_dir.join(&day_rel)).unwrap();
+        assert!(day_md.contains("Shipped Phase 3 safeguards cleanly."));
+
+        // Also simulate manual edit directly in Personal Reflections section
+        let edited = day_md.replace(
+            "- Shipped Phase 3 safeguards cleanly.",
+            "- Shipped Phase 3 safeguards cleanly.\n- Hand-edited vault note",
+        );
+        std::fs::write(vault_dir.join(&day_rel), edited).unwrap();
+
+        // 2. Later explicit Compile Day Note (skip_ai=None) makes 1 HTTP hit AND preserves reflection text
+        let day_rel_2 = compile_period_note_impl(&db, "day", &today, None)
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let day_md_2 = std::fs::read_to_string(vault_dir.join(&day_rel_2)).unwrap();
+        assert!(day_md_2.contains("Explicit AI Executive Synthesis"));
+        assert!(day_md_2.contains("Shipped Phase 3 safeguards cleanly."));
+        assert!(day_md_2.contains("Hand-edited vault note"));
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
 

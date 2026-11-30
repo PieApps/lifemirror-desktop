@@ -97,6 +97,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
   });
 
   const lastNodeKeyRef = useRef<string | null>(null);
+  const enrichInFlightRef = useRef(false);
 
   useEffect(() => {
     const currentKey = node ? `${node.id}_${node.start_time}` : null;
@@ -133,7 +134,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       } else {
         node.notes = summaryText;
         const actIds = (node.originalActivities || []).map(a => a.id).filter((id): id is number => id != null);
-        await invoke("add_journal_entry", {
+        await invoke("add_journal", {
           notes: summaryText,
           activityId: node.id || null,
           activityIds: actIds.length > 0 ? actIds : null,
@@ -420,7 +421,8 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
   }, [node, compileMarkdown]);
 
   const handleEnrichWithAI = async () => {
-    if (!node || isEnriching) return;
+    if (!node || isEnriching || enrichInFlightRef.current) return;
+    enrichInFlightRef.current = true;
     setIsEnriching(true);
     sound.playClick();
     try {
@@ -443,6 +445,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
     } catch (err) {
       console.error("AI enrichment failed:", err);
     } finally {
+      enrichInFlightRef.current = false;
       setIsEnriching(false);
     }
   };

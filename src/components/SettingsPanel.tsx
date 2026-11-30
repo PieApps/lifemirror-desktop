@@ -2198,6 +2198,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <p className="leading-relaxed">
                     LifeMirror communicates directly with {localCloudProvider === "gemini" ? "Google" : localCloudProvider === "groq" ? "Groq" : "OpenAI"} over HTTPS using your personal API key. Your logs never pass through or get saved on LifeMirror servers.
                   </p>
+                  <p className="leading-relaxed text-[var(--text-color)]/90 font-medium">
+                    Strict On-Demand Quota Guard: In Cloud mode, LifeMirror never sends activity data in the background, on startup, or while typing in search. Requests are sent only when you explicitly click an AI action (1 request per action).
+                  </p>
                 </div>
 
                 {/* Test status banner */}

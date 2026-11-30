@@ -7,6 +7,12 @@ pub mod cloud;
 use ollama::OllamaProvider;
 use cloud::CloudProvider;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InferenceOrigin {
+    Explicit,
+    Background,
+}
+
 #[derive(Error, Debug)]
 pub enum InferenceError {
     #[error("Network error: {0}")]
@@ -17,10 +23,87 @@ pub enum InferenceError {
     Config(String),
     #[error("API error: {0}")]
     Api(String),
+    #[error("HTTP {status}: {message}")]
+    HttpStatus { status: u16, message: String },
     #[error("Model not found: {0}")]
     ModelNotFound(String),
+    #[error("Provider offline: {0}")]
+    Offline(String),
     #[error("AI model is deactivated")]
     Disabled,
+    #[error("Background AI requests are blocked in Cloud mode")]
+    BackgroundBlocked,
+    #[error("{0}")]
+    CircuitOpen(String),
+}
+
+impl InferenceError {
+    /// Returns true if the failure affects the whole provider/stage (offline, auth, missing model,
+    /// rate limit, server error, circuit open, or blocked background call) so batch callers should
+    /// abort remaining items in the current cycle.
+    pub fn is_provider_level(&self) -> bool {
+        match self {
+            Self::Offline(_)
+            | Self::ModelNotFound(_)
+            | Self::Config(_)
+            | Self::Disabled
+            | Self::BackgroundBlocked
+            | Self::CircuitOpen(_) => true,
+            Self::Network(e) => e.is_connect() || e.is_timeout(),
+            Self::HttpStatus { status, message } => {
+                if matches!(status, 401 | 403 | 404 | 429 | 500..=599) {
+                    return true;
+                }
+                if *status == 400 {
+                    let low = message.to_lowercase();
+                    // Generic payload/context-length 400s are node-specific; invalid-model 400s are systemic
+                    return low.contains("model") && (low.contains("invalid") || low.contains("not found") || low.contains("does not exist"));
+                }
+                false
+            }
+            Self::Json(_) | Self::Api(_) => false,
+        }
+    }
+
+    /// Transient offline/connection/rate-limit/server errors must NOT burn per-node retry cap.
+    pub fn counts_toward_cap(&self) -> bool {
+        match self {
+            Self::Network(_) | Self::Offline(_) | Self::CircuitOpen(_) | Self::BackgroundBlocked | Self::Disabled => false,
+            Self::HttpStatus { status, .. } if matches!(status, 429 | 500..=599) => false,
+            _ => true,
+        }
+    }
+
+    /// Returns a strictly redacted error category + HTTP status suitable for logs and DB `last_error`.
+    /// Never contains API keys, headers, prompt text, URLs, or response bodies.
+    pub fn redacted_category(&self) -> String {
+        match self {
+            Self::Network(e) => {
+                if e.is_timeout() {
+                    "network_timeout".to_string()
+                } else if e.is_connect() {
+                    "network_connect".to_string()
+                } else {
+                    "network_error".to_string()
+                }
+            }
+            Self::Json(_) => "json_parse_error".to_string(),
+            Self::Config(_) => "config_error".to_string(),
+            Self::Api(_) => "api_error".to_string(),
+            Self::HttpStatus { status, .. } => match status {
+                401 | 403 => format!("http_{status}:auth_failed"),
+                404 => "http_404:not_found".to_string(),
+                429 => "http_429:rate_limited".to_string(),
+                500..=599 => format!("http_{status}:server_error"),
+                _ => format!("http_{status}:rejected"),
+            },
+            Self::ModelNotFound(_) => "model_not_found".to_string(),
+            Self::Offline(_) => "provider_offline".to_string(),
+            Self::Disabled => "provider_disabled".to_string(),
+            Self::BackgroundBlocked => "background_blocked".to_string(),
+            Self::CircuitOpen(_) => "circuit_open".to_string(),
+        }
+    }
 }
 
 /// Defines the operational purpose for the inference provider.
@@ -33,14 +116,14 @@ pub enum ModelPurpose {
 
 #[async_trait::async_trait]
 pub trait InferenceProvider: Send + Sync {
-    /// Generate a text response based on a prompt
-    async fn prompt(&self, prompt: &str) -> Result<String, InferenceError>;
-    
-    /// Generate vector embeddings for a given text
-    async fn embed(&self, text: &str) -> Result<(Vec<f32>, String, String), InferenceError>;
-    
+    /// Generate a text response based on a prompt with explicit call origin
+    async fn prompt(&self, prompt: &str, origin: InferenceOrigin) -> Result<String, InferenceError>;
+
+    /// Generate vector embeddings for a given text with explicit call origin
+    async fn embed(&self, text: &str, origin: InferenceOrigin) -> Result<(Vec<f32>, String, String), InferenceError>;
+
     /// Verify that the provider is properly configured and the required models are available
-    async fn check_health(&self, purpose: ModelPurpose) -> Result<bool, InferenceError>;
+    async fn check_health(&self, purpose: ModelPurpose, origin: InferenceOrigin) -> Result<bool, InferenceError>;
 
     /// Fast circuit-breaker: checks if the local AI service is online and responding (sub-second timeout)
     async fn is_available(&self) -> bool;
@@ -55,15 +138,15 @@ pub struct DisabledProvider;
 
 #[async_trait::async_trait]
 impl InferenceProvider for DisabledProvider {
-    async fn prompt(&self, _prompt: &str) -> Result<String, InferenceError> {
+    async fn prompt(&self, _prompt: &str, _origin: InferenceOrigin) -> Result<String, InferenceError> {
         Err(InferenceError::Disabled)
     }
 
-    async fn embed(&self, _text: &str) -> Result<(Vec<f32>, String, String), InferenceError> {
+    async fn embed(&self, _text: &str, _origin: InferenceOrigin) -> Result<(Vec<f32>, String, String), InferenceError> {
         Err(InferenceError::Disabled)
     }
 
-    async fn check_health(&self, _purpose: ModelPurpose) -> Result<bool, InferenceError> {
+    async fn check_health(&self, _purpose: ModelPurpose, _origin: InferenceOrigin) -> Result<bool, InferenceError> {
         Ok(false)
     }
 
@@ -84,7 +167,7 @@ impl InferenceProvider for DisabledProvider {
 pub fn get_inference_provider(db: Arc<DbState>) -> Box<dyn InferenceProvider> {
     match db.get_ai_provider_mode() {
         AiProviderMode::Off => Box::new(DisabledProvider),
-        AiProviderMode::Cloud => Box::new(CloudProvider { db }),
+        AiProviderMode::Cloud => Box::new(CloudProvider::new(db)),
         AiProviderMode::Local => Box::new(OllamaProvider { db }),
     }
 }

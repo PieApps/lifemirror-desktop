@@ -9,6 +9,7 @@ import { ProductivityDashboard } from "./ProductivityDashboard";
 import type { ProductivityMetrics } from "../services/analytics";
 import { formatDuration } from "../utils/formatDuration";
 import { sound } from "../utils/sound";
+import { getLocalDateString } from "../hooks/useActivityData";
 
 interface AISidebarProps {
   metrics: ProductivityMetrics;
@@ -52,21 +53,19 @@ export const AISidebar: React.FC<AISidebarProps> = ({
   const [reflectionSaved, setReflectionSaved] = useState(false);
 
   const handleSaveReflection = async () => {
-    if (!reflectionText.trim()) return;
+    if (!reflectionText.trim() || isSavingReflection) return;
     setIsSavingReflection(true);
     try {
-      await invoke("add_journal_entry", {
-        entry: {
-          timestamp: new Date().toISOString(),
-          title: "Personal Reflection",
-          content: reflectionText.trim(),
-          tags: ["reflection", "daily-flow"],
-        },
+      await invoke("add_journal", {
+        notes: reflectionText.trim(),
+        activityId: null,
+        activityIds: null,
       });
       try {
         await invoke("compile_period_note", {
           periodType: "day",
-          dateKey: new Date().toISOString().split("T")[0],
+          dateKey: getLocalDateString(),
+          skipAi: true,
         });
       } catch {}
       sound.playIgniteFocus();
