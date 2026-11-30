@@ -20,17 +20,17 @@ Designed at the intersection of technology and the liberal arts, LifeMirror repl
   - `⌘M` to toggle the tactile Web Audio synthesizer (warm woodblock ticks, golden hour closure chimes, celebration flourishes).
   - `⌘D` to enter the distraction-free **Zen Sanctum** with ambient floating focus capsule.
 * **⚡ Universal ⌘K Celestial Spotlight**:
-  Global command palette accessible from anywhere—even inside Zen Mode. Jump between today's river, the Morning Prelude, Evening Epilogue, Sound toggle, and search historical episodes and memories with instant arrow navigation.
+  Global command palette accessible from anywhere—even inside Zen Mode. Jump between today's river, the Morning Prelude, Evening Epilogue, Sound toggle, and search historical chapters and memories with instant arrow navigation.
 * **🌅 The Morning Prelude & Daily Intention Lifeline**:
   Start every morning with clarity. Set your daily intention using 1-click presets (`⚡ Deep Architecture Refactor`, `🎨 Design & Polish UI`, `🐛 Bug Triage & Hardening`, `📝 Writing & Strategy`) or custom goals. The intention anchors to the river header and floats inside the Zen Sanctum HUD.
 * **📸 "Proof of Craft" High-Resolution Flow Postcard Exporter**:
   Export breathtaking 1200x675 (16:9 Retina) dark-mode visual artifacts of your day and week. Powered by a zero-dependency HTML5 Canvas 2D engine featuring ambient auroras, serpentine milestone paths, purity metrics, top craft chapters, and literary reflections. Includes 1-click clipboard copy and PNG download.
 * **🛡️ 1-Click Privacy Scalpel in Session Drawer**:
-  Surgical privacy enforcement without digging through settings. Click the `[ 🛡️ ]` button on any episode or journey row to instantly add the domain to your SQLCipher exclusion list and physically purge raw logs.
+  Surgical privacy enforcement without digging through settings. Click the `[ 🛡️ ]` button on any chapter or journey row to instantly add the domain to your SQLCipher exclusion list and physically purge raw logs.
 * **🌟 The Friday Afternoon Tapestry (Weekly Opus)**:
   Clicking `✨ Synthesize Week` compiles your 7-day journey, reads the synthesis from your Obsidian vault, and inaugurates **The Weekly Opus Tapestry** modal with cinematic weekly reels and weekly flow postcards.
-* **✨ User-Controlled Grouping ("Episodes" vs. "Moments")**:
-  Toggle between curated, cohesive chapters of craft (`✨ Episodes`) with tactile deck bloom and micro-DNA strands, or unbundle into granular single activities (`⚡ Moments`).
+* **✨ The Semantic Lens (`📖 Story` vs. `🌊 Stream`)**:
+  Toggle between curated, context-aware chapters of craft (`📖 Story`) with focus purity metrics, tool symphonies, and micro-detour tracking, or unbundle into granular ground-truth activities (`🌊 Stream`).
 * **🌱 Day 1 Zero-State Grace & Interactive Studio Demo River**:
   On a fresh morning or upon first launch, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Chrome`) with full keyboard haptics and a non-destructive exit banner.
 * **📅 Fluid Native Date Picker & Calendar Ribbon**:

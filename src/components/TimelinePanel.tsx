@@ -2,7 +2,7 @@ import React, { useState, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldAlert, Clock, Target, BookOpen, Maximize2, Minimize2,
-  Sparkles, Download, ChevronLeft, ChevronRight, Waves, Headphones, ExternalLink, Moon, Calendar, Sunrise, Pencil
+  Sparkles, Download, ChevronLeft, ChevronRight, Waves, Headphones, ExternalLink, Moon, Calendar, Sunrise, Pencil, Activity
 } from "lucide-react";
 import { SCurveTimeline, formatCleanTitle, detectProjectContext } from "./SCurveTimeline";
 import { WeeklyView } from "./WeeklyView";
@@ -101,7 +101,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [mainTab, setMainTab] = useState<"timeline" | "vault">("timeline");
   const [isGeneratingPeriodNote, setIsGeneratingPeriodNote] = useState(false);
-  const [isGroupedTimeline, setIsGroupedTimeline] = useState<boolean>(true);
+  const [timelinePerspective, setTimelinePerspective] = useState<"story" | "stream">("story");
   const [initialVaultFile, setInitialVaultFile] = useState<string | undefined>(undefined);
   const [localIsEpilogueOpen, setLocalIsEpilogueOpen] = useState(false);
   const isEpilogueOpen = propIsEpilogueOpen !== undefined ? propIsEpilogueOpen : localIsEpilogueOpen;
@@ -277,6 +277,44 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
+
+              {/* Semantic Lens: Story (Chapters) vs Stream (Ground Truth) */}
+              {viewMode === "daily" && (
+                <div className="flex items-center p-0.5 rounded-xl bg-[var(--bg-color)]/60 dark:bg-zinc-800/40 border border-[var(--border-color)] shrink-0 ml-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playTactileTick();
+                      setTimelinePerspective("story");
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                      timelinePerspective === "story"
+                        ? "bg-violet-600 text-white shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
+                    }`}
+                    title="Story Mode — Cohesive Chapters with project context & purity"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Story</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playTactileTick();
+                      setTimelinePerspective("stream");
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                      timelinePerspective === "stream"
+                        ? "bg-violet-600 text-white shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
+                    }`}
+                    title="Stream Mode — Unbundled chronological ground truth"
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Stream</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -547,8 +585,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             onDeleteLog={onDeleteLog}
             onDeleteMemoryNode={onDeleteMemoryNode}
             activeNodeStartTime={activeNodeStartTime}
-            isGrouped={isGroupedTimeline}
-            onToggleGrouped={setIsGroupedTimeline}
+            isGrouped={timelinePerspective === 'story'}
+            onToggleGrouped={(grouped) => {
+              setTimelinePerspective(grouped ? 'story' : 'stream');
+            }}
+            timelinePerspective={timelinePerspective}
             onResumeClick={onResumeClick}
           />
         ) : viewMode === "weekly" ? (

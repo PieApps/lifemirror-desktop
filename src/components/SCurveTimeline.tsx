@@ -226,8 +226,8 @@ export function getGroupedSessionTitle(node: TimelineNode): string {
           : cleaned;
       }
     } else {
-      // Multi-activity episode synthesis:
-      // Sort activities by duration descending
+      // Multi-activity Chapter synthesis:
+      // Sort activities by duration descending to identify primary craft focus
       const sortedByDur = [...activities].sort((a, b) => b.duration - a.duration);
       const cleanedTitles = sortedByDur
         .map(a => formatCleanTitle(a.window_title, a.app_name, a.domain_tag, a.url))
@@ -241,19 +241,17 @@ export function getGroupedSessionTitle(node: TimelineNode): string {
       
       const uniqueTitles = Array.from(new Set(cleanedTitles));
 
-      if (uniqueTitles.length >= 2) {
+      if (uniqueTitles.length > 0) {
+        const topTask = uniqueTitles[0];
         if (projectContext) {
-          const topTask = uniqueTitles[0];
           const cleanTop = topTask.toLowerCase().startsWith(projectContext.toLowerCase())
             ? topTask
             : `${projectContext} · ${topTask}`;
           return cleanTop;
         }
-        return `${uniqueTitles[0]} & ${uniqueTitles[1]}`;
-      } else if (uniqueTitles.length === 1) {
-        return projectContext && !uniqueTitles[0].toLowerCase().includes(projectContext.toLowerCase())
-          ? `${projectContext} · ${uniqueTitles[0]}`
-          : uniqueTitles[0];
+        return topTask;
+      } else if (projectContext) {
+        return `${projectContext} Focus`;
       }
     }
   }
@@ -328,6 +326,7 @@ interface SCurveTimelineProps {
   isGrouped?: boolean;
   onToggleGrouped?: (grouped: boolean) => void;
   onResumeClick?: () => void;
+  timelinePerspective?: 'story' | 'stream';
 }
 
 export interface TimelineNodeTool {
@@ -341,6 +340,7 @@ export interface TimelineNodeTool {
 
 export interface TimelineNode {
   isGroupedSession: boolean;
+  isChapter?: boolean;
   id: number;
   app_name: string;
   window_title: string;
@@ -362,6 +362,10 @@ export interface TimelineNode {
   memoryData?: MemoryNode;
   tools?: TimelineNodeTool[];
   dominantProject?: string;
+  focusPurity?: number;
+  detourCount?: number;
+  detourSeconds?: number;
+  isMicroNode?: boolean;
 }
 
 // extractDomain moved to AppIcon.tsx
@@ -378,6 +382,7 @@ export function SCurveTimeline({
   isGrouped = true,
   onToggleGrouped,
   onResumeClick,
+  timelinePerspective = 'story',
 }: SCurveTimelineProps) {
   const rowHeight = 200;
   const width = 800;
@@ -449,8 +454,8 @@ export function SCurveTimeline({
 
   // Group consecutive browser/editor usages together or show unbundled moments
   const processedNodes = useMemo(() => {
-    // If ungrouped / Moments mode is explicitly requested by user:
-    if (isGrouped === false) {
+    // If Stream (raw ground truth) mode is explicitly requested by user:
+    if (timelinePerspective === 'stream' || isGrouped === false) {
       const unbundled: TimelineNode[] = [];
       const allEvents = [
         ...activities.map(a => ({ type: 'activity', time: new Date(a.start_time).getTime(), data: a as ActivityNode })),
@@ -464,6 +469,8 @@ export function SCurveTimeline({
           const actEndMs = actStartMs + act.duration * 1000;
           unbundled.push({
             isGroupedSession: false,
+            isChapter: false,
+            isMicroNode: act.duration < 30,
             id: act.id,
             app_name: act.app_name,
             window_title: formatCleanTitle(act.window_title, act.app_name, act.domain_tag, act.url),
@@ -486,6 +493,7 @@ export function SCurveTimeline({
           const dEvent = ev.data as DistractionEvent;
           unbundled.push({
             isGroupedSession: false,
+            isChapter: false,
             id: -dEvent.id,
             app_name: "Shielded Flow",
             window_title: "Distraction Blocked",
@@ -779,7 +787,7 @@ export function SCurveTimeline({
       ...distractionEvents.map(d => ({ type: 'distraction', time: new Date(d.timestamp).getTime(), data: d as DistractionEvent }))
     ].sort((a, b) => a.time - b.time);
 
-    allEvents.forEach((ev) => {
+    for (const ev of allEvents) {
       if (ev.type === 'activity') {
         const activity = ev.data as ActivityNode;
         const actStartMs = new Date(activity.start_time).getTime();
@@ -789,10 +797,30 @@ export function SCurveTimeline({
           ? (actStartMs - currentGroupEndMs) / 1000
           : 0;
 
-        // An Episode is a continuous flow session across all creative tools.
-        // As long as the pause between activities is < 900s (15 minutes) and not interrupted by a shield,
-        // it belongs to the same unified episode.
-        if (currentGroup && !currentGroup.isShield && gapSeconds < 900) {
+        // Context-Aware Chapter Clustering:
+        // A Chapter groups continuous flow across tools sharing the same project context or app.
+        // Idle breaks >= 300s (5 min) or major context switches initiate a new Chapter.
+        // Short detours (< 120s) in unrelated tools are absorbed as micro-detours with focus purity tracking.
+        const actProj = detectProjectContext([activity], []);
+        const groupProj = currentGroup?.dominantProject || (currentGroup ? detectProjectContext(currentGroup.originalActivities, currentGroup.subEvents) : null);
+
+        const isSameProject = !!(actProj && groupProj && actProj.toLowerCase() === groupProj.toLowerCase());
+        const isSameApp = currentGroup && currentGroup.app_name === activity.app_name;
+        const isMicroDetour = activity.duration < 120;
+        const isNearInTime = gapSeconds < 300;
+
+        const canGroupIntoChapter = currentGroup && 
+          !currentGroup.isShield && 
+          isNearInTime && 
+          (isSameProject || isSameApp || isMicroDetour);
+
+        if (canGroupIntoChapter && currentGroup) {
+          const isDetour = !isSameProject && !isSameApp && isMicroDetour;
+          if (isDetour) {
+            currentGroup.detourCount = (currentGroup.detourCount || 0) + 1;
+            currentGroup.detourSeconds = (currentGroup.detourSeconds || 0) + activity.duration;
+          }
+
           currentGroup.originalActivities.push(activity);
           currentGroupEndMs = Math.max(currentGroupEndMs, actEndMs);
           currentGroup.end_time = new Date(currentGroupEndMs).toISOString();
@@ -801,17 +829,31 @@ export function SCurveTimeline({
           currentGroup.duration = Math.min(calculateNonOverlappingDuration(currentGroup.originalActivities), groupSpan);
           currentGroup.total_duration = Math.max(currentGroup.duration, groupSpan);
 
+          // Update focus purity
+          const craftSecs = Math.max(0, currentGroup.duration - (currentGroup.detourSeconds || 0));
+          currentGroup.focusPurity = Math.min(100, Math.max(0, Math.round((craftSecs / Math.max(1, currentGroup.duration)) * 100)));
+
           if (activity.notes) {
             currentGroup.notes = currentGroup.notes
               ? `${currentGroup.notes} | ${activity.notes}`
               : activity.notes;
           }
         } else {
-          if (currentGroup) nodes.push(currentGroup);
+          if (currentGroup) {
+            if (currentGroup.focusPurity === undefined) {
+              const craftSecs = Math.max(0, currentGroup.duration - (currentGroup.detourSeconds || 0));
+              currentGroup.focusPurity = Math.min(100, Math.max(0, Math.round((craftSecs / Math.max(1, currentGroup.duration)) * 100)));
+            }
+            nodes.push(currentGroup);
+          }
           
           currentGroupEndMs = actEndMs;
           currentGroup = {
             isGroupedSession: true,
+            isChapter: true,
+            focusPurity: 100,
+            detourCount: 0,
+            detourSeconds: 0,
             id: activity.id,
             app_name: activity.app_name,
             window_title: formatCleanTitle(activity.window_title, activity.app_name, activity.domain_tag, activity.url) || `${activity.app_name} Flow`,
@@ -826,6 +868,7 @@ export function SCurveTimeline({
             notes: activity.notes,
             originalActivities: [activity],
             subEvents: [],
+            dominantProject: actProj || undefined,
           };
         }
       } else {
@@ -863,9 +906,13 @@ export function SCurveTimeline({
           };
         }
       }
-    });
+    }
 
     if (currentGroup) {
+      if (currentGroup.focusPurity === undefined) {
+        const craftSecs = Math.max(0, currentGroup.duration - (currentGroup.detourSeconds || 0));
+        currentGroup.focusPurity = Math.min(100, Math.max(0, Math.round((craftSecs / Math.max(1, currentGroup.duration)) * 100)));
+      }
       nodes.push(currentGroup);
     }
 
@@ -1460,14 +1507,20 @@ export function SCurveTimeline({
                       {getGroupedSessionTitle(node)}
                     </h4>
 
-                    {/* Symphony indicator showing touchpoints and tool count */}
-                    {node.isGroupedSession && (node.originalActivities.length > 1 || (node.tools && node.tools.length > 1)) && (
-                      <div className="flex items-center gap-1.5 my-1 text-[9px] text-[var(--text-muted)] font-mono">
+                    {/* Symphony indicator showing touchpoints, tool count, and micro-detours */}
+                    {node.isGroupedSession && (node.originalActivities.length > 1 || (node.tools && node.tools.length > 1) || (node.detourCount && node.detourCount > 0)) && (
+                      <div className="flex items-center gap-1.5 my-1 text-[9px] text-[var(--text-muted)] font-mono flex-wrap">
                         <span>{node.originalActivities.length} touchpoints</span>
                         {node.tools && node.tools.length > 1 && (
                           <>
                             <span>•</span>
                             <span className="text-violet-400 font-semibold">{node.tools.length} tools</span>
+                          </>
+                        )}
+                        {node.detourCount !== undefined && node.detourCount > 0 && (
+                          <>
+                            <span>•</span>
+                            <span className="text-amber-500/90 font-semibold">{node.detourCount} {node.detourCount === 1 ? 'detour' : 'detours'}</span>
                           </>
                         )}
                       </div>
@@ -1487,7 +1540,7 @@ export function SCurveTimeline({
                         title={node.end_time && node.end_time !== node.start_time ? `Span: ${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.total_duration ? ` (${formatDuration(node.total_duration)} total)` : ''}` : undefined}
                       >
                         {node.isGroupedSession && node.end_time && node.end_time !== node.start_time
-                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.total_duration && node.total_duration > node.duration ? ` • ${Math.round((node.duration / node.total_duration) * 100)}% purity` : ''}`
+                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.focusPurity !== undefined ? ` • ${node.focusPurity}% purity` : (node.total_duration && node.total_duration > node.duration ? ` • ${Math.round((node.duration / node.total_duration) * 100)}% purity` : '')}`
                           : getFormatTime(node.start_time)}
                       </span>
                       <div className="flex items-center gap-1.5">

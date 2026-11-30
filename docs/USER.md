@@ -129,10 +129,10 @@ In the AI sidebar on the right:
 Scroll through a winding serpentine infographic mapping your computer usage. Monitored active OS window sessions sit alongside browser tab events. 
 * **The Estuary of Time:** The currently active task breathes with dual-frequency out-pulsing rings (`animate-ping` & `animate-pulse`), a glowing emerald halo, and a live `FLOWING · {duration}` badge ticking up smoothly second-by-second.
 * **Timeline App Icons & Dynamic Favicons:** Displays dynamic website favicons and custom brand-colored vector icons (VS Code, Discord, Slack, terminal, Spotify, Figma, etc.) for popular desktop applications.
-* **User-Controlled Grouping ("Episodes" vs. "Moments"):** Use the glass segmented switcher on the timeline toolbar to switch between:
-  * **`✨ Episodes`**: Curated, cohesive chapters of flow featuring tactile deck bloom and micro-DNA domain strands.
-  * **`⚡ Moments`**: Unbundled, granular activities where every single action is rendered as its own distinct card on the river timeline.
-  * **Instant Drawer Ungroup**: An **`Expand into Moments`** button in the session drawer header allows instantly unbundling any episode onto the river timeline.
+* **The Semantic Lens (`📖 Story` vs. `🌊 Stream`):** Use the glass segmented switcher on the timeline toolbar beside the date navigation to toggle perspectives:
+  * **`📖 Story (Chapters)`**: The default view. Synthesizes activities into intelligent, context-aware chapters bounded by project/workspace affinity and tool flow (< 300s). Fleeting micro-detours (< 120s) do not shatter the chapter; they are honestly tracked with focus purity percentages (e.g. `96% purity • 1 detour`) and touchpoint counts.
+  * **`🌊 Stream (Ground Truth)`**: Unbundled, granular chronological moments where every single action is rendered as its own distinct node with micro-event visual scaling (`isMicroNode` for `< 30s` blips).
+  * **Instant Drawer Ungroup**: An **`Expand into Stream`** button in the session drawer header allows instantly unbundling any chapter onto the river timeline.
 * **Day 1 Zero-State Grace & Interactive Studio Demo River:** On a fresh morning or zero-activity day, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Google Chrome`) with full keyboard haptics and a floating `[ Exit Demo ]` banner.
 
 ---
@@ -151,8 +151,8 @@ LifeMirror is designed to be played like a fine musical instrument without reach
 ### ⚡ Universal ⌘K Celestial Spotlight Command Palette
 Press **`⌘K`** (or click the search jewel in the header) from anywhere in the application—even inside Zen Mode—to open the global command palette:
 * **Instant Actions**: Execute core workflows immediately (`🌅 Evening Epilogue & Daily Reel`, `🌅 Morning Prelude & Set Intention`, `🧘 Toggle Zen Sanctum`, `🔒 Toggle Incognito Isolation`, `🎵 Focus Soundtrack Companion`, `📅 Jump to Today's River`, `🔊 Toggle Tactile Sound`).
-* **Omni-Search**: Search across past episodes, memories, and app categories with instant arrow-key navigation (`↑` / `↓`) and `Enter` execution.
-* **Category Filter Pills**: Quickly filter between `All Results`, `Actions`, `Memories`, and `Episodes`.
+* **Omni-Search**: Search across past chapters, memories, and app categories with instant arrow-key navigation (`↑` / `↓`) and `Enter` execution.
+* **Category Filter Pills**: Quickly filter between `All Results`, `Actions`, `Memories`, and `Chapters`.
 
 ---
 
@@ -175,7 +175,7 @@ Close your day and week with intentional celebration rather than cognitive fatig
 ---
 
 ### 🛡️ 1-Click Privacy Scalpel & Physical Erasure
-* **Drawer-Header Domain Exclusion**: Inspect any episode in the Session Drawer and click `[ 🛡️ ]` to instantly exclude the dominant domain and scrub historical logs without leaving the timeline.
+* **Drawer-Header Domain Exclusion**: Inspect any chapter in the Session Drawer and click `[ 🛡️ ]` to instantly exclude the dominant domain and scrub historical logs without leaving the timeline.
 * **Granular Journey Scalpel**: Every row in the Journey Trail breakdown features an inline `[ 🛡️ ]` button to surgically exclude specific sub-domains or web applications.
 * **Domain Exclusion Settings**: Open **Settings** → **Privacy & Excluded Domains** to manage exclusions or toggle category presets (Banking & Finance, Healthcare, Personal Webmail, Local Intranets).
 * **Physical Erasure**: Deleting activities executes SQLite's `PRAGMA secure_delete = ON` and WAL truncation, overwriting freed pages on disk. Personal notes remain safe in unattached storage.
