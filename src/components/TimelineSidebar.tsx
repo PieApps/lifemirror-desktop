@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Edit2, MessageSquare, Trash2, FileText, Sparkles, Copy, FolderOpen, CheckCheck, Layers, ChevronDown, ChevronUp, Shield } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl, openPath } from '@tauri-apps/plugin-opener';
@@ -521,7 +522,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
 
   if (!node) return null;
 
-  return (
+  return createPortal(
     <>
       {/* Backdrop overlay for clicking outside to close */}
       <div 
@@ -658,11 +659,11 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
 
                 <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                   {node.dominantProject && (
-                    <span className="text-[10px] font-bold text-violet-300 px-2 py-0.5 rounded-full bg-violet-600/20 border border-violet-500/30 inline-block">
+                    <span className="text-[10px] font-bold text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded-full bg-violet-600/15 dark:bg-violet-600/20 border border-violet-500/30 inline-block">
                       {node.dominantProject}
                     </span>
                   )}
-                  <span className="text-[10px] font-semibold text-zinc-300 px-2 py-0.5 rounded-full bg-zinc-800/60 border border-white/5 inline-block">
+                  <span className="text-[10px] font-semibold text-[var(--text-color)] px-2 py-0.5 rounded-full bg-black/5 dark:bg-zinc-800/60 border border-[var(--border-color)] inline-block">
                     {node.isMemoryNode ? '✨ Synthesized Flow' : `${node.source} Episode`}
                   </span>
                   {node.isGroupedSession && (
@@ -810,7 +811,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                       <div className="flex items-center justify-center w-5 h-5 rounded-md bg-violet-500/10 text-violet-400 text-[10px] font-mono font-bold shrink-0 mt-1">
                         #{idx + 1}
                       </div>
-                      <div className="relative z-10 w-9 h-9 shrink-0 bg-[var(--bg-primary)] p-0.5 rounded-xl shadow-xs">
+                      <div className="relative z-10 w-9 h-9 shrink-0 bg-[var(--card-bg)] p-0.5 rounded-xl shadow-xs">
                         <AppIcon
                           appName={event.app || node.app_name}
                           url={event.url}
@@ -1036,6 +1037,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
         }}
         onCancel={() => setIsDeleteNoteModalOpen(false)}
       />
-    </>
+    </>,
+    document.body
   );
 }

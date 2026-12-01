@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./hooks/useSettings";
-import { useActivityData } from "./hooks/useActivityData";
+import { useActivityData, getLocalDateString } from "./hooks/useActivityData";
 import { useFocus } from "./hooks/useFocus";
 import { useLocalAI } from "./hooks/useLocalAI";
 import { useSearch } from "./hooks/useSearch";
@@ -282,15 +282,15 @@ function App() {
   const sidepanelWidthRef = useRef(sidepanelWidth);
   sidepanelWidthRef.current = sidepanelWidth;
 
-  // Window resize listener: prevent sidebar from crushing timeline below minimum safe width
+  // Window resize listener: prevent sidebar from crushing timeline or overflowing narrow viewports
   useEffect(() => {
     const handleWindowResize = () => {
       const container = document.getElementById("main-app-layout-container");
       if (!container) return;
       const containerWidth = container.getBoundingClientRect().width;
       if (containerWidth > 0 && typeof window !== "undefined" && window.innerWidth >= 640) {
-        // Guarantee timeline maintains at least 380px
-        const maxAllowed = Math.max(280, Math.min(750, containerWidth - 380));
+        // Guarantee timeline maintains at least 400px (and leave room for gap/resizer)
+        const maxAllowed = Math.max(260, Math.min(750, containerWidth - 400));
         if (sidepanelWidthRef.current > maxAllowed) {
           setSidepanelWidth(maxAllowed);
           try {
@@ -300,6 +300,7 @@ function App() {
       }
     };
 
+    handleWindowResize();
     window.addEventListener("resize", handleWindowResize);
     return () => window.removeEventListener("resize", handleWindowResize);
   }, []);
@@ -411,7 +412,7 @@ function App() {
   const yesterdayStats = useMemo(() => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const yesterdayStr = getLocalDateString(yesterday);
     const yesterdayItems = data.weeklySummaries.filter(s => s.date === yesterdayStr);
     const totalDuration = yesterdayItems.reduce((acc, s) => acc + s.total_duration, 0);
     const sortedApps = [...yesterdayItems].sort((a, b) => b.total_duration - a.total_duration);
@@ -515,6 +516,7 @@ function App() {
       {!isZenMode && (
         <Header
           theme={settings.theme}
+          resolvedTheme={settings.resolvedTheme}
           setTheme={settings.setTheme}
           isIncognito={settings.isIncognito}
           trackingActive={settings.trackingActive}
@@ -637,12 +639,14 @@ function App() {
             <div 
               style={{ 
                 width: typeof window !== "undefined" && window.innerWidth >= 640 ? `${sidepanelWidth}px` : undefined,
-                maxWidth: 'min(750px, calc(100% - 360px))'
+                maxWidth: 'min(750px, calc(100% - 400px))'
               }}
               className="sidebar-panel-wrapper space-y-3 sm:space-y-6 flex flex-col sm:h-full sm:overflow-hidden sm:pr-1 sm:pb-6"
             >
               {settings.showSettings ? (
                 <SettingsPanel
+                  theme={settings.theme}
+                  setTheme={settings.setTheme}
                   isIncognito={settings.isIncognito}
                   onToggleIncognito={settings.handleToggleIncognito}
                   aiUrl={settings.ollamaUrl}
@@ -817,11 +821,10 @@ function App() {
         }}
         onStartFocus={async (intent) => {
           try {
-            const today = new Date().toISOString().slice(0, 10);
+            const today = getLocalDateString();
             localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
           } catch {}
-          focus.setIntentionInput(intent);
-          await focus.handleStartFocus();
+          await focus.handleStartFocus(intent);
           sound.playFocusIgnite();
         }}
         yesterdayStats={yesterdayStats}

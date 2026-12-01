@@ -343,7 +343,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     <div className={`markdown-renderer space-y-1 ${className}`}>
       {/* Top Executive KPI Strip */}
       {hasKpis && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 p-3 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
+        <div className="grid grid-cols-2 @[520px]:grid-cols-4 gap-2 mb-4 p-3 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
           {frontmatter.active_duration && (
             <div className="flex flex-col p-2.5 rounded-xl bg-[var(--card-bg)] border border-[var(--border-color)]">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">

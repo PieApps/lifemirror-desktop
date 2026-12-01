@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -204,7 +205,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
       <div className="relative w-full max-w-2xl bg-zinc-950/95 border border-violet-500/30 rounded-2xl shadow-2xl p-6 overflow-hidden flex flex-col max-h-[90vh]">
         {/* Glow ambient background aura */}
@@ -290,7 +291,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
                       Local Library Directory
                     </span>
                     <span className="text-xs font-mono text-zinc-300 truncate block">
-                      {musicDir || "Scanning /home/$USER/Music..."}
+                      {musicDir || (isLoadingTracks ? "Discovering local music folder..." : "No music directory configured")}
                     </span>
                   </div>
                 </div>
@@ -537,6 +538,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

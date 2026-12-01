@@ -5,11 +5,12 @@ export function useFocus() {
   const [activeIntention, setActiveIntention] = useState("");
   const [intentionInput, setIntentionInput] = useState("");
 
-  const handleStartFocus = async () => {
-    if (!intentionInput.trim()) return;
+  const handleStartFocus = async (overrideIntention?: string) => {
+    const target = (overrideIntention ?? intentionInput).trim();
+    if (!target) return;
     try {
-      await invoke("set_db_setting", { key: "active_intention", value: intentionInput.trim() });
-      setActiveIntention(intentionInput.trim());
+      await invoke("set_db_setting", { key: "active_intention", value: target });
+      setActiveIntention(target);
       setIntentionInput("");
     } catch (err) {
       console.error(err);

@@ -176,7 +176,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
 
           <kbd
             onClick={onClose}
-            className="px-2 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] hover:text-[var(--text-color)] bg-zinc-800/60 hover:bg-zinc-800 rounded-lg border border-white/5 cursor-pointer transition-colors"
+            className="px-2 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] hover:text-[var(--text-color)] bg-black/5 dark:bg-zinc-800/60 hover:bg-black/10 dark:hover:bg-zinc-800 rounded-lg border border-[var(--border-color)] cursor-pointer transition-colors"
           >
             ESC
           </kbd>
@@ -433,18 +433,18 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
         <div className="p-3 border-t border-[var(--border-color)] bg-[var(--bg-color)]/60 flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-white/5">↑</kbd>
-              <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-white/5">↓</kbd>
+              <kbd className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-zinc-800 text-[var(--text-color)] border border-[var(--border-color)]">↑</kbd>
+              <kbd className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-zinc-800 text-[var(--text-color)] border border-[var(--border-color)]">↓</kbd>
               <span>navigate</span>
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-white/5">↵</kbd>
+              <kbd className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-zinc-800 text-[var(--text-color)] border border-[var(--border-color)]">↵</kbd>
               <span>run / inspect</span>
             </span>
           </div>
 
           <span className="flex items-center gap-1">
-            <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-white/5">esc</kbd>
+            <kbd className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-zinc-800 text-[var(--text-color)] border border-[var(--border-color)]">esc</kbd>
             <span>close</span>
           </span>
         </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { X, Sparkles, Copy, CheckCheck, BookOpen, Moon, Compass, Award, Check, Play, Camera } from 'lucide-react';
 import { formatDuration } from '../utils/formatDuration';
@@ -197,7 +198,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
       <div className="relative w-full max-w-xl glass rounded-3xl shadow-2xl border border-amber-500/25 overflow-hidden bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300">
         
@@ -301,7 +302,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
             <div className="grid grid-cols-3 gap-2 mt-2 pt-3 border-t border-[var(--border-color)]/40 text-center">
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Focused Flow</span>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Active Flow</span>
                 <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(totalFocusSeconds)}</span>
               </div>
               <div>
@@ -457,6 +458,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

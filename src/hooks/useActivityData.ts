@@ -223,6 +223,19 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         } catch (err) {
           console.error("Failed to load distraction events:", err);
         }
+
+        // Preload current week + yesterday summaries so Morning Prelude & WeeklyView have immediate data
+        try {
+          const weekRange = getWeekRange(selectedDate);
+          const yest = new Date();
+          yest.setDate(yest.getDate() - 1);
+          const yestStr = getLocalDateString(yest);
+          const summaryStart = yestStr < weekRange.start ? yestStr : weekRange.start;
+          const summaries = await invoke<DailySummary[]>("get_weekly_summary", { startDate: summaryStart, endDate: weekRange.end });
+          setWeeklySummaries(summaries);
+        } catch (err) {
+          console.error("Failed to preload weekly summaries:", err);
+        }
       } else if (viewMode === "weekly") {
         const range = getWeekRange(selectedDate);
         const summaries = await invoke<DailySummary[]>("get_weekly_summary", { startDate: range.start, endDate: range.end });

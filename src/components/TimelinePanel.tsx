@@ -183,9 +183,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   return (
     <div className="timeline-panel-wrapper relative min-h-[350px] sm:min-h-0 sm:h-full bg-[var(--card-bg)] rounded-3xl border border-[var(--border-color)] overflow-hidden flex flex-col">
-      <div className="p-3 sm:px-5 sm:py-3.5 border-b border-[var(--border-color)] flex flex-wrap items-center justify-between gap-3">
+      <div className={`${isZenMode ? "pt-14 px-3 pb-3 sm:px-5 sm:pb-3.5" : "p-3 sm:px-5 sm:py-3.5"} border-b border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 sm:gap-3`}>
         {/* Main Navigation & Temporal Baton */}
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
           <div className="flex bg-[var(--bg-color)]/60 dark:bg-zinc-800/40 p-1 rounded-2xl border border-[var(--border-color)] shrink-0">
             <button
               onClick={() => setMainTab("timeline")}
@@ -213,7 +213,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
 
           {mainTab === "timeline" && (
-            <div className="flex items-center bg-[var(--bg-color)]/60 dark:bg-zinc-800/40 p-1 rounded-2xl border border-[var(--border-color)] shrink-0 gap-1">
+            <div className="flex items-center flex-wrap bg-[var(--bg-color)]/60 dark:bg-zinc-800/40 p-1 rounded-2xl border border-[var(--border-color)] max-w-full gap-1">
               <div className="flex items-center">
                 <button
                   onClick={() => setViewMode("daily")}
@@ -467,7 +467,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 min-w-0">
                 {/* Ambient Flow Sensing Indicator */}
                 <div className="hidden md:flex items-center gap-2 text-xs text-[var(--text-muted)] min-w-0 flex-1 max-w-[42%] overflow-hidden">
                   <Waves className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0 animate-pulse" />
@@ -502,7 +502,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </div>
 
                 {/* Serene Intention Input */}
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full justify-end">
                   {/* Focus Soundtrack Launcher */}
                   <button
                     type="button"

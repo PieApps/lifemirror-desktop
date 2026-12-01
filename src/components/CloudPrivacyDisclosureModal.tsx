@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Shield, Eye, Lock, ExternalLink, AlertTriangle, X, Check, ArrowRight, Loader2 } from "lucide-react";
 
@@ -103,13 +104,13 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
   const currentPolicy = providerPolicies[provider] || providerPolicies.custom;
   const currentProviderName = providerNames[provider] || "Cloud AI";
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
       <div 
         role="dialog"
         aria-modal="true"
         aria-labelledby="cloud-privacy-title"
-        className="relative w-full max-w-xl bg-[var(--card-bg)] border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col text-left max-h-[90vh]"
+        className="relative w-full max-w-xl bg-[var(--card-bg)] dark:bg-zinc-950/95 border border-[var(--border-color)] rounded-2xl shadow-2xl overflow-hidden flex flex-col text-left max-h-[90vh]"
       >
         {/* Accent Strip */}
         <div className="h-1.5 w-full bg-gradient-to-r from-amber-500 via-rose-500 to-violet-600" />
@@ -123,7 +124,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
           <X className="w-4 h-4" />
         </button>
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
           {/* Header */}
           <div>
             <div className="flex items-center gap-2 mb-1.5">
@@ -220,7 +221,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
                     <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading actual local sessions...
                   </div>
                 ) : (
-                  <pre className="text-[10.5px] leading-relaxed text-zinc-300">
+                  <pre className="text-[10.5px] leading-relaxed text-zinc-800 dark:text-zinc-300">
 {JSON.stringify({
   target_model: model || "default",
   prompt_context: {
@@ -233,24 +234,23 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
               </div>
             )}
           </div>
+        </div>
 
-          {/* Consent Checkbox */}
-          <div className="pt-2 border-t border-[var(--border-color)]">
-            <label className="flex items-start gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={agreed}
-                onChange={(e) => setAgreed(e.target.checked)}
-                className="mt-0.5 rounded border-[var(--border-color)] text-violet-600 focus:ring-violet-500/40 w-4 h-4 cursor-pointer"
-              />
-              <span className="text-xs text-[var(--text-color)] leading-snug font-medium">
-                I understand and agree to send my recent app and window titles to {currentProviderName} to generate reflections.
-              </span>
-            </label>
-          </div>
+        {/* Sticky Consent & Actions Footer */}
+        <div className="p-5 sm:px-6 sm:py-4 border-t border-[var(--border-color)] bg-[var(--surface-color)]/60 shrink-0 space-y-3">
+          <label className="flex items-start gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={agreed}
+              onChange={(e) => setAgreed(e.target.checked)}
+              className="mt-0.5 rounded border-[var(--border-color)] text-violet-600 focus:ring-violet-500/40 w-4 h-4 cursor-pointer"
+            />
+            <span className="text-xs text-[var(--text-color)] leading-snug font-medium">
+              I understand and agree to send my recent app and window titles to {currentProviderName} to generate reflections.
+            </span>
+          </label>
 
-          {/* Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-1">
             <button
               type="button"
               onClick={onCancel}
@@ -270,6 +270,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

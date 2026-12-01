@@ -403,53 +403,30 @@ pub fn set_vault_directory(db: State<'_, Arc<DbState>>, path: String) -> Result<
 }
 
 #[tauri::command]
-pub fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String> {
-    let vault_path = resolve_vault_path(&db);
-    ensure_vault_initialized(&vault_path)?;
-    let p_count = sync_projects_to_vault(&db, &vault_path)?;
-    let s_count = sync_recent_sessions_to_vault(&db, &vault_path)?;
-    Ok(p_count + s_count)
+pub async fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String> {
+    let db_arc = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_path = resolve_vault_path(&db_arc);
+        ensure_vault_initialized(&vault_path)?;
+        let p_count = sync_projects_to_vault(&db_arc, &vault_path)?;
+        let s_count = sync_recent_sessions_to_vault(&db_arc, &vault_path)?;
+        Ok(p_count + s_count)
+    })
+    .await
+    .map_err(|e| format!("Vault sync task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, String> {
-    let vault_path = resolve_vault_path(&db);
-    ensure_vault_initialized(&vault_path)?;
+pub async fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, String> {
+    let db_arc = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_path = resolve_vault_path(&db_arc);
+        ensure_vault_initialized(&vault_path)?;
 
-    // Automatically sync projects and sessions from database if not already on disk
-    let _ = sync_projects_to_vault(&db, &vault_path);
-    let _ = sync_recent_sessions_to_vault(&db, &vault_path);
+        let mut files = Vec::new();
 
-    let mut files = Vec::new();
-
-    // Check root files (index.md, log.md, etc.)
-    if let Ok(entries) = std::fs::read_dir(&vault_path) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
-                if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                    let meta = entry.metadata().ok();
-                    let updated_at = meta.as_ref().and_then(|m| m.modified().ok())
-                        .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string())
-                        .unwrap_or_default();
-                    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-
-                    files.push(VaultFileItem {
-                        name: file_name.to_string(),
-                        relative_path: file_name.to_string(),
-                        category: "root".to_string(),
-                        updated_at,
-                        size,
-                    });
-                }
-            }
-        }
-    }
-
-    // Check categories: projects, topics, sessions, periodic
-    for category in &["projects", "topics", "sessions", "periodic"] {
-        let cat_dir = vault_path.join(category);
-        if let Ok(entries) = std::fs::read_dir(&cat_dir) {
+        // Check root files (index.md, log.md, etc.)
+        if let Ok(entries) = std::fs::read_dir(&vault_path) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
@@ -462,8 +439,8 @@ pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, S
 
                         files.push(VaultFileItem {
                             name: file_name.to_string(),
-                            relative_path: format!("{category}/{file_name}"),
-                            category: category.to_string(),
+                            relative_path: file_name.to_string(),
+                            category: "root".to_string(),
                             updated_at,
                             size,
                         });
@@ -471,23 +448,52 @@ pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, S
                 }
             }
         }
-    }
 
-    // Sort: root files first, then newest updated
-    files.sort_by(|a, b| {
-        if a.category == "root" && b.category != "root" {
-            std::cmp::Ordering::Less
-        } else if a.category != "root" && b.category == "root" {
-            std::cmp::Ordering::Greater
-        } else {
-            b.updated_at.cmp(&a.updated_at)
+        // Check categories: projects, topics, sessions, periodic
+        for category in &["projects", "topics", "sessions", "periodic"] {
+            let cat_dir = vault_path.join(category);
+            if let Ok(entries) = std::fs::read_dir(&cat_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
+                        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+                            let meta = entry.metadata().ok();
+                            let updated_at = meta.as_ref().and_then(|m| m.modified().ok())
+                                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string())
+                                .unwrap_or_default();
+                            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+                            files.push(VaultFileItem {
+                                name: file_name.to_string(),
+                                relative_path: format!("{category}/{file_name}"),
+                                category: category.to_string(),
+                                updated_at,
+                                size,
+                            });
+                        }
+                    }
+                }
+            }
         }
-    });
 
-    Ok(VaultStructure {
-        vault_path: vault_path.to_string_lossy().to_string(),
-        files,
+        // Sort: root files first, then newest updated
+        files.sort_by(|a, b| {
+            if a.category == "root" && b.category != "root" {
+                std::cmp::Ordering::Less
+            } else if a.category != "root" && b.category == "root" {
+                std::cmp::Ordering::Greater
+            } else {
+                b.updated_at.cmp(&a.updated_at)
+            }
+        });
+
+        Ok(VaultStructure {
+            vault_path: vault_path.to_string_lossy().to_string(),
+            files,
+        })
     })
+    .await
+    .map_err(|e| format!("Vault list task failed: {e}"))?
 }
 
 #[tauri::command]

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 @theme {
   --color-primary: #8b5cf6;
   --color-primary-dark: #6d28d9;
@@ -7,6 +9,7 @@
 
 :root {
   --bg-color: #ffffff;
+  --bg-primary: #ffffff;
   --text-color: #1f2937;
   --text-muted: #6b7280;
   --border-color: rgba(0, 0, 0, 0.08);
@@ -28,6 +31,7 @@
 
 [data-theme="dark"] {
   --bg-color: #0d0d11;
+  --bg-primary: #181821;
   --text-color: #f3f4f6;
   --text-muted: #9ca3af;
   --border-color: rgba(255, 255, 255, 0.08);
@@ -151,14 +155,13 @@ html.app-hidden *::after {
     width: auto;
     height: 100%;
     min-height: 0;
-    contain: layout style;
   }
 
   .sidebar-panel-wrapper {
     flex: 0 0 auto;
+    min-width: 0;
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    contain: layout style;
   }
 }

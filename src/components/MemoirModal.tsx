@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X, Copy, Check, BookOpen, Download, CheckCheck } from "lucide-react";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { sound } from "../utils/sound";
@@ -149,7 +150,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
     }
   };
 
-  return (
+  return createPortal(
     <div 
       className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
       onClick={onClose}
@@ -305,6 +306,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

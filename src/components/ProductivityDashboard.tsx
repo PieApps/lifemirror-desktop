@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { formatDuration, type ProductivityMetrics } from "../services/analytics";
 import { Zap, Code, MessageCircle, Compass, Layers, TrendingUp, X, Clock, ChevronDown } from "lucide-react";
 
@@ -202,7 +203,7 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({ me
       )}
 
       {/* Drill-down Modal */}
-      {activeModal && (
+      {activeModal && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="relative w-full max-w-lg max-h-[80vh] flex flex-col glass rounded-2xl shadow-2xl border border-[var(--border-color)] overflow-hidden animate-in zoom-in-95 duration-200">
             
@@ -310,7 +311,8 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({ me
             </div>
 
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>

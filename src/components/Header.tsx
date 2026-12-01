@@ -1,12 +1,14 @@
 import React from "react";
 import {
-  ShieldAlert, Settings as SettingsIcon, Sun, Moon, Search, Volume2, VolumeX
+  ShieldAlert, Settings as SettingsIcon, Sun, Moon, Monitor, Search, Volume2, VolumeX
 } from "lucide-react";
 import { useSoundState } from "../utils/sound";
+import type { ThemePreference } from "../hooks/useSettings";
 
 interface HeaderProps {
-  theme: "dark" | "light";
-  setTheme: (theme: "dark" | "light") => void;
+  theme: ThemePreference;
+  resolvedTheme: "dark" | "light";
+  setTheme: (theme: ThemePreference) => void;
   isIncognito: boolean;
   trackingActive: boolean;
   activeAppName?: string;
@@ -17,6 +19,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   theme,
+  resolvedTheme,
   setTheme,
   isIncognito,
   trackingActive,
@@ -26,6 +29,14 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSpotlight,
 }) => {
   const [isSoundEnabled, toggleSound] = useSoundState();
+  const nextTheme: ThemePreference =
+    theme === "system" ? "light" : theme === "light" ? "dark" : "system";
+  const themeTitle =
+    theme === "system"
+      ? `Theme: System (${resolvedTheme === "dark" ? "Dark" : "Light"}) — Switch to Light Mode`
+      : theme === "light"
+      ? "Theme: Light Mode — Switch to Dark Mode"
+      : "Theme: Dark Mode — Switch to System Theme";
   return (
     <header className="sticky top-0 z-40 glass border-b border-[var(--border-color)] px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-2 sm:gap-4">
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -48,16 +59,16 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
       
       {/* Omniscient Spotlight Search Bar Trigger */}
-      <div className="flex-1 max-w-md mx-2 sm:mx-8 relative">
+      <div className="flex-1 min-w-0 max-w-md mx-1 sm:mx-6 relative">
         <button
           onClick={onOpenSpotlight}
-          className="flex items-center justify-between w-full bg-[var(--bg-color)]/60 hover:bg-[var(--bg-color)] border border-[var(--border-color)] hover:border-violet-500/40 rounded-xl py-1.5 sm:py-2 pl-3.5 pr-2.5 text-xs sm:text-sm text-[var(--text-muted)] hover:text-[var(--text-color)] transition-all cursor-pointer group shadow-inner"
+          className="flex items-center justify-between w-full min-w-0 overflow-hidden bg-[var(--bg-color)]/60 hover:bg-[var(--bg-color)] border border-[var(--border-color)] hover:border-violet-500/40 rounded-xl py-1.5 sm:py-2 pl-3.5 pr-2.5 text-xs sm:text-sm text-[var(--text-muted)] hover:text-[var(--text-color)] transition-all cursor-pointer group shadow-inner"
         >
-          <div className="flex items-center gap-2.5">
-            <Search className="w-4 h-4 text-violet-400 group-hover:scale-110 transition-transform" />
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <Search className="w-4 h-4 text-violet-400 group-hover:scale-110 transition-transform shrink-0" />
             <span className="truncate">Search memories, run commands...</span>
           </div>
-          <kbd className="hidden min-[480px]:inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-mono font-bold text-[var(--text-muted)] bg-black/5 dark:bg-white/10 rounded-md border border-black/5 dark:border-white/10 shadow-xs">
+          <kbd className="hidden min-[480px]:inline-flex items-center gap-0.5 px-2 py-0.5 ml-2 shrink-0 text-[10px] font-mono font-bold text-[var(--text-muted)] bg-black/5 dark:bg-white/10 rounded-md border border-black/5 dark:border-white/10 shadow-xs">
             ⌘K
           </kbd>
         </button>
@@ -95,11 +106,17 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         <button
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          onClick={() => setTheme(nextTheme)}
           className="p-2 sm:p-2.5 rounded-xl transition-all border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer"
-          title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          title={themeTitle}
         >
-          {theme === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-violet-600" />}
+          {theme === "system" ? (
+            <Monitor className="w-4 h-4 text-sky-500 dark:text-sky-400" />
+          ) : theme === "dark" ? (
+            <Sun className="w-4 h-4 text-amber-400" />
+          ) : (
+            <Moon className="w-4 h-4 text-violet-600" />
+          )}
         </button>
 
         <button

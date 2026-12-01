@@ -188,6 +188,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
   const [newNoteTitle, setNewNoteTitle] = useState<string>("");
   const [newNoteCategory, setNewNoteCategory] = useState<"projects" | "topics">("projects");
   const [isMemoirModalOpen, setIsMemoirModalOpen] = useState<boolean>(false);
+  const [visibleLimit, setVisibleLimit] = useState<number>(80);
 
   // Deletion and clearing modal states
   const [noteToDelete, setNoteToDelete] = useState<VaultFileItem | null>(null);
@@ -432,6 +433,12 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
     });
   }, [files, searchQuery, shelf]);
 
+  useEffect(() => {
+    setVisibleLimit(80);
+  }, [searchQuery, shelf]);
+
+  const visibleFiles = useMemo(() => filteredFiles.slice(0, visibleLimit), [filteredFiles, visibleLimit]);
+
   return (
     <div className="wiki-vault-container h-full flex flex-col bg-[var(--card-bg)] rounded-3xl border border-[var(--border-color)] overflow-hidden">
       {/* Top Header Bar */}
@@ -629,12 +636,18 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
 
           {/* Files List */}
           <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-            {filteredFiles.length === 0 ? (
+            {isLoading && files.length === 0 ? (
+              <div className="p-6 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+                <span>Indexing vault notes...</span>
+              </div>
+            ) : filteredFiles.length === 0 ? (
               <div className="p-6 text-center text-xs text-[var(--text-muted)] italic">
                 {searchQuery ? "No matching notes found." : "No notes in this category."}
               </div>
             ) : (
-              filteredFiles.map((file) => {
+              <>
+              {visibleFiles.map((file) => {
                 const isSelected = selectedFile?.relative_path === file.relative_path;
                 const displayInfo = getNoteDisplayInfo(file);
                 return (
@@ -685,7 +698,17 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     </div>
                   </div>
                 );
-              })
+              })}
+              {filteredFiles.length > visibleLimit && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + 100)}
+                  className="w-full py-2 px-3 mt-1 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:border-violet-500/40 text-xs font-semibold text-violet-600 dark:text-violet-400 transition-colors cursor-pointer"
+                >
+                  Show more ({filteredFiles.length - visibleLimit} remaining)
+                </button>
+              )}
+              </>
             )}
           </div>
         </div>

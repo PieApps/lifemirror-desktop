@@ -12,6 +12,23 @@ export function DistractionToast() {
   const chimePlayedRef = useRef(false);
 
   useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const saved = localStorage.getItem("theme");
+      const resolved = saved === "dark" || saved === "light" ? saved : (media.matches ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", resolved);
+      document.documentElement.classList.toggle("dark", resolved === "dark");
+    };
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+    window.addEventListener("storage", applyTheme);
+    return () => {
+      media.removeEventListener("change", applyTheme);
+      window.removeEventListener("storage", applyTheme);
+    };
+  }, []);
+
+  useEffect(() => {
     // Listen for the distraction event from Rust
     const unlisten = listen<{ title: string; duration: number; custom_image?: string; custom_quote?: string }>("distraction-tick", (event) => {
       setDistractingTitle(event.payload.title);

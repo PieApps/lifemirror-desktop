@@ -1,9 +1,11 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, openPath } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
-import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw, Volume2, Clock, ShieldCheck } from "lucide-react";
+import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw, Volume2, Clock, ShieldCheck, Monitor, Sun, Moon } from "lucide-react";
 import { sound } from "../utils/sound";
+import type { ThemePreference } from "../hooks/useSettings";
 import { CloudPrivacyDisclosureModal } from "./CloudPrivacyDisclosureModal";
 import { ConfirmModal } from "./ConfirmModal";
 import { CATEGORIES, ActivityCategory, getCategoryOverrides, saveCategoryOverrides, CategoryOverrides } from "../utils/categoryMapper";
@@ -13,6 +15,8 @@ import { normalizeDomain } from "../utils/domainRules";
 type SettingsTab = "general" | "focus" | "ai" | "about";
 
 interface SettingsPanelProps {
+  theme?: ThemePreference;
+  setTheme?: (theme: ThemePreference) => void;
   isIncognito: boolean;
   onToggleIncognito: () => void;
   aiUrl: string;
@@ -51,6 +55,8 @@ interface SettingsPanelProps {
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  theme = "system",
+  setTheme,
   isIncognito,
   onToggleIncognito,
   aiUrl,
@@ -714,11 +720,44 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </p>
             <div className="pt-2 border-t border-[var(--border-color)]/50 flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>Zen Immersion Shortcut</span>
-              <kbd className="px-2 py-0.5 text-[10px] font-mono font-bold bg-zinc-800/60 rounded-md border border-white/5 text-[var(--text-color)]">
+              <kbd className="px-2 py-0.5 text-[10px] font-mono font-bold bg-black/5 dark:bg-zinc-800/60 rounded-md border border-[var(--border-color)] text-[var(--text-color)]">
                 ⌘D / Ctrl+D
               </kbd>
             </div>
           </div>
+
+          {/* Appearance Theme (System / Light / Dark) */}
+          {setTheme && (
+            <div className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-sm font-medium text-[var(--text-color)] block">Appearance</span>
+                  <p className="text-xs text-[var(--text-muted)]">Match your OS theme or lock Light / Dark mode.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--surface-color)] border border-[var(--border-color)] text-xs font-semibold">
+                {([
+                  { id: "system", label: "System", Icon: Monitor },
+                  { id: "light", label: "Light", Icon: Sun },
+                  { id: "dark", label: "Dark", Icon: Moon },
+                ] as const).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTheme(id)}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg transition-all cursor-pointer ${
+                      theme === id
+                        ? "bg-violet-600 text-white shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Minimum Session to Log */}
           <div className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20">
@@ -1194,7 +1233,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               />
               <button 
                 onClick={handleAddRule}
-                className="bg-zinc-800 hover:bg-zinc-700 text-white p-2 rounded-xl border border-zinc-700 transition-colors cursor-pointer"
+                className="bg-violet-600 hover:bg-violet-500 text-white p-2 rounded-xl border border-violet-500/50 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -2448,13 +2487,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       )}
 
       {/* Purge Confirmation Modal */}
-      {purgeModalOpen && purgePreview && (
+      {purgeModalOpen && purgePreview && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => !isPurging && setPurgeModalOpen(false)}
           />
-          <div className="relative bg-[var(--bg-primary)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-[var(--card-bg)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-rose-500/10 flex items-center justify-center shrink-0">
                 <Ban className="w-5 h-5 text-rose-500" />
@@ -2589,17 +2628,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Unattached Notes Modal */}
-      {notesModalOpen && (
+      {notesModalOpen && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => setNotesModalOpen(false)}
           />
-          <div className="relative bg-[var(--bg-primary)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[85vh] flex flex-col">
+          <div className="relative bg-[var(--card-bg)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <FileText className="w-5 h-5 text-violet-400" />
@@ -2668,7 +2708,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Confirm Modal: Clear & Archive Vault */}

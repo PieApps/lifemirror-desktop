@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X, Copy, Check, FileText, BookOpen, Sparkles } from "lucide-react";
 import type { ActivityNode, DailySummary } from "../types";
 import type { ProductivityMetrics } from "../services/analytics";
@@ -58,7 +59,7 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
       ? `Week of ${new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
       : `${new Date(date).toLocaleDateString(undefined, { month: "long", year: "numeric" })}`;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
       <div className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col h-[85vh] animate-in zoom-in-95 duration-200">
         
@@ -187,6 +188,7 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

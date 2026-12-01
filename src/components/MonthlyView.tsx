@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Clock, TrendingUp, Calendar, Sparkles, Crown, ChevronRight, Award } from "lucide-react";
 import { DailySummary } from "../types";
-import { mapAppToCategory, CATEGORIES, ActivityCategory } from "../utils/categoryMapper";
+import { mapAppToCategory, CATEGORIES, ActivityCategory, getCategoryOverrides } from "../utils/categoryMapper";
 import { formatDuration } from "../utils/formatDuration";
 
 interface MonthlyViewProps {
@@ -17,6 +17,13 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
 }) => {
   const [hoveredRing, setHoveredRing] = useState<ActivityCategory | null>(null);
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+  const [categoryOverrides, setCategoryOverrides] = useState(getCategoryOverrides);
+
+  useEffect(() => {
+    const handleOverridesChange = () => setCategoryOverrides(getCategoryOverrides());
+    window.addEventListener("category_overrides_changed", handleOverridesChange);
+    return () => window.removeEventListener("category_overrides_changed", handleOverridesChange);
+  }, []);
 
   const [yearStr, monthStr] = yearMonth.split("-");
   const year = parseInt(yearStr, 10);
@@ -28,11 +35,11 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
 
   const categoryDurations = useMemo(() => {
     return summaryData.reduce((acc, s) => {
-      const cat = mapAppToCategory(s.app_name, "", s.source === "Browser" ? "Browser" : "");
+      const cat = mapAppToCategory(s.app_name, "", s.source === "Browser" ? "Browser" : "", categoryOverrides);
       acc[cat] = (acc[cat] || 0) + s.total_duration;
       return acc;
     }, {} as Record<ActivityCategory, number>);
-  }, [summaryData]);
+  }, [summaryData, categoryOverrides]);
 
   const totalMonthlySecs = useMemo(() => {
     return Object.values(categoryDurations).reduce((sum, d) => sum + d, 0);
@@ -215,7 +222,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           {Array.from({ length: firstDayIndex }).map((_, i) => (
             <div
               key={`empty-${i}`}
-              className="min-h-[84px] rounded-2xl bg-zinc-900/10 border border-dashed border-[var(--border-color)]/30 opacity-30"
+              className="min-h-[84px] rounded-2xl bg-[var(--surface-color)] border border-dashed border-[var(--border-color)]/50 opacity-40"
             />
           ))}
 
@@ -342,7 +349,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
                 </div>
 
                 {/* Progress bar */}
-                <div className="w-full h-1.5 bg-zinc-800/60 rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800/60 rounded-full overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{
