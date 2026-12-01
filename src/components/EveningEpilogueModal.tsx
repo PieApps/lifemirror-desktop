@@ -13,6 +13,7 @@ interface EveningEpilogueModalProps {
   activitiesCount: number;
   episodesCount: number;
   totalFocusSeconds: number;
+  deepFocusSeconds?: number;
   synthesisMarkdown?: string;
   episodes?: Array<{
     window_title: string;
@@ -33,6 +34,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   activitiesCount,
   episodesCount,
   totalFocusSeconds,
+  deepFocusSeconds = 0,
   synthesisMarkdown,
   episodes = [],
   onOpenVaultFile,
@@ -200,7 +202,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
-      <div className="relative w-full max-w-xl glass rounded-3xl shadow-2xl border border-amber-500/25 overflow-hidden bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300">
+      <div className="relative w-full max-w-2xl glass rounded-3xl shadow-2xl border border-amber-500/25 overflow-hidden bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300">
         
         {/* Golden Hour Ambient Specular Glow */}
         <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
@@ -245,8 +247,8 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                   disabled={isPlayingReel}
                   className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     isPlayingReel
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse"
-                      : "bg-amber-500/10 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 shadow-xs hover:scale-105"
+                      ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse"
+                      : "bg-amber-500/10 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 shadow-xs hover:scale-105"
                   }`}
                   title={periodType === "week" ? "Watch cinematic playback of this week's flow" : "Watch 5-second cinematic playback of today's flow"}
                 >
@@ -300,10 +302,16 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               </svg>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 mt-2 pt-3 border-t border-[var(--border-color)]/40 text-center">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 pt-3 border-t border-[var(--border-color)]/40 text-center">
+              <div title="Total tracked time across all apps and browsing sessions">
                 <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Active Flow</span>
                 <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(totalFocusSeconds)}</span>
+                <span className="text-[9px] text-[var(--text-muted)] block">All tracked apps</span>
+              </div>
+              <div title="Focused coding & deep craft blocks">
+                <span className="text-[10px] uppercase tracking-wider text-violet-500 dark:text-violet-400 block">Deep Focus</span>
+                <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(deepFocusSeconds)}</span>
+                <span className="text-[9px] text-[var(--text-muted)] block">Craft blocks</span>
               </div>
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Chapters</span>
@@ -377,13 +385,13 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
           )}
 
           {/* Ceremony Action Bar */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-[var(--border-color)]">
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-[var(--border-color)]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {/* Seal & Inscribe Chapter Button */}
               <button
                 onClick={handleSealCeremony}
                 disabled={isSealing}
-                className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-md ${
+                className={`flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-md whitespace-nowrap ${
                   isSealed
                     ? "bg-emerald-600 text-white shadow-emerald-500/20"
                     : "bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold shadow-amber-500/20"
@@ -411,25 +419,25 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               <button
                 onClick={handleExportPostcard}
                 disabled={isExportingPostcard}
-                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-300 transition-all cursor-pointer shadow-sm"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-all cursor-pointer shadow-sm whitespace-nowrap"
                 title={periodType === "week" ? "Generate high-resolution dark-mode Weekly Tapestry Postcard (Copies image to clipboard and downloads PNG)" : "Generate high-resolution dark-mode Flow Postcard (Copies image to clipboard and downloads PNG)"}
               >
                 {isExportingPostcard ? (
-                  <div className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+                  <div className="w-3.5 h-3.5 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
                 ) : postcardCopied ? (
-                  <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <CheckCheck className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                 ) : (
-                  <Camera className="w-3.5 h-3.5 text-amber-400" />
+                  <Camera className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 )}
                 <span>{isExportingPostcard ? "Generating..." : postcardCopied ? (periodType === "week" ? "✓ Tapestry Saved!" : "✓ Postcard Saved!") : (periodType === "week" ? "Export Tapestry" : "Export Postcard")}</span>
               </button>
 
               <button
                 onClick={handleCopy}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer whitespace-nowrap"
                 title="Copy Reflection Postcard to Clipboard"
               >
-                {copied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-violet-400" />}
+                {copied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />}
                 <span>{copied ? 'Copied' : 'Copy'}</span>
               </button>
 
@@ -439,10 +447,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                     onClose();
                     onOpenVaultFile();
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer whitespace-nowrap"
                   title="Open Markdown in Obsidian Vault"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-violet-400" />
+                  <BookOpen className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                   <span className="hidden sm:inline">Vault</span>
                 </button>
               )}
@@ -450,7 +458,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
             <button
               onClick={onClose}
-              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600 text-violet-200 hover:text-white text-xs font-semibold border border-violet-500/30 transition-all cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-violet-600/15 hover:bg-violet-600 text-violet-700 dark:text-violet-200 hover:text-white text-xs font-semibold border border-violet-500/30 transition-all cursor-pointer shrink-0 whitespace-nowrap"
             >
               Close & Rest
             </button>

@@ -1159,10 +1159,10 @@ export function SCurveTimeline({
   const totalHeight = processedNodes.length === 0 ? 400 : Math.ceil(processedNodes.length / 3) * rowHeight + 100;
 
   return (
-    <div className="relative w-full h-full flex">
+    <div className="relative w-full h-full flex flex-col">
       <div 
         ref={timelineScrollContainerRef}
-        className="flex-1 relative w-full h-full overflow-y-auto py-10 px-4 select-none flex justify-center"
+        className="flex-1 min-h-0 relative w-full overflow-y-auto py-8 px-4 select-none flex justify-center"
       >
         {processedNodes.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full min-h-[360px] px-6 py-12 text-center">
@@ -1569,10 +1569,10 @@ export function SCurveTimeline({
         )}
       </div>
 
-      {/* Floating Keyboard Instrument Shortcuts HUD pinned to viewport bottom */}
+      {/* Permanently Docked Keyboard Instrument Shortcuts Bar */}
       {processedNodes.length > 0 && (
-        <div className="absolute bottom-4 inset-x-0 flex items-center justify-center pointer-events-none z-30 pb-1">
-          <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)]/90 backdrop-blur-md shadow-lg text-[10px] text-[var(--text-muted)] font-mono transition-opacity opacity-75 hover:opacity-100">
+        <div className="shrink-0 border-t border-[var(--border-color)]/60 bg-[var(--card-bg)]/85 backdrop-blur-md px-3 py-1.5 flex items-center justify-center z-20">
+          <div className="flex items-center gap-2.5 text-[10px] text-[var(--text-muted)] font-mono">
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">J</kbd>
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">K</kbd>

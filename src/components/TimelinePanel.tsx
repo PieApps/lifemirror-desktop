@@ -1,20 +1,27 @@
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, lazy, Suspense } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldAlert, Clock, Target, BookOpen, Maximize2, Minimize2,
   Sparkles, Download, ChevronLeft, ChevronRight, Waves, Headphones, ExternalLink, Moon, Calendar, Sunrise, Pencil, Activity
 } from "lucide-react";
 import { SCurveTimeline, formatCleanTitle, detectProjectContext } from "./SCurveTimeline";
-import { WeeklyView } from "./WeeklyView";
-import { MonthlyView } from "./MonthlyView";
-import { ExportJournalModal } from "./ExportJournalModal";
-import { WikiVaultView } from "./WikiVaultView";
-import { EveningEpilogueModal } from "./EveningEpilogueModal";
-import { FocusSoundtrackModal } from "./FocusSoundtrackModal";
 import { sound } from "../utils/sound";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric } from "../types";
 import { getWeekRange, getLocalDateString } from "../hooks/useActivityData";
 import type { ProductivityMetrics } from "../services/analytics";
+
+const WeeklyView = lazy(() => import("./WeeklyView").then((m) => ({ default: m.WeeklyView })));
+const MonthlyView = lazy(() => import("./MonthlyView").then((m) => ({ default: m.MonthlyView })));
+const ExportJournalModal = lazy(() => import("./ExportJournalModal").then((m) => ({ default: m.ExportJournalModal })));
+const WikiVaultView = lazy(() => import("./WikiVaultView").then((m) => ({ default: m.WikiVaultView })));
+const EveningEpilogueModal = lazy(() => import("./EveningEpilogueModal").then((m) => ({ default: m.EveningEpilogueModal })));
+const FocusSoundtrackModal = lazy(() => import("./FocusSoundtrackModal").then((m) => ({ default: m.FocusSoundtrackModal })));
+
+const ViewChunkLoader = () => (
+  <div className="flex items-center justify-center h-48">
+    <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
 
 interface TimelinePanelProps {
   // View state
@@ -404,10 +411,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
       {mainTab === "vault" ? (
         <div className="flex-1 overflow-hidden p-2 sm:p-4">
-          <WikiVaultView
-            onBackToTimeline={() => setMainTab("timeline")}
-            initialRelativePath={initialVaultFile}
-          />
+          <Suspense fallback={<ViewChunkLoader />}>
+            <WikiVaultView
+              onBackToTimeline={() => setMainTab("timeline")}
+              initialRelativePath={initialVaultFile}
+            />
+          </Suspense>
         </div>
       ) : (
         <>
@@ -602,27 +611,31 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           />
         ) : viewMode === "weekly" ? (
           <div className="p-6">
-            <WeeklyView
-              startDate={getWeekRange(selectedDate).start}
-              endDate={getWeekRange(selectedDate).end}
-              summaryData={weeklySummaries}
-              heatmapData={heatmapData}
-              onSelectDate={(dateStr) => {
-                if (onSelectDate) onSelectDate(dateStr);
-                setViewMode("daily");
-              }}
-            />
+            <Suspense fallback={<ViewChunkLoader />}>
+              <WeeklyView
+                startDate={getWeekRange(selectedDate).start}
+                endDate={getWeekRange(selectedDate).end}
+                summaryData={weeklySummaries}
+                heatmapData={heatmapData}
+                onSelectDate={(dateStr) => {
+                  if (onSelectDate) onSelectDate(dateStr);
+                  setViewMode("daily");
+                }}
+              />
+            </Suspense>
           </div>
         ) : (
           <div className="p-6">
-            <MonthlyView
-              yearMonth={selectedDate.substring(0, 7)}
-              summaryData={monthlySummaries}
-              onSelectDate={(dateStr) => {
-                if (onSelectDate) onSelectDate(dateStr);
-                setViewMode("daily");
-              }}
-            />
+            <Suspense fallback={<ViewChunkLoader />}>
+              <MonthlyView
+                yearMonth={selectedDate.substring(0, 7)}
+                summaryData={monthlySummaries}
+                onSelectDate={(dateStr) => {
+                  if (onSelectDate) onSelectDate(dateStr);
+                  setViewMode("daily");
+                }}
+              />
+            </Suspense>
           </div>
         )}
       </div>
@@ -631,15 +644,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       
       {/* Export Modal */}
       {isExportOpen && (
-        <ExportJournalModal
-          date={selectedDate}
-          activities={activities}
-          metrics={metrics}
-          weeklySummaries={weeklySummaries}
-          monthlySummaries={monthlySummaries}
-          viewMode={viewMode}
-          onClose={() => setIsExportOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ExportJournalModal
+            date={selectedDate}
+            activities={activities}
+            metrics={metrics}
+            weeklySummaries={weeklySummaries}
+            monthlySummaries={monthlySummaries}
+            viewMode={viewMode}
+            onClose={() => setIsExportOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Floating Sanctum HUD in Zen Mode */}
@@ -692,30 +707,35 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
       {/* Evening Epilogue / Weekly Tapestry Postcard Modal */}
       {isEpilogueOpen && (
-        <EveningEpilogueModal
-          isOpen={isEpilogueOpen}
-          periodType={viewMode === "weekly" ? "week" : viewMode === "monthly" ? "month" : "day"}
-          dateStr={selectedDate}
-          activitiesCount={activities.length}
-          episodesCount={epilogueChapters.length > 0 ? epilogueChapters.length : (subSessionEvents.length > 0 ? subSessionEvents.length : activities.length)}
-          totalFocusSeconds={metrics.totalActiveTime || 0}
-          synthesisMarkdown={lastSynthesizedMarkdown}
-          episodes={epilogueChapters}
-          onClose={() => setIsEpilogueOpen(false)}
-          onOpenVaultFile={() => {
-            setIsEpilogueOpen(false);
-            setMainTab("vault");
-          }}
-        />
+        <Suspense fallback={null}>
+          <EveningEpilogueModal
+            isOpen={isEpilogueOpen}
+            periodType={viewMode === "weekly" ? "week" : viewMode === "monthly" ? "month" : "day"}
+            dateStr={selectedDate}
+            activitiesCount={activities.length}
+            episodesCount={epilogueChapters.length > 0 ? epilogueChapters.length : (subSessionEvents.length > 0 ? subSessionEvents.length : activities.length)}
+            totalFocusSeconds={metrics.totalActiveTime || 0}
+            deepFocusSeconds={metrics.deepWorkTime || 0}
+            synthesisMarkdown={lastSynthesizedMarkdown}
+            episodes={epilogueChapters}
+            onClose={() => setIsEpilogueOpen(false)}
+            onOpenVaultFile={() => {
+              setIsEpilogueOpen(false);
+              setMainTab("vault");
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Focus Soundtrack Companion Modal */}
       {isSoundtrackModalOpen && (
-        <FocusSoundtrackModal
-          isOpen={isSoundtrackModalOpen}
-          onClose={() => setIsSoundtrackModalOpen(false)}
-          onSelectSoundtrackTitle={(title) => setSoundtrackTitle(title)}
-        />
+        <Suspense fallback={null}>
+          <FocusSoundtrackModal
+            isOpen={isSoundtrackModalOpen}
+            onClose={() => setIsSoundtrackModalOpen(false)}
+            onSelectSoundtrackTitle={(title) => setSoundtrackTitle(title)}
+          />
+        </Suspense>
       )}
     </div>
   );

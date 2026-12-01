@@ -122,10 +122,14 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({ me
         <div 
           className="flex flex-col p-3 rounded-xl bg-violet-500/10 border border-violet-500/20 cursor-pointer hover:scale-[1.02] active:scale-[0.98] transition-transform hover:bg-violet-500/15"
           onClick={() => setActiveModal("deepWork")}
+          title="Time spent in deep craft & coding apps (excludes browsing & communication)"
         >
-          <div className="flex items-center gap-1.5 mb-1 text-violet-500">
-            <Code className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-bold uppercase tracking-wider">Deep Focus</span>
+          <div className="flex items-center justify-between gap-1.5 mb-1 text-violet-500">
+            <span className="flex items-center gap-1.5">
+              <Code className="w-3.5 h-3.5" />
+              <span className="text-[10px] font-bold uppercase tracking-wider">Deep Focus</span>
+            </span>
+            <span className="text-[9px] font-medium text-violet-500/80 dark:text-violet-300/80">Craft</span>
           </div>
           <span className="text-lg font-bold text-[var(--text-color)]">
             {formatDuration(metrics.deepWorkTime)}

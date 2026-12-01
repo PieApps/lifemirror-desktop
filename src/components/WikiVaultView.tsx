@@ -177,6 +177,14 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
   const [content, setContent] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [shelf, setShelf] = useState<"all" | "chronicles" | "craft" | "ideas">("all");
+  const [hideSessions, setHideSessions] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("lifemirror_vault_hide_sessions");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
   
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoadingContent, setIsLoadingContent] = useState<boolean>(false);
@@ -263,7 +271,15 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
       }
 
       if (!targetFile && res.files.length > 0) {
-        targetFile = res.files.find((f) => f.relative_path === "index.md") || res.files[0];
+        const shouldHideSessions = (() => {
+          try {
+            return localStorage.getItem("lifemirror_vault_hide_sessions") !== "false";
+          } catch {
+            return true;
+          }
+        })();
+        const pool = shouldHideSessions ? res.files.filter((f) => f.category !== "sessions") : res.files;
+        targetFile = pool.find((f) => f.relative_path === "index.md") || pool[0] || res.files[0];
       }
 
       if (targetFile) {
@@ -407,8 +423,13 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
     setTimeout(() => setCopySuccess(false), 2000);
   };
 
+  const sessionCount = useMemo(() => files.filter((f) => f.category === "sessions").length, [files]);
+  const allDisplayCount = hideSessions ? files.length - sessionCount : files.length;
   const chroniclesCount = useMemo(() => files.filter((f) => f.category === "periodic").length, [files]);
-  const craftCount = useMemo(() => files.filter((f) => f.category === "projects" || f.category === "sessions").length, [files]);
+  const craftCount = useMemo(
+    () => files.filter((f) => f.category === "projects" || (!hideSessions && f.category === "sessions")).length,
+    [files, hideSessions]
+  );
   const ideasCount = useMemo(() => files.filter((f) => f.category === "topics" || f.category === "root").length, [files]);
 
   const latestChronicle = useMemo(() => {
@@ -418,6 +439,8 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
 
   const filteredFiles = useMemo(() => {
     return files.filter((f) => {
+      if (hideSessions && f.category === "sessions") return false;
+
       const matchesSearch =
         searchQuery.trim() === "" ||
         f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -431,11 +454,19 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
 
       return matchesSearch && matchesShelf;
     });
-  }, [files, searchQuery, shelf]);
+  }, [files, searchQuery, shelf, hideSessions]);
 
   useEffect(() => {
     setVisibleLimit(80);
-  }, [searchQuery, shelf]);
+  }, [searchQuery, shelf, hideSessions]);
+
+  const toggleHideSessions = (nextValue?: boolean) => {
+    const next = nextValue !== undefined ? nextValue : !hideSessions;
+    setHideSessions(next);
+    try {
+      localStorage.setItem("lifemirror_vault_hide_sessions", String(next));
+    } catch {}
+  };
 
   const visibleFiles = useMemo(() => filteredFiles.slice(0, visibleLimit), [filteredFiles, visibleLimit]);
 
@@ -566,7 +597,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   shelf === "all" ? "bg-white/20 text-white" : "bg-[var(--border-color)] text-[var(--text-muted)]"
                 }`}>
-                  {files.length}
+                  {allDisplayCount}
                 </span>
               </button>
 
@@ -625,6 +656,20 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               </button>
             </div>
 
+            {sessionCount > 0 && (shelf === "all" || shelf === "craft") && (
+              <button
+                type="button"
+                onClick={() => toggleHideSessions()}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                title={hideSessions ? "Show auto-generated session logs" : "Hide auto-generated session logs to focus on curated notes"}
+              >
+                <span className="truncate">{hideSessions ? "Showing Curated Notes" : "Including Session Logs"}</span>
+                <span className="px-1.5 py-0.5 rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-400 font-mono text-[10px] shrink-0">
+                  {hideSessions ? `+${sessionCount} hidden` : `${sessionCount} logs`}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => setIsCreatingNew(true)}
               className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 font-semibold text-xs transition-colors border border-violet-500/20 cursor-pointer"
@@ -642,8 +687,17 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                 <span>Indexing vault notes...</span>
               </div>
             ) : filteredFiles.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--text-muted)] italic">
-                {searchQuery ? "No matching notes found." : "No notes in this category."}
+              <div className="p-6 text-center text-xs text-[var(--text-muted)] italic space-y-2">
+                <p>{searchQuery ? "No matching curated notes found." : "No notes in this category."}</p>
+                {hideSessions && sessionCount > 0 && (shelf === "all" || shelf === "craft") && (
+                  <button
+                    type="button"
+                    onClick={() => toggleHideSessions(false)}
+                    className="not-italic text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                  >
+                    Include {sessionCount} hidden session logs
+                  </button>
+                )}
               </div>
             ) : (
               <>

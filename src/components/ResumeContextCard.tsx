@@ -143,15 +143,22 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
                     type="button"
                     disabled={!canOpen}
                     onClick={() => canOpen && handleOpenPath(f)}
-                    title={canOpen ? `Open ${f}` : f}
-                    className={`w-full text-left flex items-center p-2 rounded transition-colors group ${
-                      canOpen ? "hover:bg-[var(--border-color)] cursor-pointer" : "opacity-85 cursor-default"
+                    title={canOpen ? `Open ${f}` : `${f} — App session label (not a local file path)`}
+                    className={`w-full text-left flex items-center justify-between gap-2 p-2 rounded transition-colors group ${
+                      canOpen ? "hover:bg-[var(--border-color)] cursor-pointer" : "opacity-80 cursor-not-allowed bg-[var(--surface-color)]/40"
                     }`}
                   >
-                    <svg className="w-4 h-4 mr-3 text-[var(--text-muted)] group-hover:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    <span className="text-sm font-mono truncate text-[var(--text-color)]">{f.split('/').pop() || f}</span>
+                    <div className="flex items-center min-w-0">
+                      <svg className="w-4 h-4 mr-3 text-[var(--text-muted)] group-hover:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      <span className="text-sm font-mono truncate text-[var(--text-color)]">{f.split('/').pop() || f}</span>
+                    </div>
+                    {!canOpen && (
+                      <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--border-color)]/60 text-[var(--text-muted)]">
+                        App session
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -164,18 +171,33 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
               Documentation
             </h2>
             <div className="space-y-2">
-              {context.documentation?.map((d, i) => (
-                <button 
-                  key={i}
-                  onClick={() => handleOpenPath(d)} 
-                  className="w-full text-left flex items-center p-2 hover:bg-[var(--border-color)] rounded transition-colors group"
-                >
-                  <svg className="w-4 h-4 mr-3 text-[var(--text-muted)] group-hover:text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                  </svg>
-                  <span className="text-sm truncate text-[var(--text-color)] hover:underline">{d}</span>
-                </button>
-              ))}
+              {context.documentation?.map((d, i) => {
+                const canOpenDoc = isValidLocalPath(d) || isWebUrl(d);
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={!canOpenDoc}
+                    onClick={() => canOpenDoc && handleOpenPath(d)}
+                    title={canOpenDoc ? `Open ${d}` : `${d} — Context reference (not an external URL or file path)`}
+                    className={`w-full text-left flex items-center justify-between gap-2 p-2 rounded transition-colors group ${
+                      canOpenDoc ? "hover:bg-[var(--border-color)] cursor-pointer" : "opacity-80 cursor-not-allowed bg-[var(--surface-color)]/40"
+                    }`}
+                  >
+                    <div className="flex items-center min-w-0">
+                      <svg className="w-4 h-4 mr-3 text-[var(--text-muted)] group-hover:text-purple-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                      </svg>
+                      <span className={`text-sm truncate text-[var(--text-color)] ${canOpenDoc ? "hover:underline" : ""}`}>{d}</span>
+                    </div>
+                    {!canOpenDoc && (
+                      <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--border-color)]/60 text-[var(--text-muted)]">
+                        Reference
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

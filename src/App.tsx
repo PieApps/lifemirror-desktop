@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef, lazy, Suspense } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./hooks/useSettings";
@@ -9,26 +9,27 @@ import { useSearch } from "./hooks/useSearch";
 import { Header } from "./components/Header";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { AISidebar } from "./components/AISidebar";
-import { SettingsPanel } from "./components/SettingsPanel";
-import { JournalModal } from "./components/JournalModal";
-import { SupportModal } from "./components/SupportModal";
-import { DonateModal } from "./components/DonateModal";
-import { AILockedModal } from "./components/AILockedModal";
-import { AISetupModal } from "./components/AISetupModal";
-import { SearchResultsOverlay } from "./components/SearchResultsOverlay";
 import { computeMetrics } from "./services/analytics";
-import { ResumeLoadingSkeleton } from "./components/ResumeLoadingSkeleton";
-import { ResumeContextCard } from "./components/ResumeContextCard";
 import { FirstLogCelebration } from "./components/FirstLogCelebration";
-import { MorningPreludeModal } from "./components/MorningPreludeModal";
-import { OnboardingModal } from "./components/OnboardingModal";
 import { buildQuickCommands } from "./utils/commandRegistry";
 import { sound, useSoundState } from "./utils/sound";
 import type { ResumeContextResponse } from "./types/resume";
 import type { ActivityNode, MemoryNode } from "./types";
-import TimelineSidebar from "./components/TimelineSidebar";
 import { type TimelineNode, type SubSessionEvent, formatCleanTitle } from "./components/SCurveTimeline";
+import TimelineSidebar from "./components/TimelineSidebar";
 import { calculateNonOverlappingDuration } from "./utils/formatDuration";
+
+const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
+const JournalModal = lazy(() => import("./components/JournalModal").then((m) => ({ default: m.JournalModal })));
+const SupportModal = lazy(() => import("./components/SupportModal").then((m) => ({ default: m.SupportModal })));
+const DonateModal = lazy(() => import("./components/DonateModal").then((m) => ({ default: m.DonateModal })));
+const AILockedModal = lazy(() => import("./components/AILockedModal").then((m) => ({ default: m.AILockedModal })));
+const AISetupModal = lazy(() => import("./components/AISetupModal").then((m) => ({ default: m.AISetupModal })));
+const SearchResultsOverlay = lazy(() => import("./components/SearchResultsOverlay").then((m) => ({ default: m.SearchResultsOverlay })));
+const ResumeLoadingSkeleton = lazy(() => import("./components/ResumeLoadingSkeleton").then((m) => ({ default: m.ResumeLoadingSkeleton })));
+const ResumeContextCard = lazy(() => import("./components/ResumeContextCard").then((m) => ({ default: m.ResumeContextCard })));
+const MorningPreludeModal = lazy(() => import("./components/MorningPreludeModal").then((m) => ({ default: m.MorningPreludeModal })));
+const OnboardingModal = lazy(() => import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal })));
 
 function createTimelineNodeFromSearchResult(
   node: ActivityNode | MemoryNode,
@@ -644,45 +645,51 @@ function App() {
               className="sidebar-panel-wrapper space-y-3 sm:space-y-6 flex flex-col sm:h-full sm:overflow-hidden sm:pr-1 sm:pb-6"
             >
               {settings.showSettings ? (
-                <SettingsPanel
-                  theme={settings.theme}
-                  setTheme={settings.setTheme}
-                  isIncognito={settings.isIncognito}
-                  onToggleIncognito={settings.handleToggleIncognito}
-                  aiUrl={settings.ollamaUrl}
-                  setAiUrl={settings.updateOllamaUrl}
-                  aiModel={settings.ollamaModel}
-                  setAiModel={settings.updateOllamaModel}
-                  aiProcessingMode={settings.aiProcessingMode}
-                  setAiProcessingMode={settings.updateAiProcessingMode}
-                  trackingActive={settings.trackingActive}
-                  setTrackingActive={settings.handleToggleTracking}
-                  minLogDuration={settings.minLogDuration}
-                  setMinLogDuration={settings.updateMinLogDuration}
-                  minSubSessionDuration={settings.minSubSessionDuration}
-                  updateMinSubSessionDuration={settings.updateMinSubSessionDuration}
-                  isAutostartEnabled={settings.isAutostartEnabled}
-                  toggleAutostart={settings.toggleAutostart}
-                  onSupportClick={() => setIsSupportOpen(true)}
-                  onDonateClick={() => setIsDonateOpen(true)}
-                  initialTab={settingsDefaultTab}
-                  onAiConnectionTested={settings.setIsAiAvailable}
-                  excludedDomains={settings.excludedDomains}
-                  unattachedNotes={settings.unattachedNotes}
-                  onAddExcludedDomain={settings.addExcludedDomain}
-                  onRemoveExcludedDomain={settings.removeExcludedDomain}
-                  onPreviewPurge={settings.previewDomainPurge}
-                  onRefreshUnattachedNotes={settings.loadUnattachedNotes}
-                  aiMode={settings.aiMode}
-                  onUpdateAiMode={settings.updateAiMode}
-                  cloudProvider={settings.cloudProvider}
-                  cloudApiKey={settings.cloudApiKey}
-                  cloudBaseUrl={settings.cloudBaseUrl}
-                  cloudModel={settings.cloudModel}
-                  cloudDisclosureAccepted={settings.cloudDisclosureAccepted}
-                  onSaveCloudConfig={settings.saveCloudConfig}
-                  onRevokeCloudAccess={settings.revokeCloudAccess}
-                />
+                <Suspense fallback={
+                  <div className="flex-1 flex items-center justify-center glass rounded-3xl border border-[var(--border-color)]">
+                    <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+                  </div>
+                }>
+                  <SettingsPanel
+                    theme={settings.theme}
+                    setTheme={settings.setTheme}
+                    isIncognito={settings.isIncognito}
+                    onToggleIncognito={settings.handleToggleIncognito}
+                    aiUrl={settings.ollamaUrl}
+                    setAiUrl={settings.updateOllamaUrl}
+                    aiModel={settings.ollamaModel}
+                    setAiModel={settings.updateOllamaModel}
+                    aiProcessingMode={settings.aiProcessingMode}
+                    setAiProcessingMode={settings.updateAiProcessingMode}
+                    trackingActive={settings.trackingActive}
+                    setTrackingActive={settings.handleToggleTracking}
+                    minLogDuration={settings.minLogDuration}
+                    setMinLogDuration={settings.updateMinLogDuration}
+                    minSubSessionDuration={settings.minSubSessionDuration}
+                    updateMinSubSessionDuration={settings.updateMinSubSessionDuration}
+                    isAutostartEnabled={settings.isAutostartEnabled}
+                    toggleAutostart={settings.toggleAutostart}
+                    onSupportClick={() => setIsSupportOpen(true)}
+                    onDonateClick={() => setIsDonateOpen(true)}
+                    initialTab={settingsDefaultTab}
+                    onAiConnectionTested={settings.setIsAiAvailable}
+                    excludedDomains={settings.excludedDomains}
+                    unattachedNotes={settings.unattachedNotes}
+                    onAddExcludedDomain={settings.addExcludedDomain}
+                    onRemoveExcludedDomain={settings.removeExcludedDomain}
+                    onPreviewPurge={settings.previewDomainPurge}
+                    onRefreshUnattachedNotes={settings.loadUnattachedNotes}
+                    aiMode={settings.aiMode}
+                    onUpdateAiMode={settings.updateAiMode}
+                    cloudProvider={settings.cloudProvider}
+                    cloudApiKey={settings.cloudApiKey}
+                    cloudBaseUrl={settings.cloudBaseUrl}
+                    cloudModel={settings.cloudModel}
+                    cloudDisclosureAccepted={settings.cloudDisclosureAccepted}
+                    onSaveCloudConfig={settings.saveCloudConfig}
+                    onRevokeCloudAccess={settings.revokeCloudAccess}
+                  />
+                </Suspense>
               ) : (
                 <AISidebar
                   metrics={metrics}
@@ -711,7 +718,9 @@ function App() {
       {(isResuming || resumeContext || resumeError) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
           {isResuming && !resumeContext && !resumeError ? (
-            <ResumeLoadingSkeleton />
+            <Suspense fallback={null}>
+              <ResumeLoadingSkeleton />
+            </Suspense>
           ) : resumeError ? (
             <div className="bg-[var(--card-bg)] border border-red-500/50 rounded-xl p-8 max-w-md w-full shadow-2xl text-center relative">
                 <button 
@@ -737,21 +746,25 @@ function App() {
                 </button>
             </div>
           ) : resumeContext ? (
-            <ResumeContextCard 
-              context={resumeContext} 
-              projectName="Recent Project" // In a real app we'd fetch the project name
-              onClose={() => setResumeContext(null)} 
-            />
+            <Suspense fallback={null}>
+              <ResumeContextCard 
+                context={resumeContext} 
+                projectName="Recent Project" // In a real app we'd fetch the project name
+                onClose={() => setResumeContext(null)} 
+              />
+            </Suspense>
           ) : null}
         </div>
       )}
 
       {data.selectedActivity && (
-        <JournalModal
-          activity={data.selectedActivity}
-          onSave={data.handleSaveJournal}
-          onClose={() => data.setSelectedActivity(null)}
-        />
+        <Suspense fallback={null}>
+          <JournalModal
+            activity={data.selectedActivity}
+            onSave={data.handleSaveJournal}
+            onClose={() => data.setSelectedActivity(null)}
+          />
+        </Suspense>
       )}
 
       {searchSelectedTimelineNode && (
@@ -769,103 +782,133 @@ function App() {
         />
       )}
       {/* Support & Community Modals */}
-      <SupportModal
-        isOpen={isSupportOpen}
-        onClose={() => setIsSupportOpen(false)}
-      />
-      <DonateModal
-        isOpen={isDonateOpen}
-        onClose={() => setIsDonateOpen(false)}
-      />
-      <AILockedModal
-        isOpen={lockedFeatureName !== null}
-        onClose={() => setLockedFeatureName(null)}
-        onOpenSettings={handleOpenAISettings}
-        onOpenSetupModal={() => {
-          setLockedFeatureName(null);
-          setIsAISetupOpen(true);
-        }}
-        featureName={lockedFeatureName || "This feature"}
-        ollamaUrl={settings.ollamaUrl}
-        ollamaModel={settings.ollamaModel}
-      />
+      {isSupportOpen && (
+        <Suspense fallback={null}>
+          <SupportModal
+            isOpen={isSupportOpen}
+            onClose={() => setIsSupportOpen(false)}
+          />
+        </Suspense>
+      )}
+      {isDonateOpen && (
+        <Suspense fallback={null}>
+          <DonateModal
+            isOpen={isDonateOpen}
+            onClose={() => setIsDonateOpen(false)}
+          />
+        </Suspense>
+      )}
+      {lockedFeatureName !== null && (
+        <Suspense fallback={null}>
+          <AILockedModal
+            isOpen={lockedFeatureName !== null}
+            onClose={() => setLockedFeatureName(null)}
+            onOpenSettings={handleOpenAISettings}
+            onOpenSetupModal={() => {
+              setLockedFeatureName(null);
+              setIsAISetupOpen(true);
+            }}
+            featureName={lockedFeatureName || "This feature"}
+            ollamaUrl={settings.ollamaUrl}
+            ollamaModel={settings.ollamaModel}
+          />
+        </Suspense>
+      )}
 
-      <AISetupModal
-        isOpen={isAISetupOpen}
-        onClose={() => setIsAISetupOpen(false)}
-        onSelectLocal={async (model, url) => {
-          await settings.updateOllamaModel(model);
-          await settings.updateOllamaUrl(url);
-          await settings.updateAiMode("local");
-        }}
-        onSelectCloud={async (provider, apiKey, baseUrl, model) => {
-          await settings.saveCloudConfig(provider, apiKey, baseUrl, model);
-        }}
-        onSkip={async () => {
-          await settings.updateAiMode("off");
-        }}
-        currentOllamaUrl={settings.ollamaUrl}
-        currentOllamaModel={settings.ollamaModel}
-      />
+      {isAISetupOpen && (
+        <Suspense fallback={null}>
+          <AISetupModal
+            isOpen={isAISetupOpen}
+            onClose={() => setIsAISetupOpen(false)}
+            onSelectLocal={async (model, url) => {
+              await settings.updateOllamaModel(model);
+              await settings.updateOllamaUrl(url);
+              await settings.updateAiMode("local");
+            }}
+            onSelectCloud={async (provider, apiKey, baseUrl, model) => {
+              await settings.saveCloudConfig(provider, apiKey, baseUrl, model);
+            }}
+            onSkip={async () => {
+              await settings.updateAiMode("off");
+            }}
+            currentOllamaUrl={settings.ollamaUrl}
+            currentOllamaModel={settings.ollamaModel}
+          />
+        </Suspense>
+      )}
 
       {/* Morning Prelude Dawn Awakening Modal */}
-      <MorningPreludeModal
-        isOpen={isMorningPreludeOpen}
-        initialIntention={focus.activeIntention}
-        onClose={() => {
-          try {
-            const today = new Date().toISOString().slice(0, 10);
-            localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
-          } catch {}
-          setIsMorningPreludeOpen(false);
-        }}
-        onStartFocus={async (intent) => {
-          try {
-            const today = getLocalDateString();
-            localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
-          } catch {}
-          await focus.handleStartFocus(intent);
-          sound.playFocusIgnite();
-        }}
-        yesterdayStats={yesterdayStats}
-      />
+      {isMorningPreludeOpen && (
+        <Suspense fallback={null}>
+          <MorningPreludeModal
+            isOpen={isMorningPreludeOpen}
+            initialIntention={focus.activeIntention}
+            onClose={() => {
+              try {
+                const today = new Date().toISOString().slice(0, 10);
+                localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
+              } catch {}
+              setIsMorningPreludeOpen(false);
+            }}
+            onStartFocus={async (intent) => {
+              try {
+                const today = getLocalDateString();
+                localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
+              } catch {}
+              await focus.handleStartFocus(intent);
+              sound.playFocusIgnite();
+            }}
+            yesterdayStats={yesterdayStats}
+          />
+        </Suspense>
+      )}
 
       {/* The Unboxing Ceremony First Launch Modal */}
-      <OnboardingModal
-        isOpen={isOnboardingOpen}
-        onClose={() => setIsOnboardingOpen(false)}
-        onOpenSettings={(tab) => {
-          setSettingsDefaultTab(tab);
-          settings.setShowSettings(true);
-        }}
-        onSelectAiMode={async (mode) => {
-          await settings.updateAiMode(mode);
-        }}
-      />
+      {isOnboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            isOpen={isOnboardingOpen}
+            onClose={() => setIsOnboardingOpen(false)}
+            onOpenSettings={(tab) => {
+              setSettingsDefaultTab(tab);
+              settings.setShowSettings(true);
+            }}
+            onSelectAiMode={async (mode) => {
+              await settings.updateAiMode(mode);
+            }}
+            theme={settings.theme}
+            setTheme={settings.setTheme}
+          />
+        </Suspense>
+      )}
 
       {/* Universal ⌘K Celestial Spotlight Command Palette */}
-      <SearchResultsOverlay
-        isOpen={isSpotlightOpen}
-        searchQuery={search.searchQuery}
-        setSearchQuery={search.setSearchQuery}
-        searchResults={search.searchResults}
-        memoryResults={search.memoryResults}
-        isSearching={search.isSearching}
-        commands={quickCommands}
-        onResultClick={(node) => {
-          search.setSearchQuery("");
-          const timestamp = 'start_time' in node ? node.start_time : node.timestamp;
-          const dateStr = timestamp.split('T')[0] || timestamp.split(' ')[0];
-          data.setSelectedDate(dateStr);
-          data.setViewMode("daily");
-          const timelineNode = createTimelineNodeFromSearchResult(node, data.subSessionEvents);
-          setSearchSelectedTimelineNode(timelineNode);
-        }}
-        onClose={() => {
-          setIsSpotlightOpen(false);
-          search.setSearchQuery("");
-        }}
-      />
+      {isSpotlightOpen && (
+        <Suspense fallback={null}>
+          <SearchResultsOverlay
+            isOpen={isSpotlightOpen}
+            searchQuery={search.searchQuery}
+            setSearchQuery={search.setSearchQuery}
+            searchResults={search.searchResults}
+            memoryResults={search.memoryResults}
+            isSearching={search.isSearching}
+            commands={quickCommands}
+            onResultClick={(node) => {
+              search.setSearchQuery("");
+              const timestamp = 'start_time' in node ? node.start_time : node.timestamp;
+              const dateStr = timestamp.split('T')[0] || timestamp.split(' ')[0];
+              data.setSelectedDate(dateStr);
+              data.setViewMode("daily");
+              const timelineNode = createTimelineNodeFromSearchResult(node, data.subSessionEvents);
+              setSearchSelectedTimelineNode(timelineNode);
+            }}
+            onClose={() => {
+              setIsSpotlightOpen(false);
+              search.setSearchQuery("");
+            }}
+          />
+        </Suspense>
+      )}
 
       <FirstLogCelebration activityCount={data.activities.length} />
     </div>
