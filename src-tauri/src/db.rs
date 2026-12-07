@@ -78,6 +78,15 @@ pub struct MirrorInsightsData {
     pub best_streak_secs: i64,
     pub best_streak_app: Option<String>,
     pub best_streak_date: Option<String>,
+    pub bridge_domains: Vec<String>,
+    pub bridge_avg_secs: i64,
+    pub bridge_return_pct: i64,
+    pub trigger_target: Option<String>,
+    pub trigger_fragmentation_pct: i64,
+    pub tipping_domain: Option<String>,
+    pub tipping_safe_mins: i64,
+    pub tipping_break_pct: i64,
+    pub tipping_away_avg_secs: i64,
 }
 
 /// Deterministically extracts a workspace/project name from IDE titles or repo URLs.
@@ -2115,14 +2124,6 @@ impl DbState {
             .to_string();
         let end_date = today.format("%Y-%m-%d").to_string();
 
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT app_name, window_title, start_time, duration, source, url
-             FROM activity_logs
-             WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2
-             ORDER BY start_time ASC;",
-        )?;
-
         struct RowData {
             app: String,
             title: String,
@@ -2130,31 +2131,45 @@ impl DbState {
             duration: i64,
             source: String,
             url: Option<String>,
+            domain_tag: Option<String>,
         }
 
-        let rows_iter = stmt.query_map(params![&start_date, &end_date], |row| {
-            let app: String = row.get(0)?;
-            let title: String = row.get(1)?;
-            let start_time: String = row.get(2)?;
-            let duration: i64 = row.get(3)?;
-            let source: String = row.get(4)?;
-            let url: Option<String> = row.get(5)?;
-            Ok((app, title, start_time, duration, source, url))
-        })?;
+        let parsed_rows: Vec<RowData> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT app_name, window_title, start_time, duration, source, url, domain_tag
+                 FROM activity_logs
+                 WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2
+                 ORDER BY start_time ASC;",
+            )?;
 
-        let mut parsed_rows: Vec<RowData> = Vec::new();
-        for item in rows_iter.flatten() {
-            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&item.2) {
-                parsed_rows.push(RowData {
-                    app: item.0,
-                    title: item.1,
-                    local_dt: dt.with_timezone(&chrono::Local),
-                    duration: item.3.max(0),
-                    source: item.4,
-                    url: item.5,
-                });
+            let rows_iter = stmt.query_map(params![&start_date, &end_date], |row| {
+                let app: String = row.get(0)?;
+                let title: String = row.get(1)?;
+                let start_time: String = row.get(2)?;
+                let duration: i64 = row.get(3)?;
+                let source: String = row.get(4)?;
+                let url: Option<String> = row.get(5)?;
+                let domain_tag: Option<String> = row.get(6)?;
+                Ok((app, title, start_time, duration, source, url, domain_tag))
+            })?;
+
+            let mut out = Vec::new();
+            for item in rows_iter.flatten() {
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&item.2) {
+                    out.push(RowData {
+                        app: item.0,
+                        title: item.1,
+                        local_dt: dt.with_timezone(&chrono::Local),
+                        duration: item.3.max(0),
+                        source: item.4,
+                        url: item.5,
+                        domain_tag: item.6,
+                    });
+                }
             }
-        }
+            out
+        };
 
         if parsed_rows.is_empty() {
             return Ok(MirrorInsightsData {
@@ -2355,6 +2370,243 @@ impl DbState {
             .max_by_key(|(_, dur)| *dur)
             .map(|(name, _)| name);
 
+        // ── Behavioral Gravity: Bridges, Tipping Points, & Streak Triggers ──
+        use std::collections::HashSet;
+        let resolve_safe_host = |r: &RowData| -> Option<String> {
+            let raw = r
+                .domain_tag
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string())
+                .or_else(|| r.url.as_deref().map(extract_domain))?;
+            let host = raw.trim().trim_start_matches("www.").to_lowercase();
+            if host.is_empty()
+                || matches!(
+                    host.as_str(),
+                    "localhost" | "127.0.0.1" | "newtab" | "chrome" | "brave" | "about" | "extensions"
+                )
+                || self.is_domain_excluded(&host)
+            {
+                return None;
+            }
+            Some(host)
+        };
+
+        struct BridgeAcc {
+            visits: usize,
+            returned: usize,
+            total_secs: i64,
+            days: HashSet<chrono::NaiveDate>,
+        }
+        struct TipVisit {
+            duration: i64,
+            broke_craft: bool,
+            away_secs: i64,
+            day: chrono::NaiveDate,
+        }
+        struct TriggerAcc {
+            visits: usize,
+            fragmented: usize,
+            days: HashSet<chrono::NaiveDate>,
+        }
+
+        let mut bridge_map: HashMap<String, BridgeAcc> = HashMap::new();
+        let mut tip_map: HashMap<String, Vec<TipVisit>> = HashMap::new();
+        let mut trigger_map: HashMap<String, TriggerAcc> = HashMap::new();
+
+        for i in 0..parsed_rows.len() {
+            let r = &parsed_rows[i];
+            if is_deep_craft(r) || r.app.to_lowercase().contains("lifemirror") {
+                continue;
+            }
+
+            // Must follow a deep craft activity within 5 minutes
+            if i == 0 || !is_deep_craft(&parsed_rows[i - 1]) {
+                continue;
+            }
+            let prev_end = parsed_rows[i - 1].local_dt.timestamp() + parsed_rows[i - 1].duration;
+            let r_start = r.local_dt.timestamp();
+            if r_start - prev_end > 300 {
+                continue;
+            }
+
+            let r_end = r_start + r.duration;
+            let date_key = r.local_dt.date_naive();
+            let hour = r.local_dt.hour();
+            let is_daytime = (5..20).contains(&hour);
+            let safe_host = if r.source == "Browser" {
+                resolve_safe_host(r)
+            } else {
+                None
+            };
+
+            // 1. Craft Bridges (short non-media lookups < 5m that bounce back to craft)
+            if let Some(ref host) = safe_host {
+                if !is_media_feed(r) && r.duration < 300 {
+                    let returned_to_craft = parsed_rows[i + 1..]
+                        .iter()
+                        .take_while(|nxt| nxt.local_dt.timestamp() - r_end <= 300)
+                        .any(|nxt| is_deep_craft(nxt));
+                    let entry = bridge_map.entry(host.clone()).or_insert(BridgeAcc {
+                        visits: 0,
+                        returned: 0,
+                        total_secs: 0,
+                        days: HashSet::new(),
+                    });
+                    entry.visits += 1;
+                    if returned_to_craft {
+                        entry.returned += 1;
+                    }
+                    entry.total_secs += r.duration;
+                    entry.days.insert(date_key);
+                }
+            }
+
+            // 2. Daytime Tipping Points & Streak Triggers (05:00 - 20:00 local time)
+            if !is_daytime {
+                continue;
+            }
+
+            if let Some(ref host) = safe_host {
+                let next_craft = parsed_rows[i + 1..]
+                    .iter()
+                    .find(|nxt| nxt.local_dt.date_naive() == date_key && is_deep_craft(nxt));
+                let broke_craft = match next_craft {
+                    Some(nc) => nc.local_dt.timestamp() - r_end > 900,
+                    None => true,
+                };
+                let away_secs = match next_craft {
+                    Some(nc) => (nc.local_dt.timestamp() - r_start).max(r.duration),
+                    None => r.duration,
+                };
+                tip_map.entry(host.clone()).or_default().push(TipVisit {
+                    duration: r.duration,
+                    broke_craft,
+                    away_secs,
+                    day: date_key,
+                });
+            }
+
+            if r.duration >= 30 {
+                let trigger_name = if r.source == "Browser" {
+                    safe_host.clone()
+                } else {
+                    Some(r.app.clone())
+                };
+                if let Some(target) = trigger_name {
+                    // Count switches within the next 15 minutes (900s)
+                    let mut switches = 0usize;
+                    let mut prev_key = target.clone();
+                    for nxt in &parsed_rows[i + 1..] {
+                        if nxt.local_dt.timestamp() - r_start > 900 {
+                            break;
+                        }
+                        let nxt_key = if nxt.source == "Browser" {
+                            resolve_safe_host(nxt).unwrap_or_else(|| nxt.app.clone())
+                        } else {
+                            nxt.app.clone()
+                        };
+                        if nxt_key != prev_key {
+                            switches += 1;
+                            prev_key = nxt_key;
+                        }
+                    }
+                    let entry = trigger_map.entry(target).or_insert(TriggerAcc {
+                        visits: 0,
+                        fragmented: 0,
+                        days: HashSet::new(),
+                    });
+                    entry.visits += 1;
+                    if switches >= 4 {
+                        entry.fragmented += 1;
+                    }
+                    entry.days.insert(date_key);
+                }
+            }
+        }
+
+        // Select top qualified Craft Bridges (>=3 visits, >=2 days, >=70% return)
+        let mut qualified_bridges: Vec<(String, BridgeAcc)> = bridge_map
+            .into_iter()
+            .filter(|(_, acc)| {
+                acc.visits >= 3
+                    && acc.days.len() >= 2
+                    && (acc.returned * 100 / acc.visits) >= 70
+            })
+            .collect();
+        qualified_bridges.sort_by(|a, b| b.1.visits.cmp(&a.1.visits));
+        qualified_bridges.truncate(2);
+
+        let bridge_domains: Vec<String> = qualified_bridges.iter().map(|(d, _)| d.clone()).collect();
+        let (bridge_avg_secs, bridge_return_pct) = if !qualified_bridges.is_empty() {
+            let tot_v: usize = qualified_bridges.iter().map(|(_, a)| a.visits).sum();
+            let tot_ret: usize = qualified_bridges.iter().map(|(_, a)| a.returned).sum();
+            let tot_s: i64 = qualified_bridges.iter().map(|(_, a)| a.total_secs).sum();
+            (tot_s / tot_v as i64, ((tot_ret * 100) / tot_v) as i64)
+        } else {
+            (0, 0)
+        };
+
+        // Select best qualified Tipping Point (>=3 visits, >=2 days, clean threshold split)
+        let mut best_tip: Option<(String, i64, i64, i64, usize)> = None; // (host, mins, break_pct, away_avg, score)
+        for (host, visits) in &tip_map {
+            let distinct_days: HashSet<chrono::NaiveDate> = visits.iter().map(|v| v.day).collect();
+            if visits.len() < 3 || distinct_days.len() < 2 {
+                continue;
+            }
+            for thresh_mins in [5i64, 8, 10, 12] {
+                let thresh_secs = thresh_mins * 60;
+                let short: Vec<&TipVisit> = visits.iter().filter(|v| v.duration <= thresh_secs).collect();
+                let over: Vec<&TipVisit> = visits.iter().filter(|v| v.duration > thresh_secs).collect();
+                if short.is_empty() || over.is_empty() {
+                    continue;
+                }
+                let short_return_pct =
+                    (short.iter().filter(|v| !v.broke_craft).count() * 100) / short.len();
+                let over_break_pct =
+                    (over.iter().filter(|v| v.broke_craft).count() * 100) / over.len();
+                if short_return_pct >= 60 && over_break_pct >= 60 {
+                    let away_avg = over.iter().map(|v| v.away_secs).sum::<i64>() / over.len() as i64;
+                    let score = short_return_pct + over_break_pct + visits.len() * 5;
+                    if best_tip.as_ref().map(|b| score > b.4).unwrap_or(true) {
+                        best_tip = Some((
+                            host.clone(),
+                            thresh_mins,
+                            over_break_pct as i64,
+                            away_avg,
+                            score,
+                        ));
+                    }
+                }
+            }
+        }
+        let (tipping_domain, tipping_safe_mins, tipping_break_pct, tipping_away_avg_secs) =
+            match best_tip {
+                Some((d, m, p, a, _)) => (Some(d), m, p, a),
+                None => (None, 0, 0, 0),
+            };
+
+        // Select top qualified Streak Trigger (distinct from tipping_domain to avoid repetition)
+        let mut qualified_triggers: Vec<(String, i64, usize)> = trigger_map
+            .into_iter()
+            .filter(|(name, acc)| {
+                acc.visits >= 3
+                    && acc.days.len() >= 2
+                    && tipping_domain.as_deref() != Some(name.as_str())
+                    && (acc.fragmented * 100 / acc.visits) >= 60
+            })
+            .map(|(name, acc)| {
+                let pct = ((acc.fragmented * 100) / acc.visits) as i64;
+                (name, pct, acc.visits)
+            })
+            .collect();
+        qualified_triggers.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+        let (trigger_target, trigger_fragmentation_pct) = qualified_triggers
+            .into_iter()
+            .next()
+            .map(|(n, p, _)| (Some(n), p))
+            .unwrap_or((None, 0));
+
         Ok(MirrorInsightsData {
             days_analyzed: lookback,
             active_days: days_map.len(),
@@ -2373,6 +2625,15 @@ impl DbState {
             best_streak_secs,
             best_streak_app,
             best_streak_date,
+            bridge_domains,
+            bridge_avg_secs,
+            bridge_return_pct,
+            trigger_target,
+            trigger_fragmentation_pct,
+            tipping_domain,
+            tipping_safe_mins,
+            tipping_break_pct,
+            tipping_away_avg_secs,
         })
     }
 
@@ -4788,6 +5049,101 @@ mod tests {
         assert_eq!(insights.late_night_days, 1);
         assert_eq!(insights.after_late_morning_deep_secs, 600);
         assert_eq!(insights.best_streak_secs, 3600);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_mirror_gravity_bridges_triggers_tipping_and_privacy() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_gravity_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("gravity.db");
+        let db = DbState::new_with_key(&db_path, "gravity_key_123").unwrap();
+
+        // Exclude private-health.example (without purging history) so we verify query-time filtering
+        db.add_excluded_domain("private-health.example", true, false).unwrap();
+
+        let today = chrono::Local::now().date_naive();
+        let d1 = today - chrono::Duration::days(2);
+        let d2 = today - chrono::Duration::days(1);
+
+        let mk_ts = |d: chrono::NaiveDate, h: u32, m: u32| -> String {
+            use chrono::TimeZone;
+            let naive = d.and_hms_opt(h, m, 0).unwrap();
+            chrono::Local.from_local_datetime(&naive).unwrap().to_rfc3339()
+        };
+
+        let ins = |d: chrono::NaiveDate, h: u32, m: u32, dur: i64, app: &str, title: &str, src: &str, url: Option<&str>, dom: Option<&str>| {
+            db.insert_activity_log(&ActivityLog {
+                id: None,
+                app_name: app.into(),
+                window_title: title.into(),
+                start_time: mk_ts(d, h, m),
+                duration: dur,
+                source: src.into(),
+                url: url.map(str::to_string),
+                icon_url: None,
+                domain_tag: dom.map(str::to_string),
+                notes: None,
+            }).unwrap();
+        };
+
+        // Day 1: github.com short bridge x2 + youtube.com short (4m, returns) + youtube.com long (15m, breaks)
+        ins(d1, 9, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 20, 120, "Google-chrome", "PR #1", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d1, 9, 23, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 34, 150, "Google-chrome", "PR #2", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d1, 9, 37, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 48, 240, "Brave-browser", "Quick Rust Tip - YouTube", "Browser", Some("https://youtube.com/watch?v=1"), Some("youtube.com"));
+        ins(d1, 9, 53, 900, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Excluded domain should be ignored
+        ins(d1, 10, 10, 120, "Google-chrome", "Portal", "Browser", Some("https://private-health.example/records"), Some("private-health.example"));
+        ins(d1, 10, 13, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Thunderbird trigger followed by 4 quick switches within 15m
+        ins(d1, 10, 25, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d1, 10, 27, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d1, 10, 28, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d1, 10, 29, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d1, 10, 30, 45, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+
+        // Day 2: github.com bridge x1, youtube.com long (15m, breaks craft), Thunderbird trigger x2, plus after-hours 21:00 youtube
+        ins(d2, 9, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 20, 120, "Google-chrome", "PR #3", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d2, 9, 23, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 35, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 37, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d2, 9, 38, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d2, 9, 39, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 40, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 51, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 53, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d2, 9, 54, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d2, 9, 55, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 56, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Over-threshold youtube visit (15m, no craft return within 15m)
+        ins(d2, 10, 8, 900, "Brave-browser", "Long Podcast - YouTube", "Browser", Some("https://youtube.com/watch?v=2"), Some("youtube.com"));
+        // Excluded domain again
+        ins(d2, 10, 30, 120, "Google-chrome", "Portal", "Browser", Some("https://private-health.example/records"), Some("private-health.example"));
+        // After-hours youtube short visit at 21:00 should be ignored by daytime tipping logic
+        ins(d2, 21, 0, 1800, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 21, 31, 900, "Brave-browser", "Evening Movie - YouTube", "Browser", Some("https://youtube.com/watch?v=3"), Some("youtube.com"));
+
+        // Add one more short youtube return on Day 2 morning before the long one? Wait: already have 1 short (4m on d1) + 1 long (15m on d2) = 2 daytime visits; add 1 more daytime long youtube on d1 afternoon so >=3 daytime visits!
+        ins(d1, 14, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 14, 21, 900, "Brave-browser", "Deep Dive - YouTube", "Browser", Some("https://youtube.com/watch?v=4"), Some("youtube.com"));
+
+        let insights = db.get_mirror_insights(14).unwrap();
+        assert!(insights.bridge_domains.contains(&"github.com".to_string()));
+        assert!(!insights.bridge_domains.contains(&"private-health.example".to_string()));
+        assert_eq!(insights.bridge_return_pct, 100);
+        assert_eq!(insights.tipping_domain.as_deref(), Some("youtube.com"));
+        assert_eq!(insights.tipping_safe_mins, 5);
+        assert_eq!(insights.tipping_break_pct, 100);
+        assert_eq!(insights.trigger_target.as_deref(), Some("Thunderbird"));
+        assert_eq!(insights.trigger_fragmentation_pct, 100);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

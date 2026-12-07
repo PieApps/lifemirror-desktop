@@ -84,7 +84,54 @@ export function buildMirrorCards(
     });
   }
 
-  // 3. Late-Night Recovery Correlation
+  // 3. Site Gravity: Tipping Point (daytime visits that break flow past N minutes)
+  if (backend && backend.tipping_domain && backend.tipping_safe_mins > 0) {
+    const awayStr =
+      backend.tipping_away_avg_secs >= 60
+        ? ` Over-threshold visits averaged ${formatDuration(backend.tipping_away_avg_secs)} away.`
+        : "";
+    cards.push({
+      id: "site-tipping-point",
+      badge: "Site Gravity · Tipping Point",
+      windowLabel: `Last ${backend.days_analyzed} Days`,
+      truth: `Visits to ${backend.tipping_domain} under ${backend.tipping_safe_mins}m return to craft; past ${backend.tipping_safe_mins}m, your flow ends ${backend.tipping_break_pct}% of the time.`,
+      evidence: `Personal ceiling learned from daytime transitions (excludes evenings & excluded sites).${awayStr}`,
+      ctaLabel: "Enter Zen Sanctum (⌘D)",
+      ctaAction: "zen",
+      tomorrowShift: `Keep daytime ${backend.tipping_domain} visits under ${backend.tipping_safe_mins} minutes.`,
+    });
+  }
+
+  // 4. App/Site Gravity: Streak Trigger (what precedes fragmented switching bursts)
+  if (backend && backend.trigger_target && backend.trigger_fragmentation_pct >= 60) {
+    cards.push({
+      id: "streak-trigger",
+      badge: "App Gravity · Streak Trigger",
+      windowLabel: "Daytime Flow",
+      truth: `Opening ${backend.trigger_target} mid-flow preceded ${backend.trigger_fragmentation_pct}% of your rapid switching loops.`,
+      evidence: `Deferring ${backend.trigger_target} until after your Golden Window protects uninterrupted blocks.`,
+      ctaLabel: "Enter Zen Sanctum (⌘D)",
+      ctaAction: "zen",
+      tomorrowShift: `Hold ${backend.trigger_target} until after your primary morning build block.`,
+    });
+  }
+
+  // 5. Craft Ecosystem: Bridges (docs/repos that return to craft)
+  if (backend && backend.bridge_domains && backend.bridge_domains.length > 0) {
+    const domainsLabel = backend.bridge_domains.join(" & ");
+    cards.push({
+      id: "craft-bridges",
+      badge: "Craft Ecosystem · Bridges",
+      windowLabel: `Last ${backend.days_analyzed} Days`,
+      truth: `${domainsLabel} acted as Craft Bridges—averaging ${formatDuration(Math.max(1, backend.bridge_avg_secs))} and returning to flow ${backend.bridge_return_pct}% of the time.`,
+      evidence: "Counted as craft fuel rather than distraction in your Horizon Bar.",
+      ctaLabel: activeIntention && activeIntention !== "false" ? "Enter Zen Sanctum (⌘D)" : "Set Morning Anchor",
+      ctaAction: activeIntention && activeIntention !== "false" ? "zen" : "prelude",
+      tomorrowShift: `Keep quick lookups inside ${backend.bridge_domains[0]} anchored to active sprints.`,
+    });
+  }
+
+  // 6. Late-Night Recovery Correlation
   if (
     backend &&
     backend.late_night_days >= 1 &&

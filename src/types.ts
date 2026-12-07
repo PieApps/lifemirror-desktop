@@ -84,4 +84,13 @@ export interface MirrorInsightsData {
   best_streak_secs: number;
   best_streak_app: string | null;
   best_streak_date: string | null;
+  bridge_domains: string[];
+  bridge_avg_secs: number;
+  bridge_return_pct: number;
+  trigger_target: string | null;
+  trigger_fragmentation_pct: number;
+  tipping_domain: string | null;
+  tipping_safe_mins: number;
+  tipping_break_pct: number;
+  tipping_away_avg_secs: number;
 }
