@@ -3136,12 +3136,38 @@ impl DbState {
         Ok(events)
     }
 
+    fn escape_like_pattern(input: &str) -> String {
+        let mut escaped = String::with_capacity(input.len());
+        for ch in input.chars() {
+            match ch {
+                '\\' | '%' | '_' => {
+                    escaped.push('\\');
+                    escaped.push(ch);
+                }
+                _ => escaped.push(ch),
+            }
+        }
+        escaped
+    }
+
     pub fn get_sub_session_events_cursor(
         &self,
         date: Option<&str>,
         profile_id: Option<&str>,
         cursor: Option<&str>,
         limit: usize,
+    ) -> Result<(Vec<SubSessionEvent>, Option<String>)> {
+        self.get_sub_session_events_cursor_filtered(date, profile_id, cursor, limit, None, None)
+    }
+
+    pub fn get_sub_session_events_cursor_filtered(
+        &self,
+        date: Option<&str>,
+        profile_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        query: Option<&str>,
+        tag: Option<&str>,
     ) -> Result<(Vec<SubSessionEvent>, Option<String>)> {
         let conn = self.conn.lock().unwrap();
         let limit = limit.clamp(1, 100);
@@ -3167,6 +3193,30 @@ impl DbState {
             if !pid.is_empty() {
                 sql.push_str(" AND profile_id = ?");
                 params.push(Box::new(pid.to_string()));
+            }
+        }
+
+        if let Some(t) = tag {
+            let trimmed_tag = t.trim();
+            if !trimmed_tag.is_empty() && trimmed_tag != "all" {
+                sql.push_str(" AND context_tag = ?");
+                params.push(Box::new(trimmed_tag.to_string()));
+            }
+        }
+
+        if let Some(q) = query {
+            for token in q.to_lowercase().split_whitespace() {
+                let pattern = format!("%{}%", Self::escape_like_pattern(token));
+                sql.push_str(
+                    " AND (LOWER(COALESCE(title, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(primary_uri, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(metadata, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(context_tag, '')) LIKE ? ESCAPE '\\')"
+                );
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern));
             }
         }
 
@@ -4541,6 +4591,97 @@ mod tests {
         assert_eq!(summary.total_active_seconds, 120);
         assert_eq!(summary.domains_count, 1);
         assert_eq!(summary.hourly.len(), 24);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_sub_session_events_search_and_tag_filtering() {
+        let temp_dir = std::env::temp_dir().join(format!("lifemirror_test_search_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("test.db");
+
+        let key_store = MockKeyStore::new();
+        let db = DbState::init_or_migrate(&db_path, &key_store).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "Fix search issue #42".to_string(),
+            primary_uri: Some("https://github.com/pieapps/lifemirror/issues/42".to_string()),
+            icon_url: None,
+            context_tag: Some("💻 Development".to_string()),
+            metadata: Some("Investigating sidepanel query bug".to_string()),
+            timestamp: "2026-12-08T10:01:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "SQLite LIKE % and _ escaping".to_string(),
+            primary_uri: Some("https://sqlite.org/lang_expr.html".to_string()),
+            icon_url: None,
+            context_tag: Some("📚 Research & Docs".to_string()),
+            metadata: Some("Wildcard docs 100% tested".to_string()),
+            timestamp: "2026-12-08T10:02:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "Rust PR review".to_string(),
+            primary_uri: Some("https://github.com/pieapps/lifemirror/pulls".to_string()),
+            icon_url: None,
+            context_tag: Some("💻 Development".to_string()),
+            metadata: Some("Reviewing backend changes".to_string()),
+            timestamp: "2026-12-08T10:03:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        // Multi-token AND match spanning URI + description
+        let (hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("github sidepanel"), None
+        ).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Fix search issue #42");
+
+        // Wildcard characters % and _ must be treated literally
+        let (pct_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("100%"), None
+        ).unwrap();
+        assert_eq!(pct_hits.len(), 1);
+        assert_eq!(pct_hits[0].title, "SQLite LIKE % and _ escaping");
+
+        let (underscore_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("lang_expr"), None
+        ).unwrap();
+        assert_eq!(underscore_hits.len(), 1);
+
+        // Tag filter + query + cursor pagination
+        let (dev_page1, cur1) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 1, Some("github"), Some("💻 Development")
+        ).unwrap();
+        assert_eq!(dev_page1.len(), 1);
+        assert_eq!(dev_page1[0].title, "Rust PR review");
+        assert!(cur1.is_some());
+
+        let (dev_page2, cur2) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), cur1.as_deref(), 1, Some("github"), Some("💻 Development")
+        ).unwrap();
+        assert_eq!(dev_page2.len(), 1);
+        assert_eq!(dev_page2[0].title, "Fix search issue #42");
+        assert!(cur2.is_none());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

@@ -284,7 +284,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       profileId: request.profileId,
       cursor: request.cursor || null,
       limit: request.limit || 25,
-      date: request.date || null
+      date: request.date || null,
+      query: request.query || null,
+      tag: request.tag || null
     })
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ error: err.message, items: [], nextCursor: null }));
