@@ -7,6 +7,18 @@ use crate::db::DbState;
 
 pub const DEFAULT_VAULT_SETTING_KEY: &str = "vault_directory";
 
+/// Converts an RFC3339 timestamp to local `YYYYMMDD` so vault filenames match local calendar days.
+pub fn local_date_compact(ts: &str) -> String {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        return dt.with_timezone(&chrono::Local).format("%Y%m%d").to_string();
+    }
+    ts.split('T')
+        .next()
+        .or_else(|| ts.split(' ').next())
+        .unwrap_or("session")
+        .replace('-', "")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultFileItem {
     pub name: String,
@@ -234,7 +246,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
 
     for item in rows.flatten() {
         let (id, title, summary, timestamp) = item;
-        let date_part = timestamp.split('T').next().or_else(|| timestamp.split(' ').next()).unwrap_or("session").replace('-', "");
+        let date_part = local_date_compact(&timestamp);
         let clean_slug = title.to_lowercase()
             .replace(|c: char| !c.is_alphanumeric(), "-")
             .trim_matches('-')
@@ -309,7 +321,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
             }) {
                 for item in raw_rows.flatten() {
                     let (id, app, title, dur, start, url) = item;
-                    let date_part = start.split('T').next().or_else(|| start.split(' ').next()).unwrap_or("session").replace('-', "");
+                    let date_part = local_date_compact(&start);
                     let clean_slug = app.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "-");
                     let filename = format!("{date_part}_act_{id}_{clean_slug}.md");
                     let file_path = sessions_dir.join(&filename);
@@ -830,10 +842,10 @@ pub fn matches_period_range(file_stem: &str, start_date: &str, end_date: &str) -
     false
 }
 
-/// Helper to extract human-readable session labels from session note files.
+/// Helper to extract human-readable, deduplicated session labels from session note files.
 pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(String, String)> {
     let sessions_dir = vault_path.join("sessions");
-    let mut sessions = Vec::new();
+    let mut candidates: Vec<(String, String, i64, u8, i64)> = Vec::new(); // (stem, label, dur_secs, priority, ts_secs)
 
     if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
         for entry in entries.flatten() {
@@ -843,7 +855,15 @@ pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(Strin
                     if matches_period_range(stem, date_str, date_str) {
                         let (label, dur_secs) = parse_session_file_label(&path, stem);
                         if dur_secs >= 120 || dur_secs == 0 {
-                            sessions.push((stem.to_string(), label));
+                            let priority = if stem.contains("_act_") {
+                                1
+                            } else if stem.contains("_session_") {
+                                2
+                            } else {
+                                3
+                            };
+                            let ts_secs = extract_session_timestamp_secs(&path).unwrap_or(0);
+                            candidates.push((stem.to_string(), label, dur_secs, priority, ts_secs));
                         }
                     }
                 }
@@ -851,8 +871,56 @@ pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(Strin
         }
     }
 
-    sessions.sort_by(|a, b| a.0.cmp(&b.0));
-    sessions
+    // Sort highest priority first so richer flow/AI notes win over raw _act_ stubs
+    candidates.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+
+    let mut kept: Vec<(String, String, i64, i64)> = Vec::new(); // (stem, label, dur_secs, ts_secs)
+    for (stem, label, dur_secs, _prio, ts_secs) in candidates {
+        let norm_label = label
+            .split(" – ")
+            .nth(1)
+            .unwrap_or(&label)
+            .split(" (")
+            .next()
+            .unwrap_or(&label)
+            .trim()
+            .to_lowercase();
+        let is_dup = kept.iter().any(|(_, k_label, k_dur, k_ts)| {
+            let k_norm = k_label
+                .split(" – ")
+                .nth(1)
+                .unwrap_or(k_label)
+                .split(" (")
+                .next()
+                .unwrap_or(k_label)
+                .trim()
+                .to_lowercase();
+            let same_title = !norm_label.is_empty() && norm_label == k_norm;
+            let same_window = ts_secs > 0 && *k_ts > 0 && (ts_secs - *k_ts).abs() <= 120;
+            (same_title && (same_window || dur_secs == *k_dur))
+                || (same_window && dur_secs > 0 && dur_secs == *k_dur)
+        });
+        if !is_dup {
+            kept.push((stem, label, dur_secs, ts_secs));
+        }
+    }
+
+    kept.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
+    kept.into_iter().map(|(stem, label, _, _)| (stem, label)).collect()
+}
+
+fn extract_session_timestamp_secs(path: &Path) -> Option<i64> {
+    let content = std::fs::read_to_string(path).ok()?;
+    for line in content.lines().take(20) {
+        let trimmed = line.trim();
+        if trimmed.starts_with("timestamp:") {
+            let raw_ts = trimmed.trim_start_matches("timestamp:").trim().trim_matches('"');
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw_ts) {
+                return Some(dt.timestamp());
+            }
+        }
+    }
+    None
 }
 
 fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64) {
@@ -961,7 +1029,7 @@ pub async fn compile_period_note_impl(
         // 1. Fetch activities in date range
         let mut act_stmt = conn
             .prepare(
-                "SELECT app_name, window_title, duration, start_time 
+                "SELECT app_name, window_title, duration, start_time, url 
                  FROM activity_logs 
                  WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2 
                  ORDER BY start_time ASC",
@@ -974,20 +1042,25 @@ pub async fn compile_period_note_impl(
                 let title: String = row.get(1)?;
                 let dur: i64 = row.get(2)?;
                 let start: String = row.get(3)?;
-                Ok((app, title, dur, start))
+                let url: Option<String> = row.get(4)?;
+                Ok((app, title, dur, start, url))
             })
             .map_err(|e| e.to_string())?;
 
         let mut total_dur: i64 = 0;
         let mut app_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        let mut deterministic_proj_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
 
         for item in rows.flatten() {
-            let (app, _title, dur, _start) = item;
+            let (app, title, dur, _start, url) = item;
             total_dur += dur;
             *app_map.entry(app).or_insert(0) += dur;
+            if let Some(proj) = crate::db::extract_project_from_activity(&title, url.as_deref()) {
+                *deterministic_proj_map.entry(proj).or_insert(0) += dur;
+            }
         }
 
-        // 2. Fetch projects in date range
+        // 2. Fetch projects in date range (AI memory graph first, deterministic fallback if empty)
         let mut proj_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         if let Ok(mut p_stmt) = conn.prepare(
             "SELECT p.name, SUM(a.duration) 
@@ -1008,6 +1081,9 @@ pub async fn compile_period_note_impl(
                     proj_map.insert(p_name, p_dur);
                 }
             }
+        }
+        if proj_map.is_empty() {
+            proj_map = deterministic_proj_map;
         }
 
         (total_dur, app_map, proj_map)
@@ -1612,6 +1688,64 @@ mod tests {
         assert!(day_md_2.contains("Hand-edited vault note"));
 
         srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_vault_dedup_local_date_and_top_project_fallback() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_truth_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let sessions_dir = vault_dir.join("sessions");
+        let _ = std::fs::create_dir_all(&sessions_dir);
+        let db_path = temp_dir.join("truth.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "truth_key_123").unwrap());
+        db.set_setting(DEFAULT_VAULT_SETTING_KEY, vault_dir.to_str().unwrap())
+            .unwrap();
+        db.set_setting("ai_provider", "off").unwrap();
+
+        let today_dt = chrono::Local::now();
+        let today = today_dt.format("%Y-%m-%d").to_string();
+        let today_compact = today_dt.format("%Y%m%d").to_string();
+        let ts = today_dt.to_rfc3339();
+
+        assert_eq!(local_date_compact(&ts), today_compact);
+
+        db.insert_activity_log(&crate::db::ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE - vault.rs".into(),
+            start_time: ts.clone(),
+            duration: 1200,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        // Write duplicate _act_ and flow notes at the same timestamp
+        std::fs::write(
+            sessions_dir.join(format!("{today_compact}_act_1_antigravity-ide.md")),
+            format!("---\ntitle: \"Antigravity IDE: lifemirror-desktop - vault.rs\"\ntimestamp: \"{ts}\"\nduration: \"20m\"\nduration_seconds: 1200\n---\n"),
+        ).unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{today_compact}_0900_lifemirror-desktop-flow.md")),
+            format!("---\ntitle: \"Lifemirror-desktop Flow\"\ntimestamp: \"{ts}\"\nduration: \"20m\"\nduration_seconds: 1200\n---\n"),
+        ).unwrap();
+
+        let curated = get_curated_day_sessions(&vault_dir, &today);
+        assert_eq!(curated.len(), 1);
+        assert!(curated[0].0.contains("lifemirror-desktop-flow"));
+
+        let day_rel = compile_period_note_impl(&db, "day", &today, Some(true))
+            .await
+            .unwrap();
+        let day_md = std::fs::read_to_string(vault_dir.join(day_rel)).unwrap();
+        assert!(day_md.contains("top_project: \"lifemirror-desktop\""));
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

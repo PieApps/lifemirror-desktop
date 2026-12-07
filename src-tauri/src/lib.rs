@@ -913,6 +913,16 @@ fn get_hourly_heatmap(
 }
 
 #[tauri::command]
+fn get_mirror_insights(
+    state: State<'_, Arc<DbState>>,
+    days: Option<i64>,
+) -> Result<db::MirrorInsightsData, String> {
+    state
+        .get_mirror_insights(days.unwrap_or(14))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_chat_history(
     state: State<'_, Arc<DbState>>,
     date: String,
@@ -1600,6 +1610,7 @@ pub fn run() {
             get_weekly_summary,
             get_monthly_summary,
             get_hourly_heatmap,
+            get_mirror_insights,
             get_chat_history,
             add_chat_message,
             clear_chat_history,

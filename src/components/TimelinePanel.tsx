@@ -6,9 +6,10 @@ import {
 } from "lucide-react";
 import { SCurveTimeline, formatCleanTitle, detectProjectContext } from "./SCurveTimeline";
 import { sound } from "../utils/sound";
-import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric } from "../types";
+import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, MirrorInsightsData } from "../types";
 import { getWeekRange, getLocalDateString } from "../hooks/useActivityData";
 import type { ProductivityMetrics } from "../services/analytics";
+import { buildMirrorCards } from "../services/mirrorInsights";
 
 const WeeklyView = lazy(() => import("./WeeklyView").then((m) => ({ default: m.WeeklyView })));
 const MonthlyView = lazy(() => import("./MonthlyView").then((m) => ({ default: m.MonthlyView })));
@@ -69,6 +70,7 @@ interface TimelinePanelProps {
   isEpilogueOpen?: boolean;
   setIsEpilogueOpen?: (open: boolean) => void;
   onOpenMorningPrelude?: () => void;
+  mirrorInsights?: MirrorInsightsData | null;
 }
 
 export const TimelinePanel: React.FC<TimelinePanelProps> = ({
@@ -106,6 +108,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   isEpilogueOpen: propIsEpilogueOpen,
   setIsEpilogueOpen: propSetIsEpilogueOpen,
   onOpenMorningPrelude,
+  mirrorInsights = null,
 }) => {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [mainTab, setMainTab] = useState<"timeline" | "vault">("timeline");
@@ -718,6 +721,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             deepFocusSeconds={metrics.deepWorkTime || 0}
             synthesisMarkdown={lastSynthesizedMarkdown}
             episodes={epilogueChapters}
+            activeIntention={activeIntention}
+            intentAlignmentPct={metrics.intentAlignmentPct}
+            tomorrowShift={buildMirrorCards(mirrorInsights, metrics, activeIntention)[0]?.tomorrowShift}
             onClose={() => setIsEpilogueOpen(false)}
             onOpenVaultFile={() => {
               setIsEpilogueOpen(false);

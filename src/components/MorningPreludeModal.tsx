@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { Sunrise, Sparkles, X, ArrowRight, Clock, Compass } from "lucide-react";
 import { sound } from "../utils/sound";
 import { formatDuration } from "../utils/formatDuration";
+import { formatHourRange } from "../services/mirrorInsights";
+import type { MirrorInsightsData } from "../types";
 
 interface MorningPreludeModalProps {
   isOpen: boolean;
@@ -13,6 +15,7 @@ interface MorningPreludeModalProps {
     episodeCount?: number;
   };
   initialIntention?: string;
+  mirrorInsights?: MirrorInsightsData | null;
 }
 
 export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
@@ -21,6 +24,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
   onStartFocus,
   yesterdayStats,
   initialIntention = "",
+  mirrorInsights = null,
 }) => {
   const [intention, setIntention] = useState(initialIntention);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -127,6 +131,26 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
               <span>A fresh river awaits. Set your intention below to begin your flow.</span>
             </div>
           )}
+
+          {/* Golden Window Whisper (from 14-day local chronotype) */}
+          {mirrorInsights &&
+            mirrorInsights.golden_window_start !== null &&
+            mirrorInsights.golden_window_end !== null &&
+            mirrorInsights.active_days >= 1 && (
+              <div className="p-3.5 rounded-2xl bg-violet-500/10 border border-violet-500/25 flex items-start gap-3 text-xs">
+                <Sparkles className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-violet-300 block">
+                    Golden Window · {formatHourRange(mirrorInsights.golden_window_start, mirrorInsights.golden_window_end)}
+                  </span>
+                  <span className="text-zinc-300 leading-relaxed block">
+                    {mirrorInsights.code_first_days >= 1 && mirrorInsights.media_first_days >= 1 && mirrorInsights.code_first_avg_deep_secs > mirrorInsights.media_first_avg_deep_secs
+                      ? `Your sharpest builds (${formatDuration(mirrorInsights.code_first_avg_deep_secs)} avg) happen when you open your editor before feeds or YouTube.`
+                      : `${mirrorInsights.golden_window_pct}% of your deep focus lands here. Guard the first 45 minutes.`}
+                  </span>
+                </div>
+              </div>
+            )}
 
           {/* Intention Input */}
           <div className="space-y-2 pt-1">

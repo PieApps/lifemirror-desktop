@@ -392,7 +392,7 @@ function App() {
     try {
       const now = new Date();
       const hour = now.getHours();
-      const today = now.toISOString().slice(0, 10);
+      const today = getLocalDateString(now);
       const isMorning = hour >= 5 && hour < 12;
       const seenToday = localStorage.getItem(`lifemirror_morning_prelude_${today}`) === "true";
       return isMorning && !seenToday;
@@ -616,6 +616,7 @@ function App() {
           isEpilogueOpen={isEpilogueOpen}
           setIsEpilogueOpen={setIsEpilogueOpen}
           onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
+          mirrorInsights={data.mirrorInsights}
         />
 
         {!isZenMode && (
@@ -707,6 +708,10 @@ function App() {
                   clearChat={localAI.clearChat}
                   isAiAvailable={settings.isAiAvailable}
                   onAILockedClick={handleAILockedClick}
+                  mirrorInsights={data.mirrorInsights}
+                  activeIntention={focus.activeIntention}
+                  onStartSanctum={toggleZenMode}
+                  onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
                 />
               )}
             </div>
@@ -845,7 +850,7 @@ function App() {
             initialIntention={focus.activeIntention}
             onClose={() => {
               try {
-                const today = new Date().toISOString().slice(0, 10);
+                const today = getLocalDateString();
                 localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
               } catch {}
               setIsMorningPreludeOpen(false);
@@ -859,6 +864,7 @@ function App() {
               sound.playFocusIgnite();
             }}
             yesterdayStats={yesterdayStats}
+            mirrorInsights={data.mirrorInsights}
           />
         </Suspense>
       )}

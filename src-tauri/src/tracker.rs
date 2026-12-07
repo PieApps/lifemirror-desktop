@@ -154,6 +154,49 @@ fn resolve_app_icon(app: &str, process_path: Option<&Path>) -> Option<String> {
     None
 }
 
+fn is_passive_utility_app(app: &str) -> bool {
+    let lower = app.to_lowercase();
+    lower.contains("nautilus")
+        || lower.contains("dolphin")
+        || lower.contains("thunar")
+        || lower.contains("nemo")
+        || lower.contains("finder")
+        || lower.contains("explorer.exe")
+        || lower == "gjs"
+}
+
+/// Queries OS-level user input idle time in seconds when supported (Linux GNOME/FreeDesktop).
+fn get_system_idle_seconds() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(conn) = zbus::blocking::Connection::session() {
+            if let Ok(reply) = conn.call_method(
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "GetIdletime",
+                &(),
+            ) {
+                if let Ok(ms) = reply.body().deserialize::<u64>() {
+                    return Some(ms / 1000);
+                }
+            }
+            if let Ok(reply) = conn.call_method(
+                Some("org.freedesktop.ScreenSaver"),
+                "/org/freedesktop/ScreenSaver",
+                Some("org.freedesktop.ScreenSaver"),
+                "GetSessionIdleTime",
+                &(),
+            ) {
+                if let Ok(secs) = reply.body().deserialize::<u32>() {
+                    return Some(secs as u64);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn is_browser_app(app: &str) -> bool {
     let app_lower = app.to_lowercase();
     app_lower.contains("chrome")
@@ -340,9 +383,11 @@ pub fn start_window_tracker(
         };
 
         let provider = crate::window_provider::detect_environment();
+        let mut loop_ticks: u64 = 0;
 
         loop {
             thread::sleep(Duration::from_secs(1));
+            loop_ticks = loop_ticks.wrapping_add(1);
 
             let mut min_log_duration = db
                 .get_setting("min_log_duration")
@@ -437,6 +482,61 @@ pub fn start_window_tracker(
             let (app, title, url, icon_url, source) = resolve_current_activity(&db, provider.as_ref());
             if app.is_empty() && title.is_empty() {
                 continue;
+            }
+
+            // Guard against idle / unattended windows inflating work totals (checked every 5s)
+            if loop_ticks % 5 == 0 {
+                let idle_limit: u64 = if source == "Browser" { 900 } else { 300 };
+                let sys_idle = get_system_idle_seconds();
+                let passive_file_idle = is_passive_utility_app(&app)
+                    && app == parent_app
+                    && title == parent_title
+                    && parent_duration >= 900;
+
+                if sys_idle.map(|s| s >= idle_limit).unwrap_or(false) || passive_file_idle {
+                    let trim_secs = sys_idle.unwrap_or(900).min(parent_duration.max(0) as u64) as i64;
+                    let active_dur = (parent_duration - trim_secs).max(0);
+                    if active_dur >= min_log_duration && !parent_app.is_empty() {
+                        let log = ActivityLog {
+                            id: None,
+                            app_name: parent_app.clone(),
+                            window_title: parent_title.clone(),
+                            start_time: parent_start_time.to_rfc3339(),
+                            duration: active_dur,
+                            source: parent_source.clone(),
+                            url: parent_url.clone(),
+                            icon_url: parent_icon_url.clone(),
+                            domain_tag: if parent_source == "Browser" {
+                                parent_url.as_deref().map(extract_domain).filter(|d| !d.is_empty())
+                            } else {
+                                None
+                            },
+                            notes: None,
+                        };
+                        let _ = db.insert_activity_log(&log);
+                    }
+                    if parent_source == "Editor" {
+                        let sub_active = (editor_sub_duration - trim_secs).max(0);
+                        flush_editor_event(sub_active, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
+                        editor_sub_duration = 0;
+                        editor_sub_title.clear();
+                    }
+                    parent_duration = 0;
+                    parent_app.clear();
+                    parent_title.clear();
+                    parent_url = None;
+                    parent_icon_url = None;
+                    temp_duration = 0;
+                    temp_app.clear();
+                    temp_title.clear();
+                    temp_url = None;
+                    temp_icon_url = None;
+                    {
+                        let mut active_lock = active_activity.lock().unwrap();
+                        *active_lock = None;
+                    }
+                    continue;
+                }
             }
             
             use tauri::{Manager, Emitter};

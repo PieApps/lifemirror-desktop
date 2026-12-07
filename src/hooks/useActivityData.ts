@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage } from "../types";
+import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
 
 // ─── Date Helpers ───────────────────────────────────────────
@@ -115,6 +115,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
   const [weeklySummaries, setWeeklySummaries] = useState<DailySummary[]>([]);
   const [monthlySummaries, setMonthlySummaries] = useState<DailySummary[]>([]);
   const [heatmapData, setHeatmapData] = useState<HourlyMetric[]>([]);
+  const [mirrorInsights, setMirrorInsights] = useState<MirrorInsightsData | null>(null);
 
   // Chat messages (stored here because they are date-scoped data)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -235,6 +236,13 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           setWeeklySummaries(summaries);
         } catch (err) {
           console.error("Failed to preload weekly summaries:", err);
+        }
+
+        try {
+          const insights = await invoke<MirrorInsightsData>("get_mirror_insights", { days: 14 });
+          setMirrorInsights(insights);
+        } catch {
+          // Non-fatal if backend insights aren't ready yet
         }
       } else if (viewMode === "weekly") {
         const range = getWeekRange(selectedDate);
@@ -357,6 +365,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
     weeklySummaries,
     monthlySummaries,
     heatmapData,
+    mirrorInsights,
 
     // View
     viewMode,

@@ -25,6 +25,9 @@ interface EveningEpilogueModalProps {
   }>;
   onOpenVaultFile?: () => void;
   periodType?: "day" | "week" | "month";
+  activeIntention?: string;
+  intentAlignmentPct?: number | null;
+  tomorrowShift?: string;
 }
 
 export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
@@ -39,6 +42,9 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   episodes = [],
   onOpenVaultFile,
   periodType = "day",
+  activeIntention,
+  intentAlignmentPct = null,
+  tomorrowShift,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isSealing, setIsSealing] = useState(false);
@@ -334,6 +340,32 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               "{cleanReflection || 'A dedicated day of craftsmanship and quiet persistence. Your digital mind moved through chapters of focus, leaving meaningful artifacts along the river of time.'}"
             </p>
           </div>
+
+          {/* Intention vs. Reality & Tomorrow's 1% Shift */}
+          {((activeIntention && activeIntention !== "false" && intentAlignmentPct !== null) || tomorrowShift) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              {activeIntention && activeIntention !== "false" && intentAlignmentPct !== null && (
+                <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/20">
+                  <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider block">
+                    Intention vs. Reality
+                  </span>
+                  <span className="font-semibold text-[var(--text-color)] mt-1 block">
+                    {intentAlignmentPct}% aligned with “{activeIntention}”
+                  </span>
+                </div>
+              )}
+              {tomorrowShift && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">
+                    Tomorrow's 1% Shift
+                  </span>
+                  <span className="text-[var(--text-color)] mt-1 block leading-snug">
+                    {tomorrowShift}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Key Flow Highlights */}
           {highlights.length > 0 && (

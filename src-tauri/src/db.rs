@@ -59,6 +59,84 @@ pub struct JournalEntry {
     pub notes: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct MirrorInsightsData {
+    pub days_analyzed: i64,
+    pub active_days: usize,
+    pub golden_window_start: Option<usize>,
+    pub golden_window_end: Option<usize>,
+    pub golden_window_pct: i64,
+    pub top_project: Option<String>,
+    pub code_first_days: usize,
+    pub code_first_avg_deep_secs: i64,
+    pub media_first_days: usize,
+    pub media_first_avg_deep_secs: i64,
+    pub late_night_days: usize,
+    pub after_late_morning_deep_secs: i64,
+    pub early_night_days: usize,
+    pub after_early_morning_deep_secs: i64,
+    pub best_streak_secs: i64,
+    pub best_streak_app: Option<String>,
+    pub best_streak_date: Option<String>,
+}
+
+/// Deterministically extracts a workspace/project name from IDE titles or repo URLs.
+pub fn extract_project_from_activity(window_title: &str, url: Option<&str>) -> Option<String> {
+    let title = window_title.trim();
+    if !title.is_empty() {
+        let lower = title.to_lowercase();
+        let is_ide = lower.contains("antigravity")
+            || lower.contains("visual studio code")
+            || lower.contains("vs code")
+            || lower.contains("cursor")
+            || lower.contains("vscodium");
+        if is_ide {
+            let parts: Vec<&str> = title
+                .split(" - ")
+                .map(|p| p.trim())
+                .filter(|p| !p.is_empty())
+                .collect();
+            for part in &parts {
+                let p_low = part.to_lowercase();
+                if p_low.contains("antigravity")
+                    || p_low.contains("visual studio code")
+                    || p_low.contains("vs code")
+                    || p_low == "cursor"
+                    || p_low == "vscodium"
+                {
+                    continue;
+                }
+                // Skip obvious file names with extensions when a cleaner folder/repo token exists
+                let candidate = part.trim_end_matches('●').trim();
+                let is_generic = matches!(
+                    candidate.to_lowercase().as_str(),
+                    "src" | "components" | "hooks" | "utils" | "assets" | "pages" | "tests" | "app" | "dist" | "target" | "documents"
+                );
+                if !is_generic && !candidate.contains('.') && candidate.len() >= 2 && candidate.len() <= 48 {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(u) = url {
+        for host in ["github.com/", "gitlab.com/"] {
+            if let Some(idx) = u.to_lowercase().find(host) {
+                let after = &u[idx + host.len()..];
+                let segs: Vec<&str> = after.split('/').filter(|s| !s.is_empty()).collect();
+                if segs.len() >= 2 {
+                    let repo = segs[1].split(['?', '#']).next().unwrap_or(segs[1]);
+                    if !repo.is_empty() {
+                        return Some(repo.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DailySummary {
     pub date: String,
@@ -2026,6 +2104,276 @@ impl DbState {
             metrics.push(r?);
         }
         Ok(metrics)
+    }
+
+    /// Computes deterministic 14-day behavioral insights for the Living Mirror (100% local SQL).
+    pub fn get_mirror_insights(&self, days: i64) -> Result<MirrorInsightsData> {
+        let lookback = days.clamp(3, 60);
+        let today = chrono::Local::now().date_naive();
+        let start_date = (today - chrono::Duration::days(lookback - 1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let end_date = today.format("%Y-%m-%d").to_string();
+
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT app_name, window_title, start_time, duration, source, url
+             FROM activity_logs
+             WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2
+             ORDER BY start_time ASC;",
+        )?;
+
+        struct RowData {
+            app: String,
+            title: String,
+            local_dt: chrono::DateTime<chrono::Local>,
+            duration: i64,
+            source: String,
+            url: Option<String>,
+        }
+
+        let rows_iter = stmt.query_map(params![&start_date, &end_date], |row| {
+            let app: String = row.get(0)?;
+            let title: String = row.get(1)?;
+            let start_time: String = row.get(2)?;
+            let duration: i64 = row.get(3)?;
+            let source: String = row.get(4)?;
+            let url: Option<String> = row.get(5)?;
+            Ok((app, title, start_time, duration, source, url))
+        })?;
+
+        let mut parsed_rows: Vec<RowData> = Vec::new();
+        for item in rows_iter.flatten() {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&item.2) {
+                parsed_rows.push(RowData {
+                    app: item.0,
+                    title: item.1,
+                    local_dt: dt.with_timezone(&chrono::Local),
+                    duration: item.3.max(0),
+                    source: item.4,
+                    url: item.5,
+                });
+            }
+        }
+
+        if parsed_rows.is_empty() {
+            return Ok(MirrorInsightsData {
+                days_analyzed: lookback,
+                ..Default::default()
+            });
+        }
+
+        use chrono::Timelike;
+        use std::collections::HashMap;
+
+        let is_deep_craft = |r: &RowData| -> bool {
+            let app_l = r.app.to_lowercase();
+            let title_l = r.title.to_lowercase();
+            if r.source == "Editor"
+                || app_l.contains("code")
+                || app_l.contains("cursor")
+                || app_l.contains("antigravity")
+                || app_l.contains("terminal")
+                || app_l.contains("alacritty")
+                || app_l.contains("kitty")
+                || app_l.contains("wezterm")
+                || app_l.contains("obsidian")
+                || app_l.contains("figma")
+            {
+                return true;
+            }
+            if app_l.contains("lifemirror") && !title_l.is_empty() {
+                return true;
+            }
+            false
+        };
+
+        let is_media_feed = |r: &RowData| -> bool {
+            let hay = format!(
+                "{} {} {}",
+                r.app.to_lowercase(),
+                r.title.to_lowercase(),
+                r.url.as_deref().unwrap_or("").to_lowercase()
+            );
+            hay.contains("youtube")
+                || hay.contains("inoreader")
+                || hay.contains("reddit")
+                || hay.contains("netflix")
+                || hay.contains("twitch")
+                || hay.contains("x.com")
+                || hay.contains("twitter")
+        };
+
+        let mut hourly_focus = [0i64; 24];
+        let mut total_focus_secs: i64 = 0;
+        let mut project_totals: HashMap<String, i64> = HashMap::new();
+
+        struct DayStats {
+            first_meaningful_kind: Option<&'static str>, // "code" | "media"
+            deep_secs: i64,
+            morning_deep_secs: i64,
+            had_late_night: bool,
+        }
+        let mut days_map: HashMap<chrono::NaiveDate, DayStats> = HashMap::new();
+
+        let mut best_streak_secs: i64 = 0;
+        let mut best_streak_app: Option<String> = None;
+        let mut best_streak_date: Option<String> = None;
+
+        let mut cur_streak_app = String::new();
+        let mut cur_streak_secs: i64 = 0;
+        let mut cur_streak_date = String::new();
+
+        for r in &parsed_rows {
+            let date_key = r.local_dt.date_naive();
+            let date_str = date_key.format("%Y-%m-%d").to_string();
+            let hour = r.local_dt.hour() as usize;
+
+            if let Some(proj) = extract_project_from_activity(&r.title, r.url.as_deref()) {
+                *project_totals.entry(proj).or_insert(0) += r.duration;
+            }
+
+            let deep = is_deep_craft(r);
+            let media = is_media_feed(r);
+
+            if deep {
+                hourly_focus[hour] += r.duration;
+                total_focus_secs += r.duration;
+
+                if r.app == cur_streak_app && date_str == cur_streak_date {
+                    cur_streak_secs += r.duration;
+                } else {
+                    cur_streak_app = r.app.clone();
+                    cur_streak_secs = r.duration;
+                    cur_streak_date = date_str.clone();
+                }
+                if cur_streak_secs > best_streak_secs {
+                    best_streak_secs = cur_streak_secs;
+                    best_streak_app = Some(cur_streak_app.clone());
+                    best_streak_date = Some(cur_streak_date.clone());
+                }
+            } else {
+                cur_streak_app.clear();
+                cur_streak_secs = 0;
+            }
+
+            let entry = days_map.entry(date_key).or_insert(DayStats {
+                first_meaningful_kind: None,
+                deep_secs: 0,
+                morning_deep_secs: 0,
+                had_late_night: false,
+            });
+
+            if deep {
+                entry.deep_secs += r.duration;
+                if (6..12).contains(&hour) {
+                    entry.morning_deep_secs += r.duration;
+                }
+            }
+            if hour >= 23 && r.duration >= 120 {
+                entry.had_late_night = true;
+            }
+
+            // First meaningful morning/day gatekeeper event (6 AM..14 PM, >= 120s)
+            if entry.first_meaningful_kind.is_none()
+                && (5..14).contains(&hour)
+                && r.duration >= 120
+                && !r.app.to_lowercase().contains("lifemirror")
+            {
+                if deep {
+                    entry.first_meaningful_kind = Some("code");
+                } else if media {
+                    entry.first_meaningful_kind = Some("media");
+                }
+            }
+        }
+
+        // Fallback to overall hourly total if zero pure deep craft rows exist
+        if total_focus_secs == 0 {
+            for r in &parsed_rows {
+                let hour = r.local_dt.hour() as usize;
+                hourly_focus[hour] += r.duration;
+                total_focus_secs += r.duration;
+            }
+        }
+
+        // 3-hour rolling Golden Window
+        let mut best_start = 9usize;
+        let mut best_sum = 0i64;
+        for h in 0..=21 {
+            let sum = hourly_focus[h] + hourly_focus[h + 1] + hourly_focus[h + 2];
+            if sum > best_sum {
+                best_sum = sum;
+                best_start = h;
+            }
+        }
+        let golden_window_pct = if total_focus_secs > 0 {
+            ((best_sum as f64 / total_focus_secs as f64) * 100.0).round() as i64
+        } else {
+            0
+        };
+
+        let mut code_first_days = 0usize;
+        let mut code_first_total = 0i64;
+        let mut media_first_days = 0usize;
+        let mut media_first_total = 0i64;
+
+        for stats in days_map.values() {
+            match stats.first_meaningful_kind {
+                Some("code") => {
+                    code_first_days += 1;
+                    code_first_total += stats.deep_secs;
+                }
+                Some("media") => {
+                    media_first_days += 1;
+                    media_first_total += stats.deep_secs;
+                }
+                _ => {}
+            }
+        }
+
+        // Next-day morning recovery correlation
+        let mut late_night_days = 0usize;
+        let mut after_late_total = 0i64;
+        let mut early_night_days = 0usize;
+        let mut after_early_total = 0i64;
+        for (date_key, stats) in &days_map {
+            let next_day = *date_key + chrono::Duration::days(1);
+            if let Some(next_stats) = days_map.get(&next_day) {
+                if stats.had_late_night {
+                    late_night_days += 1;
+                    after_late_total += next_stats.morning_deep_secs;
+                } else {
+                    early_night_days += 1;
+                    after_early_total += next_stats.morning_deep_secs;
+                }
+            }
+        }
+
+        let top_project = project_totals
+            .into_iter()
+            .max_by_key(|(_, dur)| *dur)
+            .map(|(name, _)| name);
+
+        Ok(MirrorInsightsData {
+            days_analyzed: lookback,
+            active_days: days_map.len(),
+            golden_window_start: if total_focus_secs > 0 { Some(best_start) } else { None },
+            golden_window_end: if total_focus_secs > 0 { Some((best_start + 3) % 24) } else { None },
+            golden_window_pct,
+            top_project,
+            code_first_days,
+            code_first_avg_deep_secs: if code_first_days > 0 { code_first_total / code_first_days as i64 } else { 0 },
+            media_first_days,
+            media_first_avg_deep_secs: if media_first_days > 0 { media_first_total / media_first_days as i64 } else { 0 },
+            late_night_days,
+            after_late_morning_deep_secs: if late_night_days > 0 { after_late_total / late_night_days as i64 } else { 0 },
+            early_night_days,
+            after_early_morning_deep_secs: if early_night_days > 0 { after_early_total / early_night_days as i64 } else { 0 },
+            best_streak_secs,
+            best_streak_app,
+            best_streak_date,
+        })
     }
 
     pub fn get_raw_activities_for_day(&self, date: &str) -> Result<Vec<ActivityLog>> {
@@ -4345,6 +4693,101 @@ mod tests {
         assert_eq!(status, "summarized");
         assert_eq!(attempts, 0);
         assert_eq!(next_retry, Some(1000 + 9 * 100 + 60));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_extract_project_from_activity_and_mirror_insights() {
+        assert_eq!(
+            extract_project_from_activity("lifemirror-desktop - Antigravity IDE - sound.ts●", None),
+            Some("lifemirror-desktop".to_string())
+        );
+        assert_eq!(
+            extract_project_from_activity("Pull Request", Some("https://github.com/pieapps/lifemirror-desktop/pulls")),
+            Some("lifemirror-desktop".to_string())
+        );
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_mirror_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("mirror.db");
+        let db = DbState::new_with_key(&db_path, "mirror_key_123").unwrap();
+
+        let today = chrono::Local::now().date_naive();
+        let d_code = today - chrono::Duration::days(2);
+        let d_media = today - chrono::Duration::days(1);
+
+        let mk_ts = |d: chrono::NaiveDate, h: u32, m: u32| -> String {
+            use chrono::TimeZone;
+            let naive = d.and_hms_opt(h, m, 0).unwrap();
+            chrono::Local.from_local_datetime(&naive).unwrap().to_rfc3339()
+        };
+
+        // Day 1: Code-first morning (09:00 -> 3600s IDE, 23:15 -> 300s late night)
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE - db.rs".into(),
+            start_time: mk_ts(d_code, 9, 0),
+            duration: 3600,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Brave-browser".into(),
+            window_title: "Reading Docs".into(),
+            start_time: mk_ts(d_code, 23, 15),
+            duration: 300,
+            source: "Browser".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        // Day 2: Media-first morning (09:00 -> 1800s YouTube, 10:00 -> 600s IDE)
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Brave-browser".into(),
+            window_title: "YouTube".into(),
+            start_time: mk_ts(d_media, 9, 0),
+            duration: 1800,
+            source: "Browser".into(),
+            url: Some("https://www.youtube.com/watch?v=123".into()),
+            icon_url: None,
+            domain_tag: Some("youtube.com".into()),
+            notes: None,
+        }).unwrap();
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE".into(),
+            start_time: mk_ts(d_media, 10, 0),
+            duration: 600,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        let insights = db.get_mirror_insights(14).unwrap();
+        assert_eq!(insights.active_days, 2);
+        assert_eq!(insights.top_project.as_deref(), Some("lifemirror-desktop"));
+        assert_eq!(insights.code_first_days, 1);
+        assert_eq!(insights.media_first_days, 1);
+        assert_eq!(insights.code_first_avg_deep_secs, 3600);
+        assert_eq!(insights.media_first_avg_deep_secs, 600);
+        assert_eq!(insights.late_night_days, 1);
+        assert_eq!(insights.after_late_morning_deep_secs, 600);
+        assert_eq!(insights.best_streak_secs, 3600);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

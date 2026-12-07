@@ -2,12 +2,11 @@ import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldAlert, Sparkles, Send, Trash2, ArrowRight,
-  BookOpen, Feather, CheckCheck, Compass
+  BookOpen, Feather, CheckCheck
 } from "lucide-react";
-import type { ChatMessage } from "../types";
+import type { ChatMessage, MirrorInsightsData } from "../types";
 import { ProductivityDashboard } from "./ProductivityDashboard";
 import type { ProductivityMetrics } from "../services/analytics";
-import { formatDuration } from "../utils/formatDuration";
 import { sound } from "../utils/sound";
 import { getLocalDateString } from "../hooks/useActivityData";
 
@@ -27,6 +26,10 @@ interface AISidebarProps {
   clearChat: () => void;
   isAiAvailable?: boolean;
   onAILockedClick?: (featureName: string) => void;
+  mirrorInsights?: MirrorInsightsData | null;
+  activeIntention?: string;
+  onStartSanctum?: () => void;
+  onOpenMorningPrelude?: () => void;
 }
 
 export const AISidebar: React.FC<AISidebarProps> = ({
@@ -45,6 +48,10 @@ export const AISidebar: React.FC<AISidebarProps> = ({
   clearChat,
   isAiAvailable = true,
   onAILockedClick,
+  mirrorInsights = null,
+  activeIntention,
+  onStartSanctum,
+  onOpenMorningPrelude,
 }) => {
   const activeMessages = isIncognito ? volatileChatHistory : chatMessages;
 
@@ -82,7 +89,13 @@ export const AISidebar: React.FC<AISidebarProps> = ({
   return (
     <div className="glass rounded-2xl p-4 sm:p-6 border border-[var(--border-color)] flex flex-col gap-4 text-left flex-1 h-full overflow-hidden min-h-0">
       {/* Analytics Dashboard */}
-      <ProductivityDashboard metrics={metrics} />
+      <ProductivityDashboard
+        metrics={metrics}
+        mirrorInsights={mirrorInsights}
+        activeIntention={activeIntention}
+        onStartSanctum={onStartSanctum}
+        onOpenMorningPrelude={onOpenMorningPrelude}
+      />
 
       {/* Header: The Flow Companion */}
       <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
@@ -119,32 +132,6 @@ export const AISidebar: React.FC<AISidebarProps> = ({
           {activeMessages.length === 0 ? (
             !isAiAvailable ? (
               <div className="flex-1 flex flex-col gap-3.5 py-1">
-                {/* Creative Flow Rhythm Card */}
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-500/15 via-violet-500/5 to-transparent border border-violet-500/25 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <Compass className="w-3.5 h-3.5 text-violet-400" />
-                      <span>Flow Rhythm</span>
-                    </span>
-                    <span className="text-xs font-mono text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-lg">
-                      {metrics.score}/100 {metrics.scoreLabel || "Purity"}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--text-color)] font-medium leading-relaxed">
-                    {metrics.deepWorkTime > 0
-                      ? `You've locked in ${formatDuration(metrics.deepWorkTime)} of deep craft today.`
-                      : "Start a focused session to watch your daily rhythm take shape."}
-                  </p>
-                  {metrics.longestFocusBlock > 0 && (
-                    <div className="text-[11px] text-[var(--text-muted)] flex items-center justify-between pt-1 border-t border-[var(--border-color)]/40 font-mono">
-                      <span>Peak Flow Window</span>
-                      <span className="text-[var(--text-color)] font-semibold">
-                        {formatDuration(metrics.longestFocusBlock)} in {metrics.longestFocusApp}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
                 {/* Instant Journal Reflection */}
                 <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]/50 space-y-2.5">
                   <div className="flex items-center justify-between">

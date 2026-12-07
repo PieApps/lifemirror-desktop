@@ -390,10 +390,16 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       const md = await invoke<string>("compile_session_markdown", { payload });
       setMarkdownContent(md);
 
-      // Auto-persist session note to the Knowledge Vault
+      // Auto-persist session note to the Knowledge Vault using local date/time
       try {
-        const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-        const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
+        const startDt = new Date(node.start_time);
+        const pad2 = (n: number) => String(n).padStart(2, "0");
+        const datePart = Number.isNaN(startDt.getTime())
+          ? "session"
+          : `${startDt.getFullYear()}${pad2(startDt.getMonth() + 1)}${pad2(startDt.getDate())}`;
+        const timePart = Number.isNaN(startDt.getTime())
+          ? "0000"
+          : `${pad2(startDt.getHours())}${pad2(startDt.getMinutes())}`;
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
         const filename = `${datePart}_${timePart}_${slug}.md`;
 
