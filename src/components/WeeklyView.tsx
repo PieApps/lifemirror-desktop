@@ -156,15 +156,15 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
     const afternoonPct = totalTracked > 0 ? Math.round((afternoonSecs / totalTracked) * 100) : 0;
     const eveningPct = totalTracked > 0 ? Math.max(0, 100 - morningPct - afternoonPct) : 0;
 
-    let chronotypeInsight = "Balanced focus rhythm across the day.";
+    let chronotypeInsight = "Balanced focus across the day.";
     if (morningPct >= 50) {
-      chronotypeInsight = "You are an early-day architect. The majority of your creative breakthroughs occur before noon.";
+      chronotypeInsight = "Most of your focused work happens before noon.";
     } else if (afternoonPct >= 50) {
-      chronotypeInsight = "You find your deep flow in the afternoon. Post-lunch hours are your prime creative sanctuary.";
+      chronotypeInsight = "Your strongest focus hours are in the afternoon.";
     } else if (eveningPct >= 40) {
-      chronotypeInsight = "You are a night navigator. Your craft flourishes when the day turns quiet.";
+      chronotypeInsight = "You do most of your deep work in the evening and night.";
     } else {
-      chronotypeInsight = "Your energy flows steadily between morning exploration and afternoon deep work.";
+      chronotypeInsight = "Your focus is spread steadily between morning and afternoon.";
     }
 
     return {
@@ -202,9 +202,9 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
       <div className="glass rounded-3xl p-6 border border-[var(--border-color)] bg-[var(--card-bg)] text-left relative">
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div>
-            <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Weekly Focus Distribution</h3>
+            <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Time by Category</h3>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Shows absolute focus duration stacked by app categories.
+              Total tracked time per day grouped by category.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -212,7 +212,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
               <div className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 rounded-xl shadow-xs font-semibold">
                 <span>👑</span>
                 <span>
-                  Masterpiece: {dayNamesShort[new Date(masterpieceEntry.dateStr).getDay()]} ({formatDuration(masterpieceEntry.duration)})
+                  Best Day: {dayNamesShort[new Date(masterpieceEntry.dateStr).getDay()]} ({formatDuration(masterpieceEntry.duration)})
                 </span>
               </div>
             )}
@@ -276,7 +276,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
                 {/* Masterpiece Day Crown */}
                 {dateStr === masterpieceEntry?.dateStr && (
                   <div className="mb-1 flex items-center justify-center animate-bounce">
-                    <span className="text-xs" title={`👑 Masterpiece Day (${formatDuration(masterpieceEntry.duration)})`}>👑</span>
+                    <span className="text-xs" title={`👑 Best Day (${formatDuration(masterpieceEntry.duration)})`}>👑</span>
                   </div>
                 )}
 
@@ -362,22 +362,22 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-violet-400" />
-              <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Focus Chronotype & Energy Arc</h3>
+              <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Peak Focus Hours</h3>
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Reveals your biological rhythm and prime creative window across the 7-day cycle.
+              When you were most focused over the last 7 days.
             </p>
           </div>
           <div className="flex items-center gap-2">
             <div className="px-3 py-1 rounded-xl bg-violet-600/15 border border-violet-500/30 text-violet-700 dark:text-violet-300 font-semibold text-xs shadow-xs">
-              ⚡ Golden Window: <span className="text-violet-900 dark:text-white font-bold">{chronotypeData.goldenWindow}</span> ({chronotypeData.windowPct}%)
+              ⚡ Peak Window: <span className="text-violet-900 dark:text-white font-bold">{chronotypeData.goldenWindow}</span> ({chronotypeData.windowPct}%)
             </div>
             <button
               onClick={() => setShowDetailedHeatmap(!showDetailedHeatmap)}
               className="flex items-center gap-1 px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] rounded-xl border border-[var(--border-color)] hover:bg-zinc-500/10 transition-colors cursor-pointer"
-              title="Toggle detailed 24-hour matrix"
+              title="Toggle 24-hour breakdown"
             >
-              <span>{showDetailedHeatmap ? "Hide Matrix" : "Hourly Matrix"}</span>
+              <span>{showDetailedHeatmap ? "Hide Grid" : "24-Hour Grid"}</span>
               {showDetailedHeatmap ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
@@ -389,12 +389,12 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
             <div
               style={{ width: `${chronotypeData.morningPct}%` }}
               className="h-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all duration-500 relative group cursor-pointer"
-              title={`Morning Surge (6am-12pm): ${chronotypeData.morningPct}% (${formatDuration(chronotypeData.morningSecs)})`}
+              title={`Morning (6am-12pm): ${chronotypeData.morningPct}% (${formatDuration(chronotypeData.morningSecs)})`}
             />
             <div
               style={{ width: `${chronotypeData.afternoonPct}%` }}
               className="h-full bg-gradient-to-r from-violet-600 to-indigo-500 transition-all duration-500 relative group cursor-pointer"
-              title={`Afternoon River (12pm-6pm): ${chronotypeData.afternoonPct}% (${formatDuration(chronotypeData.afternoonSecs)})`}
+              title={`Afternoon (12pm-6pm): ${chronotypeData.afternoonPct}% (${formatDuration(chronotypeData.afternoonSecs)})`}
             />
             <div
               style={{ width: `${chronotypeData.eveningPct}%` }}
@@ -407,12 +407,12 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
           <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-1 px-1 flex-wrap gap-2">
             <div className="flex items-center gap-1.5">
               <Sun className="w-3.5 h-3.5 text-amber-400" />
-              <span className="font-medium text-[var(--text-color)]">Morning Surge (6am–12pm):</span>
+              <span className="font-medium text-[var(--text-color)]">Morning (6am–12pm):</span>
               <span className="font-mono font-bold text-amber-400">{chronotypeData.morningPct}%</span>
             </div>
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-              <span className="font-medium text-[var(--text-color)]">Afternoon Flow (12pm–6pm):</span>
+              <span className="font-medium text-[var(--text-color)]">Afternoon (12pm–6pm):</span>
               <span className="font-mono font-bold text-violet-400">{chronotypeData.afternoonPct}%</span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -426,7 +426,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
         {/* Biographer's Chronotype Observation */}
         <div className="p-3.5 rounded-2xl bg-[var(--bg-color)]/40 border border-[var(--border-color)] text-xs text-[var(--text-color)] leading-relaxed italic font-medium flex items-center gap-2.5">
           <span className="text-violet-400 font-bold not-italic font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 shrink-0">
-            Biographer Insight
+            Insight
           </span>
           <span>"{chronotypeData.chronotypeInsight}"</span>
         </div>
@@ -434,7 +434,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
         {/* Optional Collapsible 24-Hour Matrix */}
         {showDetailedHeatmap && (
           <div className="pt-4 border-t border-[var(--border-color)] animate-in fade-in duration-200">
-            <h4 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider mb-2">Granular 24-Hour Grid</h4>
+            <h4 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider mb-2">24-Hour Grid</h4>
             <div className="overflow-x-auto pb-2">
               <div className="min-w-[700px] flex flex-col gap-1.5 select-none py-2 px-1">
                 {/* Hours Header */}

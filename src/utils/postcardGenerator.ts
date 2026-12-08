@@ -148,9 +148,9 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
   const statWidth = 350;
   const statHeight = 85;
   const stats = [
-    { label: isWeekly ? "WEEKLY FLOW" : "FOCUSED FLOW", val: formatDuration(data.totalFocusSeconds), col: "#fbbf24" },
-    { label: isWeekly ? "WEEKLY CHAPTERS" : "CHAPTERS SCULPTED", val: String(data.episodesCount), col: "#a855f7" },
-    { label: isWeekly ? "WEEKLY PURITY" : "FLOW PURITY", val: `${data.purityScore || 92}%`, col: "#34d399" },
+    { label: isWeekly ? "WEEKLY TOTAL" : "TOTAL TIME", val: formatDuration(data.totalFocusSeconds), col: "#fbbf24" },
+    { label: isWeekly ? "WEEKLY SESSIONS" : "SESSIONS", val: String(data.episodesCount), col: "#a855f7" },
+    { label: isWeekly ? "WEEKLY FOCUS" : "FOCUS SCORE", val: `${data.purityScore || 92}%`, col: "#34d399" },
   ];
 
   stats.forEach((st, i) => {
@@ -176,7 +176,7 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
   const chapY = 335;
   ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
   ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
-  ctx.fillText("KEY CRAFT CHAPTERS", 50, chapY + 12);
+  ctx.fillText("TOP WORK", 50, chapY + 12);
 
   const topHighlights = (data.highlights || []).slice(0, 3);
   topHighlights.forEach((h, i) => {
@@ -215,7 +215,7 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
 
   // 7. Biographer's Literary Quote
   const quoteY = 525;
-  const quote = data.biographerQuote || "A dedicated day of craftsmanship and quiet persistence. Meaningful artifacts left along the river of time.";
+  const quote = data.biographerQuote || "A focused day of steady progress.";
   ctx.fillStyle = "rgba(245, 158, 11, 0.1)";
   ctx.strokeStyle = "rgba(245, 158, 11, 0.25)";
   ctx.lineWidth = 1;

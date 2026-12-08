@@ -139,7 +139,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
               <div className="space-y-2">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-violet-600 dark:text-violet-400">
-                  Chapter I · The Philosophy
+                  Step 1 of 3
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-color)] tracking-tight">
                   A bicycle for your creative mind.
@@ -148,32 +148,32 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   Most productivity tools treat you like a surveillance subject—logging timesheets, micromanaging tabs, and inducing guilt.
                 </p>
                 <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                  LifeMirror is built on a different premise: <strong className="text-[var(--text-color)] font-semibold">your day is a river of flow</strong>. It quietly observes the rhythm of your craft, turning raw window focus into chapters of creative progress.
+                  LifeMirror is built on a different premise: <strong className="text-[var(--text-color)] font-semibold">see your day clearly</strong>. It quietly groups your work into meaningful sessions without timers or clutter.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                 <div className="p-3.5 rounded-2xl bg-[var(--surface-color)]/70 border border-[var(--border-color)] space-y-1">
                   <span className="text-base">🌊</span>
-                  <p className="text-xs font-bold text-[var(--text-color)]">The River Timeline</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">Organized into natural episodes of flow.</p>
+                  <p className="text-xs font-bold text-[var(--text-color)]">Timeline</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">Organizes your day into clear work sessions.</p>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-[var(--surface-color)]/70 border border-[var(--border-color)] space-y-1">
                   <span className="text-base">🧠</span>
-                  <p className="text-xs font-bold text-[var(--text-color)]">The Biographer</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">Synthesizes your breakthroughs with literary care.</p>
+                  <p className="text-xs font-bold text-[var(--text-color)]">AI Summaries</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">Turns raw activity into clear daily reviews.</p>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-[var(--surface-color)]/70 border border-[var(--border-color)] space-y-1">
                   <span className="text-base">📖</span>
-                  <p className="text-xs font-bold text-[var(--text-color)]">Personal Library</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">Archival Markdown vault stored right on your drive.</p>
+                  <p className="text-xs font-bold text-[var(--text-color)]">Local Notes</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">Markdown notes stored right on your drive.</p>
                 </div>
               </div>
 
               {setTheme && (
                 <div className="p-3.5 rounded-2xl bg-[var(--surface-color)]/60 border border-[var(--border-color)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold text-[var(--text-color)]">Sanctuary Appearance</p>
+                    <p className="text-xs font-bold text-[var(--text-color)]">Appearance</p>
                     <p className="text-[11px] text-[var(--text-muted)]">Preview light, dark, or match your system theme.</p>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-color)]/70 border border-[var(--border-color)] shrink-0">
@@ -214,7 +214,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
               <div className="space-y-2">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-                  Chapter II · The Sanctum
+                  Step 2 of 3
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-color)] tracking-tight">
                   Your thoughts never leave this computer.
@@ -261,10 +261,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
               <div className="space-y-2">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-violet-600 dark:text-violet-400">
-                  Chapter III · The Biographer
+                  Step 3 of 3
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-color)] tracking-tight">
-                  Awaken your private observer.
+                  Choose how summaries work.
                 </h2>
                 <p className="text-sm text-[var(--text-muted)] leading-relaxed pt-1">
                   Choose how your day will be synthesized. You can change this anytime in Settings.
@@ -444,7 +444,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 onClick={handleNext}
                 className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-violet-950/40 hover:shadow-violet-500/25 transition-all flex items-center gap-2 cursor-pointer transform active:scale-95"
               >
-                <span>{step === 3 ? "Enter the Sanctuary" : "Continue"}</span>
+                <span>{step === 3 ? "Get Started" : "Continue"}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

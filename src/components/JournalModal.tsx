@@ -52,7 +52,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-violet-400" />
             <h3 className="text-lg font-semibold text-[var(--text-color)]">
-              {isMultiActivity ? "Reflect on Episode" : "Write Reflection"}
+              {isMultiActivity ? "Session Note" : "Add Note"}
             </h3>
           </div>
           <button
@@ -69,8 +69,8 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
             <div className="mb-5 p-3.5 rounded-xl bg-[var(--bg-color)]/40 border border-[var(--border-color)] text-sm">
               <span className="text-xs text-violet-400 font-semibold block mb-1">
                 {isMultiActivity
-                  ? `Reflecting on: ${activity.app_name} (${activity.originalActivities.length} activities)`
-                  : `Reflecting on: ${activity.app_name}`}
+                  ? `Session: ${activity.app_name} (${activity.originalActivities.length} items)`
+                  : `Activity: ${activity.app_name}`}
               </span>
               <p className="text-[var(--text-color)] font-medium line-clamp-2">{title}</p>
               {activity.url && (
@@ -104,12 +104,12 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
 
           <div className="mb-5">
             <label className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2">
-              Journal Notes
+              Notes
             </label>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="What did you accomplish in this flow? What key insights or hurdles emerged?"
+              placeholder="What did you accomplish or learn in this session?"
               rows={5}
               className="w-full bg-[var(--bg-color)]/50 border border-[var(--border-color)] rounded-xl p-3.5 text-sm text-[var(--text-color)] placeholder-[var(--text-muted)] focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/30 transition-all resize-none"
               required
@@ -132,7 +132,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
               className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-medium bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white transition-all cursor-pointer shadow-md shadow-violet-500/20"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? "Saving..." : "Save Entry"}</span>
+              <span>{saving ? "Saving..." : "Save Note"}</span>
             </button>
           </div>
         </form>

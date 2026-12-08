@@ -147,13 +147,13 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   };
 
   const handleCopy = async () => {
-    const titlePrefix = periodType === "week" ? "🌟 Weekly Opus Tapestry" : periodType === "month" ? "🌌 Monthly Odyssey" : "🌅 Evening Epilogue";
+    const titlePrefix = periodType === "week" ? "🌟 Weekly Review" : periodType === "month" ? "🌌 Monthly Review" : "🌅 Daily Review";
     const textToCopy = `${titlePrefix} — ${dateStr}\n` +
-      `⏱️ Total Flow: ${formatDuration(totalFocusSeconds)} across ${episodesCount} Chapters\n\n` +
+      `⏱️ Total Time: ${formatDuration(totalFocusSeconds)} across ${episodesCount} Sessions\n\n` +
       (cleanReflection ? `"${cleanReflection}"\n\n` : '') +
-      `Chapters Sculpted:\n` +
+      `Top Projects:\n` +
       highlights.map((h, i) => `#${i + 1} ${h.title} (${h.app} · ${formatDuration(h.duration)})`).join('\n') +
-      `\n\nPreserved privately with LifeMirror Desktop.`;
+      `\n\nSaved privately with LifeMirror Desktop.`;
 
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -221,10 +221,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
             </div>
             <div>
               <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-widest block">
-                {periodType === "week" ? "Seven-Day Synthesis" : periodType === "month" ? "Thirty-Day Retrospective" : "Golden Hour Closure"}
+                {periodType === "week" ? "Week in Review" : periodType === "month" ? "Month in Review" : "Day in Review"}
               </span>
               <h3 className="text-base font-semibold text-[var(--text-color)]">
-                {periodType === "week" ? "The Weekly Opus Tapestry" : periodType === "month" ? "The Monthly Odyssey" : "The Evening Epilogue"}
+                {periodType === "week" ? "Weekly Review" : periodType === "month" ? "Monthly Review" : "Daily Review"}
               </h3>
             </div>
           </div>
@@ -244,7 +244,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
                 <Compass className="w-3.5 h-3.5" />
-                <span>{periodType === "week" ? "Cadence of Your Week" : periodType === "month" ? "Cadence of Your Month" : "Cadence of Your Day"}</span>
+                <span>{periodType === "week" ? "Your Week" : periodType === "month" ? "Your Month" : "Your Day"}</span>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -256,10 +256,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                       ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse"
                       : "bg-amber-500/10 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 shadow-xs hover:scale-105"
                   }`}
-                  title={periodType === "week" ? "Watch cinematic playback of this week's flow" : "Watch 5-second cinematic playback of today's flow"}
+                  title={periodType === "week" ? "Replay this week's highlights" : "Replay today's highlights"}
                 >
                   <Play className={`w-3 h-3 ${isPlayingReel ? "animate-spin" : "fill-current"}`} />
-                  <span>{isPlayingReel ? "Playing..." : periodType === "week" ? "Play Weekly Reel" : "Play Daily Reel"}</span>
+                  <span>{isPlayingReel ? "Playing..." : periodType === "week" ? "Replay Week" : "Replay Day"}</span>
                 </button>
                 <span className="text-xs font-mono text-[var(--text-muted)] font-semibold">
                   {dateStr}
@@ -310,17 +310,17 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 pt-3 border-t border-[var(--border-color)]/40 text-center">
               <div title="Total tracked time across all apps and browsing sessions">
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Active Flow</span>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Total Time</span>
                 <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(totalFocusSeconds)}</span>
                 <span className="text-[9px] text-[var(--text-muted)] block">All tracked apps</span>
               </div>
-              <div title="Focused coding & deep craft blocks">
-                <span className="text-[10px] uppercase tracking-wider text-violet-500 dark:text-violet-400 block">Deep Focus</span>
+              <div title="Focused work & creation time">
+                <span className="text-[10px] uppercase tracking-wider text-violet-500 dark:text-violet-400 block">Focus Time</span>
                 <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(deepFocusSeconds)}</span>
-                <span className="text-[9px] text-[var(--text-muted)] block">Craft blocks</span>
+                <span className="text-[9px] text-[var(--text-muted)] block">Deep work</span>
               </div>
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Chapters</span>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Sessions</span>
                 <span className="text-sm font-bold text-[var(--text-color)] font-mono">{episodesCount}</span>
               </div>
               <div>
@@ -334,7 +334,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
           <div className="p-4 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
             <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-widest flex items-center gap-1.5 mb-1.5">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Biographer's Inscription</span>
+              <span>Reflection</span>
             </span>
             <p className="text-xs sm:text-sm text-[var(--text-color)] leading-relaxed italic font-serif">
               "{cleanReflection || 'A dedicated day of craftsmanship and quiet persistence. Your digital mind moved through chapters of focus, leaving meaningful artifacts along the river of time.'}"
@@ -371,7 +371,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
           {highlights.length > 0 && (
             <div className="space-y-2">
               <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
-                Chapters Sculpted Today
+                Top Projects
               </span>
               <div className="space-y-1.5">
                 {highlights.map((h, i) => {
@@ -428,7 +428,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                     ? "bg-emerald-600 text-white shadow-emerald-500/20"
                     : "bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold shadow-amber-500/20"
                 }`}
-                title={periodType === "week" ? "Seal This Week's Opus and inscribe permanently to Obsidian Vault" : "Seal Today's Chapter and inscribe permanently to Obsidian Vault"}
+                title={periodType === "week" ? "Save this week's summary to Notes" : "Save today's summary to Notes"}
               >
                 {isSealing ? (
                   <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
@@ -439,10 +439,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                 )}
                 <span>
                   {isSealing 
-                    ? "Inscribing..." 
+                    ? "Saving..." 
                     : isSealed 
-                      ? (periodType === "week" ? "✓ Week Sealed to Vault" : "✓ Sealed to Vault") 
-                      : (periodType === "week" ? "Seal Week into Vault" : "Seal & Inscribe Chapter")
+                      ? "✓ Saved to Notes" 
+                      : "Save to Notes"
                   }
                 </span>
               </button>
@@ -452,7 +452,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                 onClick={handleExportPostcard}
                 disabled={isExportingPostcard}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-all cursor-pointer shadow-sm whitespace-nowrap"
-                title={periodType === "week" ? "Generate high-resolution dark-mode Weekly Tapestry Postcard (Copies image to clipboard and downloads PNG)" : "Generate high-resolution dark-mode Flow Postcard (Copies image to clipboard and downloads PNG)"}
+                title="Generate shareable summary image (copies to clipboard and downloads PNG)"
               >
                 {isExportingPostcard ? (
                   <div className="w-3.5 h-3.5 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
@@ -461,7 +461,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                 ) : (
                   <Camera className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 )}
-                <span>{isExportingPostcard ? "Generating..." : postcardCopied ? (periodType === "week" ? "✓ Tapestry Saved!" : "✓ Postcard Saved!") : (periodType === "week" ? "Export Tapestry" : "Export Postcard")}</span>
+                <span>{isExportingPostcard ? "Generating..." : postcardCopied ? "✓ Image Saved!" : "Share Image"}</span>
               </button>
 
               <button
@@ -480,10 +480,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                     onOpenVaultFile();
                   }}
                   className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer whitespace-nowrap"
-                  title="Open Markdown in Obsidian Vault"
+                  title="Open in Notes"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
-                  <span className="hidden sm:inline">Vault</span>
+                  <span className="hidden sm:inline">Notes</span>
                 </button>
               )}
             </div>
@@ -492,7 +492,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-xl bg-violet-600/15 hover:bg-violet-600 text-violet-700 dark:text-violet-200 hover:text-white text-xs font-semibold border border-violet-500/30 transition-all cursor-pointer shrink-0 whitespace-nowrap"
             >
-              Close & Rest
+              Done
             </button>
           </div>
 

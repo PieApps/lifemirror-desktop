@@ -32,8 +32,8 @@ export function FirstLogCelebration({ activityCount }: FirstLogCelebrationProps)
           <Sparkles className="w-5 h-5 text-violet-300 animate-pulse" />
         </div>
         <div>
-          <p className="text-sm font-bold text-white tracking-tight">The mirror is clear.</p>
-          <p className="text-xs text-zinc-300 mt-0.5">Your creative journey is now being quietly remembered.</p>
+          <p className="text-sm font-bold text-white tracking-tight">LifeMirror is active.</p>
+          <p className="text-xs text-zinc-300 mt-0.5">Your day is now quietly organized as you work.</p>
         </div>
         <button
           onClick={() => setVisible(false)}

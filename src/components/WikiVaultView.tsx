@@ -481,10 +481,10 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-bold text-[var(--text-color)] whitespace-nowrap">
-                Knowledge Vault
+                Notes
               </h2>
               <span className="hidden md:inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 shrink-0">
-                Personal Library
+                On-Device Markdown
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] whitespace-nowrap">
@@ -510,7 +510,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
             <button
               onClick={onBackToTimeline}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer shadow-xs"
-              title="Return to S-Curve Timeline"
+              title="Back to Timeline"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden min-[1600px]:inline">Timeline</span>
@@ -527,7 +527,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               await loadVaultStructure(selectedFile?.relative_path);
             }}
             className="p-2 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:border-zinc-400/50 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer shadow-xs"
-            title="Refresh & Sync Vault"
+            title="Refresh Notes"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-violet-500" : ""}`} />
           </button>
@@ -535,7 +535,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           <button
             onClick={() => setIsClearVaultModalOpen(true)}
             className="flex items-center gap-1 p-2 sm:px-2.5 sm:py-1.5 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/15 text-xs font-semibold text-red-600 dark:text-red-400 transition-colors cursor-pointer shadow-xs"
-            title="Archive existing notes to .trash/ and reset vault index"
+            title="Archive all notes to .trash/ and reset"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span className="hidden min-[1600px]:inline">Clear</span>
@@ -544,19 +544,19 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           <button
             onClick={() => setIsMemoirModalOpen(true)}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white transition-all shadow-xs cursor-pointer shrink-0"
-            title="Compile archival Living Memoir from your vault notes"
+            title="Compile a memoir from your notes"
           >
             <BookOpen className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span className="hidden min-[1600px]:inline">Bind Memoir</span>
+            <span className="hidden min-[1600px]:inline">Create Memoir</span>
           </button>
 
           <button
             onClick={handleOpenInObsidian}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:border-violet-500/40 text-xs font-semibold text-[var(--text-color)] transition-colors shadow-xs cursor-pointer shrink-0"
-            title="Open Vault or Active Note in Obsidian / System Default Editor"
+            title="Open in Obsidian or default editor"
           >
             <ExternalLink className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span className="hidden min-[1600px]:inline">Obsidian</span>
+            <span className="hidden min-[1600px]:inline">Open in App</span>
           </button>
         </div>
       </div>
@@ -591,9 +591,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     ? "bg-violet-600 text-white shadow-xs"
                     : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
                 }`}
-                title="All notes in vault"
+                title="All notes"
               >
-                <span className="truncate">All Notes</span>
+                <span className="truncate">All</span>
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   shelf === "all" ? "bg-white/20 text-white" : "bg-[var(--border-color)] text-[var(--text-muted)]"
                 }`}>
@@ -609,9 +609,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     ? "bg-violet-600 text-white shadow-xs"
                     : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
                 }`}
-                title="Daily, weekly, and monthly chronicles"
+                title="Daily, weekly, and monthly summaries"
               >
-                <span className="truncate">Chronicles</span>
+                <span className="truncate">Daily & Weekly</span>
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   shelf === "chronicles" ? "bg-white/20 text-white" : "bg-amber-500/15 text-amber-500 dark:text-amber-400"
                 }`}>
@@ -627,9 +627,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     ? "bg-violet-600 text-white shadow-xs"
                     : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
                 }`}
-                title="Projects and deep session chapters"
+                title="Projects and work sessions"
               >
-                <span className="truncate">Craft & Code</span>
+                <span className="truncate">Projects</span>
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   shelf === "craft" ? "bg-white/20 text-white" : "bg-emerald-500/15 text-emerald-500 dark:text-emerald-400"
                 }`}>
@@ -645,9 +645,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     ? "bg-violet-600 text-white shadow-xs"
                     : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
                 }`}
-                title="Topics and knowledge index"
+                title="Topics and ideas"
               >
-                <span className="truncate">Ideas & Topics</span>
+                <span className="truncate">Topics</span>
                 <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   shelf === "ideas" ? "bg-white/20 text-white" : "bg-sky-500/15 text-sky-500 dark:text-sky-400"
                 }`}>
@@ -684,7 +684,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
             {isLoading && files.length === 0 ? (
               <div className="p-6 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
                 <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                <span>Indexing vault notes...</span>
+                <span>Indexing notes...</span>
               </div>
             ) : filteredFiles.length === 0 ? (
               <div className="p-6 text-center text-xs text-[var(--text-muted)] italic space-y-2">
@@ -877,9 +877,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                 <div className="inline-flex p-3 rounded-2xl bg-violet-500/10 border border-violet-500/25 text-violet-400 mb-3 shadow-xs">
                   <BookOpen className="w-6 h-6" />
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-color)] tracking-tight">Personal Library Sanctuary</h2>
+                <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-color)] tracking-tight">Your Notes</h2>
                 <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-                  Your private, offline knowledge vault. 100% on-device, encrypted, and curated from the rhythm of your craft.
+                  Private Markdown notes saved locally on your computer.
                 </p>
               </div>
 
@@ -890,7 +890,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-violet-400">Latest Chronicle</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-violet-400">Latest Summary</span>
                       </div>
                       <h3 className="text-base font-bold text-[var(--text-color)] truncate">
                         {getNoteDisplayInfo(latestChronicle).title}
@@ -903,7 +903,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                       onClick={() => handleSelectFile(latestChronicle)}
                       className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs shadow-md shadow-violet-500/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Open Chronicle ▶
+                      Open
                     </button>
                   </div>
                 </div>
@@ -920,18 +920,18 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
                         <Calendar className="w-4 h-4 text-amber-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Chronicles</span>
+                        <span className="truncate whitespace-nowrap">Daily & Weekly</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
                         {chroniclesCount} notes
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Daily reviews, weekly syntheses, and monthly milestones.
+                      Daily reviews, weekly summaries, and monthly overviews.
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Chronicles →
+                    Browse Daily & Weekly →
                   </span>
                 </div>
 
@@ -944,18 +944,18 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
                         <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Craft & Code</span>
+                        <span className="truncate whitespace-nowrap">Projects</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                         {craftCount} notes
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Active projects and focused deep work session chapters.
+                      Active projects and saved work sessions.
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Craft →
+                    Browse Projects →
                   </span>
                 </div>
 
@@ -968,18 +968,18 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
                         <Compass className="w-4 h-4 text-sky-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Ideas & Topics</span>
+                        <span className="truncate whitespace-nowrap">Topics</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30 shrink-0">
                         {ideasCount} notes
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Topic references, concept notes, and library index.
+                      Topic references, ideas, and index notes.
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Ideas →
+                    Browse Topics →
                   </span>
                 </div>
               </div>
@@ -1025,7 +1025,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           <div className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4">
             <h3 className="text-sm font-bold text-[var(--text-color)] flex items-center gap-2">
               <Plus className="w-4 h-4 text-violet-500" />
-              <span>Create New Vault Note</span>
+              <span>New Note</span>
             </h3>
 
             <div className="space-y-3">
@@ -1121,7 +1121,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
       {/* Confirm Modal: Clear Vault */}
       <ConfirmModal
         isOpen={isClearVaultModalOpen}
-        title="Clear & Archive Vault"
+        title="Clear & Archive Notes"
         message="This will archive all current notes (projects, topics, sessions, periodic) into a timestamped snapshot in .trash/ and reset your vault index. Your encrypted SQLite database history is completely untouched. Are you sure you want to proceed?"
         onConfirm={async () => {
           try {

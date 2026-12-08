@@ -102,7 +102,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-violet-400" />
           <h3 className="text-sm font-bold text-[var(--text-color)]">
-            {!isAiAvailable && activeMessages.length === 0 ? "Creative Flow Mirror" : "Flow Companion"}
+            {!isAiAvailable && activeMessages.length === 0 ? "Quick Note" : "Ask LifeMirror"}
           </h3>
         </div>
         <div className="flex items-center gap-2">
@@ -137,17 +137,17 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider flex items-center gap-1.5">
                       <Feather className="w-3.5 h-3.5" />
-                      <span>Personal Reflection</span>
+                      <span>Quick Note</span>
                     </span>
                     {reflectionSaved && (
                       <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1 animate-in fade-in">
                         <CheckCheck className="w-3 h-3" />
-                        <span>Saved to Vault</span>
+                        <span>Saved to Notes</span>
                       </span>
                     )}
                   </div>
                   <textarea
-                    placeholder="Inscribe a thought, insight, or achievement from today's craft..."
+                    placeholder="Jot down a thought or milestone from today..."
                     value={reflectionText}
                     onChange={(e) => setReflectionText(e.target.value)}
                     rows={3}
@@ -163,7 +163,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                     ) : (
                       <BookOpen className="w-3.5 h-3.5" />
                     )}
-                    <span>{isSavingReflection ? "Inscribing..." : "Save Reflection to Vault"}</span>
+                    <span>{isSavingReflection ? "Saving..." : "Save to Notes"}</span>
                   </button>
                 </div>
 
@@ -187,9 +187,9 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-500/20 to-indigo-500/10 border border-violet-500/25 flex items-center justify-center mb-2 shadow-xs">
                   <Sparkles className="w-5 h-5 text-violet-400" />
                 </div>
-                <h4 className="text-xs font-bold text-[var(--text-color)] mb-1">Observant Biographer & Guide</h4>
+                <h4 className="text-xs font-bold text-[var(--text-color)] mb-1">Ask about your day</h4>
                 <p className="text-[11px] text-[var(--text-muted)] max-w-[260px] mb-3 leading-relaxed">
-                  I observe the cadence of your deep craft. Ask me to synthesize achievements, analyze context switches, or draft updates.
+                  Summarize your progress, see what broke your focus, or draft a quick update.
                 </p>
 
                 {/* Suggestion Pills */}
@@ -215,7 +215,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                     <div className="flex flex-col gap-2.5 w-full items-center">
                       <div className="flex flex-wrap gap-1.5 justify-center">
                         {[
-                          "Synthesize my milestones today",
+                          "Summarize my day",
                           "What broke my focus?",
                           "Draft a standup update",
                           "Summarize research points",
@@ -247,17 +247,17 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                             ? "border-zinc-300 dark:border-zinc-700/50 bg-zinc-100 dark:bg-zinc-800/40 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 font-semibold cursor-pointer"
                             : "border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 text-violet-400 font-semibold cursor-pointer shadow-violet-500/5"
                         }`}
-                        title={!isAiAvailable ? "Generate AI Suggestions (Locked - Requires AI Engine)" : "Generate suggestions from logs"}
+                        title={!isAiAvailable ? "Generate AI Suggestions (Requires AI Setup)" : "Suggest questions from today's activity"}
                       >
                         {loadingSuggestions ? (
                           <>
                             <div className="w-3 h-3 border border-zinc-500 border-t-transparent rounded-full animate-spin" />
-                            <span>Observing activity...</span>
+                            <span>Analyzing activity...</span>
                           </>
                         ) : (
                           <>
                             <Sparkles className="w-3 h-3 text-violet-400" />
-                            <span>Generate Activity Suggestions</span>
+                            <span>Suggest Questions</span>
                           </>
                         )}
                       </button>
@@ -285,7 +285,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
                   <span className="text-[8px] text-[var(--text-muted)] font-mono mt-1 px-1">
-                    {msg.role === "user" ? "You" : "Biographer"}
+                    {msg.role === "user" ? "You" : "LifeMirror"}
                   </span>
                 </div>
               ))}
@@ -299,7 +299,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                     <div className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce" style={{ animationDelay: "300ms" }}></div>
                   </div>
                   <span className="text-[8px] text-[var(--text-muted)] font-mono mt-1 px-1">
-                    Biographer is observing...
+                    Thinking...
                   </span>
                 </div>
               )}
@@ -336,8 +336,8 @@ export const AISidebar: React.FC<AISidebarProps> = ({
               disabled={chatLoading}
               placeholder={
                 chatLoading
-                  ? "Companion is thinking..."
-                  : "Ask companion about today's flow..."
+                  ? "Thinking..."
+                  : "Ask about today..."
               }
               className="flex-1 bg-[var(--bg-color)]/60 border border-[var(--border-color)] rounded-xl px-3 py-2 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/30 disabled:opacity-50"
             />
@@ -351,7 +351,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
               }}
               disabled={chatLoading || (!isAiAvailable ? false : !chatInput.trim())}
               className="p-2.5 rounded-xl cursor-pointer transition-all shadow-md shrink-0 bg-violet-600 hover:bg-violet-500 text-white shadow-violet-500/20 disabled:opacity-30 disabled:cursor-not-allowed"
-              title="Send inquiry"
+              title="Send message"
             >
               {chatLoading ? (
                 <div className="w-3.5 h-3.5 border border-white border-t-transparent rounded-full animate-spin" />

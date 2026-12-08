@@ -124,7 +124,7 @@ export function DistractionToast() {
           <div className="flex-1 min-w-0 pr-1">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-violet-300 tracking-wide uppercase flex items-center gap-1">
-                <span>Mindful Pause</span>
+                <span>Focus Reminder</span>
               </span>
               <div className="flex items-center gap-1 text-[11px] font-mono text-zinc-400 bg-zinc-900/80 px-2 py-0.5 rounded-full border border-white/5">
                 <Clock className="w-3 h-3 text-violet-400" />
@@ -139,7 +139,7 @@ export function DistractionToast() {
                 </span>
               ) : (
                 <span className="text-zinc-300">
-                  You have stepped away from deep craft to <span className="font-semibold text-white truncate inline-block max-w-[180px] align-bottom">{distractingTitle || "an unshielded window"}</span>.
+                  You stepped away from your focus to <span className="font-semibold text-white truncate inline-block max-w-[180px] align-bottom">{distractingTitle || "another window"}</span>.
                 </span>
               )}
             </p>
@@ -154,23 +154,23 @@ export function DistractionToast() {
             className="flex-1 py-1.5 px-3 bg-violet-600 hover:bg-violet-500 text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-violet-900/30 flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-violet-200" />
-            <span>Return to Flow</span>
+            <span>Back to Work</span>
           </button>
 
           <button 
             type="button"
             onClick={handleMindfulRespite}
             className="py-1.5 px-2.5 bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-xl text-xs font-medium transition-colors cursor-pointer"
-            title="Grant yourself 5 minutes of intentional exploration"
+            title="Pause reminder for 5 minutes"
           >
-            <span>5m Respite</span>
+            <span>5m Break</span>
           </button>
 
           <button 
             type="button"
             onClick={handleAdjustRules}
             className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800/80 rounded-xl transition-colors cursor-pointer"
-            title="Configure distraction shield rules"
+            title="Edit distraction rules"
           >
             <Settings className="w-4 h-4" />
           </button>

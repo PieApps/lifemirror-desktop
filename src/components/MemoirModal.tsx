@@ -74,29 +74,29 @@ export const MemoirModal: React.FC<MemoirModalProps> = ({
 
 ---
 
-## 🏛️ Executive Retrospective
+## Overview
 
-- **Archival Chapters**: ${vaultFiles.length} notes and chronicles compiled
-- **Periodic Reviews**: ${periodicFiles.length} daily, weekly, and monthly epilogues
-- **Dedicated Project Vaults**: ${projectFiles.length} craft workspaces
-- **Recorded Flow Sessions**: ${sessionFiles.length} preserved episodes
-- **Ideas & Concepts**: ${topicFiles.length} creative topics
+- **Total Notes**: ${vaultFiles.length}
+- **Daily & Weekly Reviews**: ${periodicFiles.length}
+- **Projects**: ${projectFiles.length}
+- **Saved Sessions**: ${sessionFiles.length}
+- **Topics**: ${topicFiles.length}
 
 ---
 
-## Chapter I: The Chronicles of Flow
+## Daily & Weekly Summaries
 
 ${periodicFiles.length > 0 ? periodicFiles.slice(0, 10).map((f) => {
   const name = f.name.replace(/\.md$/, "").replace(/_/g, " ");
   return `### 📅 [[${f.name.replace(/\.md$/, "")}|${name}]]
-- *Category*: Periodic Chronicle
-- *Updated*: ${f.updated_at || "Archived"}
-- *File Reference*: \`${f.relative_path}\``;
-}).join("\n\n") : "*No periodic chronicles recorded yet. Continue your daily reflections to build your rhythm.*"}
+- *Category*: Summary
+- *Updated*: ${f.updated_at || "Saved"}
+- *File*: \`${f.relative_path}\``;
+}).join("\n\n") : "*No daily or weekly summaries yet.*"}
 
 ---
 
-## Chapter II: The Project Tapestry
+## Projects
 
 ${projectFiles.length > 0 ? projectFiles.map((p) => {
   const title = p.name.replace(/\.md$/, "").replace(/_/g, " ");
@@ -173,14 +173,14 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
-                  The Living Memoir Anthology
+                  Memoir
                 </h2>
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/30">
-                  Letterpress Archive
+                  Markdown
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Binds your focus rhythm, project notes, and epilogues into an archival memoir.
+                Combines your daily summaries and project notes into one document.
               </p>
             </div>
           </div>
@@ -222,7 +222,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                Letterpress
+                Preview
               </button>
               <button
                 type="button"
@@ -275,7 +275,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
         <div className="p-4 sm:p-5 border-t border-white/10 bg-zinc-900/60 flex items-center justify-between gap-3">
           <div className="text-xs text-zinc-400 flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>Ready to preserve or publish to your archive.</span>
+            <span>Ready to copy or save to Notes.</span>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -285,7 +285,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
               className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white border border-white/10 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? "Copied Memoir!" : "Copy Memoir"}</span>
+              <span>{copied ? "Copied!" : "Copy Markdown"}</span>
             </button>
 
             {onSaveToVault && (
@@ -300,7 +300,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
                 ) : (
                   <Download className="w-4 h-4 text-violet-200" />
                 )}
-                <span>{savedSuccess ? "Saved to Vault!" : "Save Memoir to Vault"}</span>
+                <span>{savedSuccess ? "Saved to Notes!" : "Save to Notes"}</span>
               </button>
             )}
           </div>

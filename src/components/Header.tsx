@@ -54,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </div>
-          <span className="text-[9px] sm:text-[10px] text-[var(--text-muted)] font-medium tracking-wide">Your Mind's River</span>
+          <span className="text-[9px] sm:text-[10px] text-[var(--text-muted)] font-medium tracking-wide">See your day clearly</span>
         </div>
       </div>
       
@@ -66,7 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Search className="w-4 h-4 text-violet-400 group-hover:scale-110 transition-transform shrink-0" />
-            <span className="truncate">Search memories, run commands...</span>
+            <span className="truncate">Search timeline, notes, or commands...</span>
           </div>
           <kbd className="hidden min-[480px]:inline-flex items-center gap-0.5 px-2 py-0.5 ml-2 shrink-0 text-[10px] font-mono font-bold text-[var(--text-muted)] bg-black/5 dark:bg-white/10 rounded-md border border-black/5 dark:border-white/10 shadow-xs">
             ⌘K
@@ -79,10 +79,10 @@ export const Header: React.FC<HeaderProps> = ({
         {isIncognito ? (
           <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-amber-950/40 border border-amber-800/40 text-amber-400 text-[10px] sm:text-xs font-semibold">
             <ShieldAlert className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">INCOGNITO</span>
+            <span className="hidden sm:inline">Incognito</span>
           </div>
         ) : trackingActive ? (
-          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-emerald-950/40 border border-emerald-700/40 text-emerald-400 text-[10px] sm:text-xs font-semibold" title="LifeMirror is recording your activity">
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-emerald-950/40 border border-emerald-700/40 text-emerald-400 text-[10px] sm:text-xs font-semibold" title="Tracking active">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_6px_rgba(52,211,153,0.5)]" />
             <span className="hidden sm:inline truncate max-w-[120px]">{activeAppName ? activeAppName : "Recording"}</span>
           </div>
@@ -96,7 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           onClick={toggleSound}
           className="p-2 sm:p-2.5 rounded-xl transition-all border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer"
-          title={isSoundEnabled ? "Acoustic Effects: On (Click to Mute)" : "Acoustic Effects: Muted (Click to Enable)"}
+          title={isSoundEnabled ? "Sound: On (Click to mute)" : "Sound: Off (Click to unmute)"}
         >
           {isSoundEnabled ? (
             <Volume2 className="w-4 h-4 text-violet-400" />
@@ -126,7 +126,7 @@ export const Header: React.FC<HeaderProps> = ({
               ? "bg-violet-600 border-violet-500 text-white shadow-lg shadow-violet-500/20" 
               : "hover:bg-zinc-500/10 border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)]"
           }`}
-          title="Configuration"
+          title="Settings"
         >
           <SettingsIcon className="w-4 h-4" />
         </button>

@@ -34,7 +34,7 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
   const lookupPct = totalHorizon > 0 ? Math.round((metrics.lookupSecs / totalHorizon) * 100) : 0;
   const driftPct = totalHorizon > 0 ? Math.max(0, 100 - buildPct - lookupPct) : 0;
 
-  const projectLabel = metrics.activeProjectName || mirrorInsights?.top_project || "Deep Craft";
+  const projectLabel = metrics.activeProjectName || mirrorInsights?.top_project || "General";
 
   const handlePrimaryCta = () => {
     if (!activeCard) return;
@@ -54,7 +54,7 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
-                Active Craft
+                Top Project
               </span>
               <span className="text-base font-bold text-[var(--text-color)] truncate block mt-0.5" title={projectLabel}>
                 {projectLabel}
@@ -62,7 +62,7 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
             </div>
             <div className="text-right shrink-0">
               <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider block">
-                Deep Flow
+                Focus Time
               </span>
               <span className="text-base font-bold font-mono tabular-nums text-[var(--text-color)] mt-0.5 block">
                 {formatDuration(metrics.buildSecs)}
@@ -161,9 +161,9 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
                   setPatternIdx((prev) => (prev + 1) % cards.length);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-[var(--bg-color)]/60 border border-[var(--border-color)] transition-colors cursor-pointer"
-                title="See next behavioral pattern"
+                title="See next insight"
               >
-                <span>Next Pattern</span>
+                <span>Next Insight</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
             )}

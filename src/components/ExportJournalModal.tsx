@@ -68,11 +68,11 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
           <div>
             <div className="flex items-center gap-2 mb-0.5">
               <span className="text-[10px] font-bold text-violet-400 uppercase tracking-widest px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20">
-                {viewMode.toUpperCase()} EDITION
+                {viewMode.toUpperCase()}
               </span>
               <span className="text-xs text-[var(--text-muted)] font-mono">· {periodLabel}</span>
             </div>
-            <h2 className="text-lg font-serif font-bold text-[var(--text-color)]">The Letterpress Executive Journal</h2>
+            <h2 className="text-lg font-serif font-bold text-[var(--text-color)]">Export Summary</h2>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -90,7 +90,7 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>Letterpress</span>
+                <span>Preview</span>
               </button>
               <button
                 onClick={() => {
@@ -104,7 +104,7 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Markdown Source</span>
+                <span>Markdown</span>
               </button>
             </div>
 
@@ -125,10 +125,10 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
               {/* Document Masthead */}
               <div className="text-center pb-6 border-b border-[var(--border-color)]/60 space-y-2">
                 <span className="text-[10px] uppercase font-bold tracking-widest text-violet-400 font-mono">
-                  LIFEMIRROR CHRONICLES
+                  LIFEMIRROR
                 </span>
                 <h1 className="text-2xl font-serif font-bold text-[var(--text-color)] tracking-tight">
-                  {viewMode === "daily" ? "Daily Devotion & Focus Record" : `${viewMode.charAt(0).toUpperCase() + viewMode.slice(1)} Summary Chronicle`}
+                  {viewMode === "daily" ? "Daily Summary" : `${viewMode.charAt(0).toUpperCase() + viewMode.slice(1)} Summary`}
                 </h1>
                 <p className="text-xs text-[var(--text-muted)] font-mono">
                   Compiled on {new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} · {periodLabel}
@@ -175,12 +175,12 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
               {copied ? (
                 <>
                   <Check className="w-4 h-4 text-emerald-300" />
-                  <span>Copied to Clipboard!</span>
+                  <span>Copied!</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-4 h-4" />
-                  <span>Copy Journal to Clipboard</span>
+                  <span>Copy Markdown</span>
                 </>
               )}
             </button>

@@ -1170,9 +1170,9 @@ export function SCurveTimeline({
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-violet-600/20 to-fuchsia-600/10 border border-violet-500/30 flex items-center justify-center mx-auto mb-5 shadow-[0_0_25px_rgba(139,92,246,0.2)]">
                 <Clock className="w-8 h-8 text-violet-400 animate-pulse" />
               </div>
-              <h3 className="text-lg font-bold text-[var(--text-color)] mb-2 tracking-tight">Your day is a clean river.</h3>
+              <h3 className="text-lg font-bold text-[var(--text-color)] mb-2 tracking-tight">Your day starts here.</h3>
               <p className="text-xs text-[var(--text-muted)] mb-4 leading-relaxed max-w-xs mx-auto">
-                Work, explore, and create. LifeMirror quietly preserves the rhythm of your flow.
+                Just work as usual. LifeMirror quietly organizes your day as you go.
               </p>
 
               {/* Interactive Demo Ignition */}
@@ -1186,7 +1186,7 @@ export function SCurveTimeline({
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-violet-500/20 transition-all cursor-pointer transform active:scale-98"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Experience Interactive River (Demo)</span>
+                  <span>Preview Sample Day</span>
                 </button>
               </div>
 
@@ -1194,18 +1194,18 @@ export function SCurveTimeline({
                 {[
                   { 
                     icon: "🔒", 
-                    label: "100% Offline & Private", 
-                    sub: "Your thoughts and creative work never leave this machine." 
+                    label: "Private & Offline", 
+                    sub: "Your activity and notes never leave this computer." 
                   },
                   { 
                     icon: "🌊", 
-                    label: "Passive & Unobtrusive", 
-                    sub: "No start buttons or timers. Meaningful focus sessions emerge naturally." 
+                    label: "Zero Timers", 
+                    sub: "No start buttons or timers. Work sessions group naturally." 
                   },
                   { 
                     icon: "🌐", 
-                    label: "Web & Desktop Harmony", 
-                    sub: "Companion extension bridges browser tabs with native apps.",
+                    label: "Browser + Desktop", 
+                    sub: "Companion extension connects browser tabs with desktop apps.",
                     link: "https://chromewebstore.google.com/detail/lifemirror-desktop/pblffjiaheggbamkjaojabdaemkflhmm" 
                   },
                 ].map(({ icon, label, sub, link }) => (
@@ -1237,8 +1237,8 @@ export function SCurveTimeline({
               <div className="sticky top-2 z-40 flex items-center justify-between gap-3 px-4 py-2 mb-4 rounded-2xl bg-zinc-950/90 border border-violet-500/50 text-xs shadow-2xl backdrop-blur-xl animate-in fade-in">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-400" />
-                  <span className="font-semibold text-white">Interactive Demo River</span>
-                  <span className="text-[11px] text-zinc-400 hidden sm:inline">· Press <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 font-mono text-[10px] text-violet-300">J</kbd>/<kbd className="px-1.5 py-0.5 rounded bg-zinc-800 font-mono text-[10px] text-violet-300">K</kbd> to glide</span>
+                  <span className="font-semibold text-white">Sample Day</span>
+                  <span className="text-[11px] text-zinc-400 hidden sm:inline">· Press <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 font-mono text-[10px] text-violet-300">J</kbd>/<kbd className="px-1.5 py-0.5 rounded bg-zinc-800 font-mono text-[10px] text-violet-300">K</kbd> to move</span>
                 </div>
                 <button
                   type="button"
@@ -1336,7 +1336,7 @@ export function SCurveTimeline({
                         <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
                       </span>
                       <span className="text-[9px] font-bold tracking-wider font-mono">
-                        FLOWING{node.duration && node.duration >= 60 ? ` · ${Math.round(node.duration / 60)}m` : ""}
+                        LIVE{node.duration && node.duration >= 60 ? ` · ${Math.round(node.duration / 60)}m` : ""}
                       </span>
                       {onResumeClick && (
                         <button
@@ -1346,7 +1346,7 @@ export function SCurveTimeline({
                           }}
                           disabled={isResuming}
                           className="ml-0.5 flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200 hover:text-white bg-emerald-600/40 hover:bg-emerald-500 rounded-md transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                          title="Resume Flow context where you left off"
+                          title="Pick up where you left off"
                         >
                           <Sparkles className="w-2.5 h-2.5 text-emerald-300" />
                           <span>Resume</span>
@@ -1486,12 +1486,12 @@ export function SCurveTimeline({
                         )}
                         {isEpicSession && (
                           <span className="text-[8px] font-bold tracking-wider uppercase px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                            Epic
+                            1h+
                           </span>
                         )}
                         {isDeepSession && !isEpicSession && (
                           <span className="text-[8px] font-bold tracking-wider uppercase px-1 py-0.2 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
-                            Flow
+                            30m+
                           </span>
                         )}
                         <div className="flex items-center text-[10px] text-[var(--text-muted)] gap-1 font-mono" title={`Active: ${formatDuration(node.duration)}${node.total_duration && formatDuration(node.total_duration) !== formatDuration(node.duration) ? ` • Total span: ${formatDuration(node.total_duration)}` : ''}`}>
@@ -1513,17 +1513,17 @@ export function SCurveTimeline({
                     {/* Symphony indicator showing touchpoints, tool count, and micro-detours */}
                     {node.isGroupedSession && (node.originalActivities.length > 1 || (node.tools && node.tools.length > 1) || (node.detourCount && node.detourCount > 0)) && (
                       <div className="flex items-center gap-1.5 my-1 text-[9px] text-[var(--text-muted)] font-mono flex-wrap">
-                        <span>{node.originalActivities.length} touchpoints</span>
+                        <span>{node.originalActivities.length} items</span>
                         {node.tools && node.tools.length > 1 && (
                           <>
                             <span>•</span>
-                            <span className="text-violet-400 font-semibold">{node.tools.length} tools</span>
+                            <span className="text-violet-400 font-semibold">{node.tools.length} apps</span>
                           </>
                         )}
                         {node.detourCount !== undefined && node.detourCount > 0 && (
                           <>
                             <span>•</span>
-                            <span className="text-amber-500/90 font-semibold">{node.detourCount} {node.detourCount === 1 ? 'detour' : 'detours'}</span>
+                            <span className="text-amber-500/90 font-semibold">{node.detourCount} {node.detourCount === 1 ? 'switch' : 'switches'}</span>
                           </>
                         )}
                       </div>
@@ -1543,7 +1543,7 @@ export function SCurveTimeline({
                         title={node.end_time && node.end_time !== node.start_time ? `Span: ${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.total_duration ? ` (${formatDuration(node.total_duration)} total)` : ''}` : undefined}
                       >
                         {node.isGroupedSession && node.end_time && node.end_time !== node.start_time
-                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.focusPurity !== undefined ? ` • ${node.focusPurity}% purity` : (node.total_duration && node.total_duration > node.duration ? ` • ${Math.round((node.duration / node.total_duration) * 100)}% purity` : '')}`
+                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.focusPurity !== undefined ? ` • ${node.focusPurity}% focus` : (node.total_duration && node.total_duration > node.duration ? ` • ${Math.round((node.duration / node.total_duration) * 100)}% focus` : '')}`
                           : getFormatTime(node.start_time)}
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1554,7 +1554,7 @@ export function SCurveTimeline({
                               onAddJournal(node);
                             }}
                             className="p-1 rounded text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 transition-colors cursor-pointer"
-                            title={node.notes ? "Edit Note" : "Reflect"}
+                            title={node.notes ? "Edit Note" : "Add Note"}
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
@@ -1581,12 +1581,12 @@ export function SCurveTimeline({
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">Space</kbd>
-              <span>Inspect</span>
+              <span>Open</span>
             </span>
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">R</kbd>
-              <span>Reflect</span>
+              <span>Add note</span>
             </span>
           </div>
         </div>

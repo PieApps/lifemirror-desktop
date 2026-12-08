@@ -83,7 +83,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
           type="button"
           onClick={onClose}
           className="absolute top-4 right-4 p-2 text-zinc-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer z-10"
-          title="Begin silently"
+          title="Skip"
         >
           <X className="w-4 h-4" />
         </button>
@@ -94,16 +94,16 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1.5 shadow-sm">
                 <Sunrise className="w-3.5 h-3.5 text-amber-400" />
-                <span>The Morning Prelude · Dawn Awakening</span>
+                <span>Daily Goal</span>
               </span>
             </div>
 
             <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-snug">
-              Good morning. The studio is quiet.
+              Good morning.
             </h2>
 
             <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-              Every day begins as an unwritten canvas. LifeMirror is ready to preserve the rhythm of your craft.
+              Set one clear intention for your day.
             </p>
           </div>
 
@@ -121,14 +121,14 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed">
-                  You devoted dedicated focus to <span className="text-white font-medium">{yesterdayStats.dominantApp || "your projects"}</span>. That chapter is immortalized in your vault.
+                  You focused on <span className="text-white font-medium">{yesterdayStats.dominantApp || "your projects"}</span>. Saved in your notes.
                 </p>
               </div>
             </div>
           ) : (
             <div className="p-3.5 rounded-2xl bg-zinc-900/40 border border-white/5 flex items-center gap-3 text-xs text-zinc-400">
               <Compass className="w-4 h-4 text-violet-400 shrink-0" />
-              <span>A fresh river awaits. Set your intention below to begin your flow.</span>
+              <span>Ready for a fresh start. Set your goal below to begin.</span>
             </div>
           )}
 
@@ -155,7 +155,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
           {/* Intention Input */}
           <div className="space-y-2 pt-1">
             <label className="block text-xs font-bold text-amber-200/90 tracking-wide">
-              What is the singular masterpiece you will build today?
+              What matters most today?
             </label>
             <div className="relative">
               <input
@@ -200,7 +200,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
               onClick={onClose}
               className="text-xs text-zinc-400 hover:text-zinc-200 font-medium px-3 py-2 rounded-xl hover:bg-white/5 transition-colors cursor-pointer"
             >
-              Begin Silently
+              Skip
             </button>
 
             <button
@@ -208,7 +208,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
               className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-zinc-950 font-bold text-xs shadow-lg shadow-amber-950/40 hover:shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer transform active:scale-95"
             >
               <Sparkles className="w-4 h-4" />
-              <span>Ignite Dawn Flow</span>
+              <span>Set Focus</span>
               <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
             </button>
           </div>

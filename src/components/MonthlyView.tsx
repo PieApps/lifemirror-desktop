@@ -121,15 +121,15 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
             <div className="flex items-center gap-2 mb-1">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30">
                 <Calendar className="w-3 h-3 text-violet-600 dark:text-violet-400" />
-                {year} Chapter
+                {year}
               </span>
-              <span className="text-xs text-[var(--text-muted)] font-medium">· Tapestry of Time</span>
+              <span className="text-xs text-[var(--text-muted)] font-medium">· Monthly Overview</span>
             </div>
             <h2 className="text-xl md:text-2xl font-serif font-bold text-[var(--text-color)] tracking-tight">
               {getMonthName(month)} {year}
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-1 max-w-xl">
-              Every day is a thread in the tapestry of your life. Review your monthly flow, identify your master sessions, and drill into any day with a single click.
+              Review your month at a glance. Click any day to open its timeline.
             </p>
           </div>
 
@@ -151,7 +151,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
                 <TrendingUp className="w-4 h-4 text-emerald-400" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">Active Rhythm</div>
+                <div className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">Active Days</div>
                 <div className="text-sm font-bold font-mono text-emerald-400">
                   {activeDaysCount} <span className="text-xs text-[var(--text-muted)] font-normal">/ {daysInMonth} days</span>
                 </div>
@@ -165,7 +165,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
                   <Crown className="w-4 h-4 text-amber-400" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-amber-400/90 uppercase">Peak Flow Day</div>
+                  <div className="text-[10px] font-semibold tracking-wider text-amber-400/90 uppercase">Best Day</div>
                   <div className="text-sm font-bold font-mono text-[var(--text-color)]">
                     {getMonthName(month).slice(0, 3)} {peakDay.dayNum} <span className="text-xs text-amber-400/80 font-normal">({formatDuration(peakDay.duration)})</span>
                   </div>
@@ -183,11 +183,11 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-violet-400" />
               <h3 className="text-sm font-bold tracking-wider text-[var(--text-color)] uppercase">
-                The Monthly Constellation
+                Calendar
               </h3>
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Luminous jewel tiles glow with the depth of your devotion. Click any day to walk through its river timeline.
+              Click any day to open its timeline.
             </p>
           </div>
           
@@ -199,10 +199,10 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
               <span className="w-2.5 h-2.5 rounded-md bg-violet-600/40 border border-violet-500/40" /> Light
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-md bg-violet-500 border border-violet-400 shadow-[0_0_8px_rgba(168,85,247,0.4)]" /> Deep Flow
+              <span className="w-2.5 h-2.5 rounded-md bg-violet-500 border border-violet-400 shadow-[0_0_8px_rgba(168,85,247,0.4)]" /> High Focus
             </span>
             <span className="flex items-center gap-1.5">
-              <Crown className="w-3 h-3 text-amber-400" /> Masterpiece
+              <Crown className="w-3 h-3 text-amber-400" /> Best Day
             </span>
           </div>
         </div>
@@ -311,11 +311,11 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
             <div className="flex items-center gap-2">
               <Award className="w-4 h-4 text-violet-400" />
               <h3 className="text-sm font-bold tracking-wider text-[var(--text-color)] uppercase">
-                The Month's Craft Pillars
+                Time by Category
               </h3>
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              How your creative energy was distributed across core domains throughout {getMonthName(month)}.
+              How your time was spent across categories in {getMonthName(month)}.
             </p>
           </div>
 

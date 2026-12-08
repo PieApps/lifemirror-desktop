@@ -592,7 +592,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-[var(--border-color)] shrink-0">
         <div className="flex items-center gap-2">
           <Settings className="w-5 h-5 text-violet-400" />
-          <h3 className="text-base sm:text-lg font-bold text-[var(--text-color)]">Settings & Preferences</h3>
+          <h3 className="text-base sm:text-lg font-bold text-[var(--text-color)]">Settings</h3>
         </div>
         <span className="text-[10px] font-mono text-[var(--text-muted)] bg-[var(--surface-color)] px-2 py-0.5 rounded-md border border-[var(--border-color)]">
           v{appVersion}
@@ -602,10 +602,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {/* Segmented Tab Navigation: The Sacred Trio + Origin */}
       <div className="grid grid-cols-4 gap-1 p-1 mb-5 bg-[var(--surface-color)] rounded-xl border border-[var(--border-color)] shrink-0">
         {[
-          { id: "general", label: "Rhythm & Senses", shortLabel: "Rhythm", icon: Clock },
-          { id: "focus", label: "Sanctum & Privacy", shortLabel: "Privacy", icon: Shield },
-          { id: "ai", label: "The Biographer", shortLabel: "AI", icon: Sparkles },
-          { id: "about", label: "Origin & Vault", shortLabel: "Vault", icon: BookOpen },
+          { id: "general", label: "General & Tracking", shortLabel: "General", icon: Clock },
+          { id: "focus", label: "Privacy & Distractions", shortLabel: "Privacy", icon: Shield },
+          { id: "ai", label: "AI Settings", shortLabel: "AI", icon: Sparkles },
+          { id: "about", label: "Support & Apps", shortLabel: "About", icon: BookOpen },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -684,7 +684,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Volume2 className="w-4 h-4 text-violet-400" />
-                <span className="text-sm font-medium text-[var(--text-color)]">Sensorial Sound Chimes</span>
+                <span className="text-sm font-medium text-[var(--text-color)]">Sound Effects</span>
               </div>
               <div className="flex items-center gap-2">
                 {soundEnabled && (
@@ -693,7 +693,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     onClick={() => sound.playFocusIgnite()}
                     className="px-2.5 py-1 text-[11px] font-medium text-violet-400 hover:text-violet-300 rounded-lg border border-violet-500/30 bg-violet-500/10 cursor-pointer transition-colors"
                   >
-                    Preview Chime
+                    Preview
                   </button>
                 )}
                 <button
@@ -716,10 +716,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             </div>
             <p className="text-xs text-[var(--text-muted)]">
-              Plays gentle harmonic Solfeggio chimes when igniting focus and celebratory fanfares for the evening epilogue.
+              Plays subtle chimes when starting focus and completing your day.
             </p>
             <div className="pt-2 border-t border-[var(--border-color)]/50 flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Zen Immersion Shortcut</span>
+              <span>Focus Mode Shortcut</span>
               <kbd className="px-2 py-0.5 text-[10px] font-mono font-bold bg-black/5 dark:bg-zinc-800/60 rounded-md border border-[var(--border-color)] text-[var(--text-color)]">
                 ⌘D / Ctrl+D
               </kbd>
@@ -868,7 +868,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <BookOpen className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-semibold text-[var(--text-color)]">Knowledge Vault Directory</h4>
+                  <h4 className="text-sm font-semibold text-[var(--text-color)]">Notes Folder</h4>
                   <p className="text-[11px] text-[var(--text-muted)]">Obsidian-compatible Markdown second brain</p>
                 </div>
               </div>
@@ -1550,7 +1550,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    Choose Intelligence Engine
+                    AI Provider
                   </h4>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     Select where reflections and focus insights are processed.
@@ -2715,7 +2715,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {/* Confirm Modal: Clear & Archive Vault */}
       <ConfirmModal
         isOpen={isClearVaultModalOpen}
-        title="Clear & Archive Vault"
+        title="Clear & Archive Notes"
         message="This will archive all current notes (projects, topics, sessions, periodic) into a timestamped snapshot in .trash/ and reset your vault index. Your encrypted SQLite database history is completely untouched. Are you sure you want to proceed?"
         onConfirm={handleClearVault}
         onCancel={() => setIsClearVaultModalOpen(false)}

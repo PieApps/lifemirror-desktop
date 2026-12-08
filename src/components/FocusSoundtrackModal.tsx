@@ -220,10 +220,10 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
             </div>
             <div>
               <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-                <span>Focus Soundtrack Companion</span>
+                <span>Focus Music</span>
               </h2>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Immerse your craft in high-fidelity local audio or your favorite streaming player.
+                Play local audio files or open your favorite streaming player.
               </p>
             </div>
           </div>
@@ -250,7 +250,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
             }`}
           >
             <HardDrive className="w-3.5 h-3.5" />
-            <span>Local Music Sanctum</span>
+            <span>Local Files</span>
             {localTracks.length > 0 && (
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
                 activeTab === "local" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"

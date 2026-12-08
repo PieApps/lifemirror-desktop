@@ -161,7 +161,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Type a command, thought, code, or article..."
+            placeholder="Search commands, notes, or activity..."
             className="flex-1 bg-transparent text-sm sm:text-base font-medium text-[var(--text-color)] placeholder:text-zinc-500 focus:outline-none"
           />
 
@@ -216,7 +216,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
             }`}
           >
             <Brain className="w-3.5 h-3.5" />
-            <span>Memories ({memoryResults.length})</span>
+            <span>Notes ({memoryResults.length})</span>
           </button>
           <button
             onClick={() => setFilter("activities")}
@@ -227,7 +227,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Episodes ({searchResults.length})</span>
+            <span>Sessions ({searchResults.length})</span>
           </button>
         </div>
 
@@ -237,7 +237,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
             <div className="py-12 px-6 text-center space-y-2">
               <Sparkles className="w-8 h-8 text-violet-400/40 mx-auto animate-pulse" />
               <p className="text-sm font-semibold text-[var(--text-color)]">
-                No matching actions or memories
+                No matching results
               </p>
               <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
                 Try searching a different project, action, or date keyword.
@@ -333,7 +333,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="text-[10px] font-bold text-violet-400 uppercase tracking-widest px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 shrink-0">
-                            Memory
+                            Note
                           </span>
                           <span className="text-sm font-bold text-[var(--text-color)] truncate">
                             {mem.title}
@@ -354,7 +354,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
 
                     {isSelected && (
                       <div className="shrink-0 flex items-center gap-1 text-[11px] font-mono text-violet-400 font-semibold self-center">
-                        <span>Inspect</span>
+                        <span>Open</span>
                         <CornerDownLeft className="w-3.5 h-3.5" />
                       </div>
                     )}
@@ -439,7 +439,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
             </span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-zinc-800 text-[var(--text-color)] border border-[var(--border-color)]">↵</kbd>
-              <span>run / inspect</span>
+              <span>open</span>
             </span>
           </div>
 

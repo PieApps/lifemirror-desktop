@@ -123,9 +123,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [isSoundtrackModalOpen, setIsSoundtrackModalOpen] = useState(false);
   const [soundtrackTitle, setSoundtrackTitle] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem("lifemirror_soundtrack_title") || "Focus Soundtrack";
+      return localStorage.getItem("lifemirror_soundtrack_title") || "Focus Music";
     }
-    return "Focus Soundtrack";
+    return "Focus Music";
   });
 
   // Synthesize curated project chapters for the Evening Epilogue ceremony
@@ -217,8 +217,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               }`}
             >
               <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden min-[480px]:inline">Knowledge Vault</span>
-              <span className="min-[480px]:hidden">Vault</span>
+              <span className="hidden min-[480px]:inline">Notes</span>
+              <span className="min-[480px]:hidden">Notes</span>
             </button>
           </div>
 
@@ -232,7 +232,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       ? "bg-violet-600 text-white shadow-xs"
                       : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                   }`}
-                  title="Daily River Timeline"
+                  title="Daily Timeline"
                 >
                   <Calendar className="w-3 h-3 shrink-0" />
                   <span>Day</span>
@@ -244,7 +244,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       ? "bg-violet-600 text-white shadow-xs"
                       : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                   }`}
-                  title="Weekly Focus Distribution"
+                  title="Weekly Overview"
                 >
                   Week
                 </button>
@@ -255,7 +255,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       ? "bg-violet-600 text-white shadow-xs"
                       : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                   }`}
-                  title="Monthly Focus Overview"
+                  title="Monthly Overview"
                 >
                   Month
                 </button>
@@ -308,10 +308,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         ? "bg-violet-600 text-white shadow-xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                     }`}
-                    title="Story Mode — Cohesive Chapters with project context & purity"
+                    title="Grouped work sessions"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Story</span>
+                    <span className="hidden sm:inline">Sessions</span>
                   </button>
                   <button
                     type="button"
@@ -324,10 +324,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         ? "bg-violet-600 text-white shadow-xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                     }`}
-                    title="Stream Mode — Unbundled chronological ground truth"
+                    title="Every app and tab in order"
                   >
                     <Activity className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Stream</span>
+                    <span className="hidden sm:inline">All</span>
                   </button>
                 </div>
               )}
@@ -349,8 +349,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               }`}
               title={
                 viewMode === "daily"
-                  ? "Synthesize today's chapters and open the Evening Epilogue closure ceremony"
-                  : `Synthesize and compile ${viewMode === "weekly" ? "Week" : "Month"} Note into Vault`
+                  ? "Review today's highlights and save a summary"
+                  : `Generate ${viewMode === "weekly" ? "Weekly" : "Monthly"} Review`
               }
             >
               {isGeneratingPeriodNote ? (
@@ -366,15 +366,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               )}
               <span className="whitespace-nowrap font-medium">
                 {isGeneratingPeriodNote
-                  ? "Synthesizing..."
+                  ? "Preparing..."
                   : viewMode === "monthly"
-                  ? "Synthesize Month"
+                  ? "Monthly Review"
                   : viewMode === "weekly"
-                  ? "Synthesize Week"
+                  ? "Weekly Review"
                   : (
                     <>
-                      <span className="hidden min-[540px]:inline">Evening Epilogue</span>
-                      <span className="min-[540px]:hidden">Epilogue</span>
+                      <span className="hidden min-[540px]:inline">Daily Review</span>
+                      <span className="min-[540px]:hidden">Review</span>
                     </>
                   )}
               </span>
@@ -393,17 +393,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       ? "bg-violet-600 text-white shadow-md shadow-violet-500/25"
                       : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
                   }`}
-                  title={isZenMode ? "Exit Zen Mode (⌘D / Ctrl+D)" : "Zen Mode (⌘D / Ctrl+D) — Expand Timeline"}
+                  title={isZenMode ? "Exit Focus Mode (⌘D / Ctrl+D)" : "Focus Mode (⌘D / Ctrl+D) — Expand Timeline"}
                 >
                   {isZenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                  <span className="hidden md:inline whitespace-nowrap">Zen</span>
+                  <span className="hidden md:inline whitespace-nowrap">Focus</span>
                 </button>
               )}
 
               <button
                 onClick={() => setIsExportOpen(true)}
                 className="p-1.5 rounded-xl hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-all cursor-pointer shrink-0"
-                title="Export Work Journal (Markdown, CSV, JSON)"
+                title="Export Markdown"
               >
                 <Download className="w-3.5 h-3.5" />
               </button>
@@ -433,7 +433,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     <div className="absolute w-5 h-5 rounded-full bg-violet-500/20 animate-ping" />
                   </div>
                   <div className="flex items-baseline gap-2 truncate">
-                    <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider shrink-0">Active Focus:</span>
+                    <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider shrink-0">Goal:</span>
                     <span className="text-xs text-[var(--text-color)] font-semibold truncate">{activeIntention}</span>
                     {onOpenMorningPrelude && (
                       <button
@@ -443,7 +443,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           onOpenMorningPrelude();
                         }}
                         className="p-1 hover:bg-violet-500/20 text-violet-600 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white rounded-md transition-colors cursor-pointer shrink-0 ml-0.5"
-                        title="Refine Intention in Morning Prelude"
+                        title="Edit daily goal"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -460,7 +460,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       setIsSoundtrackModalOpen(true);
                     }}
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900/60 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-violet-500/25 text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white text-[11px] font-medium transition-all cursor-pointer shadow-xs"
-                    title="Focus Soundtrack (YouTube, Spotify, or Local Media)"
+                    title="Focus Music"
                   >
                     <Headphones className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                     <span className="truncate max-w-[140px]">{soundtrackTitle}</span>
@@ -474,7 +474,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     }}
                     className="px-3 py-1 bg-violet-600/20 hover:bg-violet-600 text-violet-700 dark:text-violet-300 hover:text-white border border-violet-500/40 text-[11px] font-semibold rounded-lg transition-all cursor-pointer shrink-0 shadow-xs"
                   >
-                    Clear Focus
+                    Done
                   </button>
                 </div>
               </div>
@@ -486,7 +486,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   {activities.length > 0 ? (
                     <div className="flex items-center gap-2 min-w-0 flex-1 truncate">
                       <div className="truncate min-w-0 flex-1">
-                        <span className="text-[var(--text-muted)]">Flowing in </span>
+                        <span className="text-[var(--text-muted)]">Now: </span>
                         <span className="font-semibold text-violet-600 dark:text-violet-400">{activities[0].app_name}</span>
                         <span className="mx-1 text-[var(--text-muted)]/60">·</span>
                         <span className="text-[var(--text-color)]/90">
@@ -501,15 +501,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           }}
                           disabled={isResuming}
                           className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/30 text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white text-[10px] font-semibold transition-all cursor-pointer shadow-xs shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                          title="Reconstruct context and pick up where you left off"
+                          title="Reopen project context where you left off"
                         >
                           <Sparkles className="w-3 h-3 text-violet-500 dark:text-violet-400" />
-                          <span className="hidden min-[1500px]:inline">Resume Flow</span>
+                          <span className="hidden min-[1500px]:inline">Pick Up</span>
                         </button>
                       )}
                     </div>
                   ) : (
-                    <span className="italic text-[var(--text-muted)]/70 truncate">Tranquil River · Ready when you are</span>
+                    <span className="italic text-[var(--text-muted)]/70 truncate">Ready when you are</span>
                   )}
                 </div>
 
@@ -523,10 +523,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       setIsSoundtrackModalOpen(true);
                     }}
                     className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900/40 dark:hover:bg-zinc-900/80 border border-zinc-200 dark:border-white/5 hover:border-violet-500/30 text-zinc-700 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white text-xs font-medium transition-all cursor-pointer shrink-0 shadow-xs"
-                    title="Launch external focus soundtrack (YouTube, Spotify, or Local Media)"
+                    title="Focus Music"
                   >
                     <Headphones className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
-                    <span className="hidden min-[1500px]:inline">Soundtrack</span>
+                    <span className="hidden min-[1500px]:inline">Music</span>
                     <ExternalLink className="w-2.5 h-2.5 text-zinc-400 dark:text-zinc-500" />
                   </button>
 
@@ -538,10 +538,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         onOpenMorningPrelude();
                       }}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-700 dark:text-amber-300 hover:text-amber-800 dark:hover:text-amber-200 text-xs font-semibold transition-all cursor-pointer shadow-xs shrink-0"
-                      title="Set Today's Intention with Morning Prelude"
+                      title="Set today's main goal"
                     >
                       <Sunrise className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                      <span className="hidden min-[1500px]:inline">Morning Prelude</span>
+                      <span className="hidden min-[1500px]:inline">Daily Goal</span>
                     </button>
                   )}
 
@@ -557,7 +557,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           handleStartFocus();
                         }
                       }}
-                      placeholder="Guiding intention..."
+                      placeholder="Today's main focus..."
                       className="flex-1 bg-transparent border-none text-xs text-[var(--text-color)] focus:outline-none placeholder:text-[var(--text-muted)]/50 min-w-0"
                     />
                   </div>
@@ -569,7 +569,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     disabled={!intentionInput.trim()}
                     className="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-semibold rounded-xl transition-all cursor-pointer shrink-0 shadow-xs"
                   >
-                    Ignite Focus
+                    Start
                   </button>
                 </div>
               </div>
@@ -581,15 +581,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         {isIncognito && (
           <div className="absolute inset-0 bg-[var(--bg-color)]/90 backdrop-blur-md z-30 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-300">
             <ShieldAlert className="w-16 h-16 text-amber-500/90 mb-4 animate-bounce" />
-            <h3 className="text-xl font-bold text-[var(--text-color)]">Timeline Is Encrypted & Locked</h3>
+            <h3 className="text-xl font-bold text-[var(--text-color)]">Incognito Mode is On</h3>
             <p className="text-sm text-[var(--text-muted)] mt-2 max-w-sm">
-              Active logs are disabled. Turn off Incognito Mode in configurations to resume database insertions.
+              Nothing is being recorded right now. Turn off Incognito to resume your timeline.
             </p>
             <button
               onClick={onToggleIncognito}
               className="mt-6 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-semibold text-sm transition-all shadow-lg shadow-amber-500/20 cursor-pointer text-white"
             >
-              Disable Incognito Mode
+              Turn Off Incognito
             </button>
           </div>
         )}
@@ -671,7 +671,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 setIsSoundtrackModalOpen(true);
               }}
               className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/20 text-xs font-medium text-violet-300 transition-colors cursor-pointer"
-              title="Focus Soundtrack Companion"
+              title="Focus Music"
             >
               <span className="w-2 h-2 rounded-full bg-violet-400 animate-pulse" />
               <Headphones className="w-3.5 h-3.5 text-violet-400" />
@@ -684,7 +684,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             <div className="flex items-center gap-1.5 px-2">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
               <span className="text-xs font-semibold text-[var(--text-color)] font-mono">
-                {activeIntention ? activeIntention : "Deep Flow Sanctum"}
+                {activeIntention ? activeIntention : "Focus Mode"}
               </span>
             </div>
 
@@ -698,7 +698,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   onToggleZenMode();
                 }}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white transition-all cursor-pointer shadow-xs"
-                title="Exit Zen Mode (⌘D / Esc)"
+                title="Exit Focus Mode (⌘D / Esc)"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
                 <span>Exit (⌘D)</span>
