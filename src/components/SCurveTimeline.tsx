@@ -1031,7 +1031,7 @@ export function SCurveTimeline({
     }
 
     return nodes;
-  }, [memoryNodes, activities, subSessionEvents, distractionEvents, isDemoMode]);
+  }, [memoryNodes, activities, subSessionEvents, distractionEvents, isDemoMode, timelinePerspective, isGrouped]);
 
   // Sync selectedNode when processedNodes updates to recalculate time/durations
   useEffect(() => {
@@ -1051,6 +1051,9 @@ export function SCurveTimeline({
   // Keyboard River Instrument Navigation (J/K/Arrows to glide, Space to inspect, R to reflect)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"], .fixed.inset-0.z-50, .fixed.inset-0.z-\\[100\\]')) {
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;

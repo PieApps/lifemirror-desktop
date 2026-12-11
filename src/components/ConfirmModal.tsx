@@ -6,11 +6,12 @@ interface ConfirmModalProps {
   isOpen: boolean;
   title: string;
   message: string;
-  onConfirm: () => void;
+  confirmLabel?: string;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
 
-export function ConfirmModal({ isOpen, title, message, onConfirm, onCancel }: ConfirmModalProps) {
+export function ConfirmModal({ isOpen, title, message, confirmLabel = "Delete", onConfirm, onCancel }: ConfirmModalProps) {
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
@@ -52,13 +53,17 @@ export function ConfirmModal({ isOpen, title, message, onConfirm, onCancel }: Co
               Cancel
             </button>
             <button
-              onClick={() => {
-                onConfirm();
-                onCancel();
+              onClick={async () => {
+                const res: unknown = onConfirm();
+                if (res && typeof (res as Promise<unknown>).then === "function") {
+                  await res;
+                } else {
+                  onCancel();
+                }
               }}
               className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-md shadow-rose-500/20 transition-colors cursor-pointer"
             >
-              Delete
+              {confirmLabel}
             </button>
           </div>
         </div>

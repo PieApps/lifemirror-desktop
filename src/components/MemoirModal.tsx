@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { X, Copy, Check, BookOpen, Download, CheckCheck } from "lucide-react";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { sound } from "../utils/sound";
+import { getLocalDateString } from "../hooks/useActivityData";
 import type { VaultFileItem } from "./WikiVaultView";
 
 interface MemoirModalProps {
@@ -137,7 +138,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
     if (!onSaveToVault) return;
     setIsSaving(true);
     try {
-      const timeSlug = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const timeSlug = getLocalDateString().replace(/-/g, "");
       const path = `periodic/memoir_${horizon}_${timeSlug}.md`;
       await onSaveToVault(path, compiledMarkdown);
       sound.playCelebration();

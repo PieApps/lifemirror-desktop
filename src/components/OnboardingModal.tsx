@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { 
   Sparkles, 
   ShieldCheck, 
@@ -47,6 +47,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     }
   }, [isOpen]);
 
+  const handleFinish = useCallback(async () => {
+    sound.playCelebration();
+    localStorage.setItem("lifemirror_onboarding_completed", "true");
+    try {
+      if (onSelectAiMode) {
+        await onSelectAiMode(selectedMode);
+      }
+    } catch (err) {
+      console.error("Failed to save onboarding AI mode:", err);
+    } finally {
+      onClose();
+    }
+  }, [selectedMode, onSelectAiMode, onClose]);
+
   // Handle escape key
   useEffect(() => {
     if (!isOpen) return;
@@ -57,7 +71,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen]);
+  }, [isOpen, handleFinish]);
 
   if (!isOpen) return null;
 
@@ -75,15 +89,6 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     if (step > 1) {
       setStep((step - 1) as 1 | 2);
     }
-  };
-
-  const handleFinish = async () => {
-    sound.playCelebration();
-    localStorage.setItem("lifemirror_onboarding_completed", "true");
-    if (onSelectAiMode) {
-      await onSelectAiMode(selectedMode);
-    }
-    onClose();
   };
 
   const handleDetectOllama = async () => {

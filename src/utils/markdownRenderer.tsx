@@ -95,20 +95,33 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           // [text](url) with safe protocol verification
           const label = match[3];
           const href = match[4];
-          elements.push(
-            <a
-              key={`link-${match.index}`}
-              href={href}
-              onClick={(e) => {
-                e.preventDefault();
-                handleSafeOpenUrl(href);
-              }}
-              className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer"
-            >
-              <span>{label}</span>
-              <ExternalLink className="w-3 h-3 opacity-70" />
-            </a>
-          );
+          let isSafe = false;
+          try {
+            const parsed = new URL(href);
+            isSafe = parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {}
+          if (isSafe) {
+            elements.push(
+              <a
+                key={`link-${match.index}`}
+                href={href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleSafeOpenUrl(href);
+                }}
+                className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer"
+              >
+                <span>{label}</span>
+                <ExternalLink className="w-3 h-3 opacity-70" />
+              </a>
+            );
+          } else {
+            elements.push(
+              <span key={`link-${match.index}`} className="text-[var(--text-muted)]">
+                {label}
+              </span>
+            );
+          }
         } else if (match[5] !== undefined) {
           // `code`
           elements.push(

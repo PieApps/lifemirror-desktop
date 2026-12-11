@@ -10,6 +10,7 @@ import {
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { ConfirmModal } from "./ConfirmModal";
 import { MemoirModal } from "./MemoirModal";
+import { getLocalDateString } from "../hooks/useActivityData";
 
 export interface VaultFileItem {
   name: string;
@@ -374,7 +375,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
     const initialTemplate = `---
 title: "${newNoteTitle.trim()}"
 category: ${newNoteCategory}
-created: "${new Date().toISOString().split("T")[0]}"
+created: "${getLocalDateString()}"
 ---
 
 # ${newNoteTitle.trim()}

@@ -99,7 +99,7 @@ export function DistractionToast() {
         data-tauri-drag-region 
         className="relative flex flex-col w-[360px] p-4 bg-zinc-950/92 rounded-2xl border border-violet-500/30 shadow-2xl shadow-violet-950/50 backdrop-blur-2xl text-white overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300"
       >
-        {customImage && (
+        {customImage && /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(customImage) && (
           <div 
             className="absolute inset-0 z-0 opacity-40" 
             style={{ 

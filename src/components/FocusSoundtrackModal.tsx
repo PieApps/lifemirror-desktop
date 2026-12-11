@@ -128,7 +128,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
       if (typeof window !== "undefined") {
         const savedUrl = localStorage.getItem("lifemirror_soundtrack_custom_url");
         const savedName = localStorage.getItem("lifemirror_soundtrack_custom_title");
-        if (savedUrl && savedName) {
+        if (savedUrl && savedName && isSafeHttpUrl(savedUrl)) {
           setSavedCustomBookmark({ title: savedName, url: savedUrl });
         }
       }
@@ -167,7 +167,20 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
     }
   };
 
+  const isSafeHttpUrl = (raw: string): boolean => {
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+
   const handleLaunchExternal = async (title: string, url: string) => {
+    if (!isSafeHttpUrl(url)) {
+      console.warn("Blocked unsafe soundtrack URL:", url);
+      return;
+    }
     try {
       sound.playClick();
       setSelectedTrack(title);
@@ -186,7 +199,12 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
 
   const handleSaveCustomBookmark = () => {
     if (!customUrl.trim() || !customTitle.trim()) return;
-    const bookmark = { title: customTitle.trim(), url: customUrl.trim() };
+    const trimmedUrl = customUrl.trim();
+    if (!isSafeHttpUrl(trimmedUrl)) {
+      console.warn("Blocked unsafe custom soundtrack URL:", trimmedUrl);
+      return;
+    }
+    const bookmark = { title: customTitle.trim(), url: trimmedUrl };
     setSavedCustomBookmark(bookmark);
     if (typeof window !== "undefined") {
       localStorage.setItem("lifemirror_soundtrack_custom_url", bookmark.url);

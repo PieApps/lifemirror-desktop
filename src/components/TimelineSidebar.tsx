@@ -10,6 +10,30 @@ import { formatDurationFull, formatDuration, formatTime } from '../utils/formatD
 import { MarkdownRenderer } from '../utils/markdownRenderer';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
 import { sound } from '../utils/sound';
+import type { PurgePreview } from '../types';
+
+const isSafeHttpUrl = (raw?: string): boolean => {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const buildSessionFilename = (startTime: string, title: string): string => {
+  const startDt = new Date(startTime);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const datePart = Number.isNaN(startDt.getTime())
+    ? 'session'
+    : `${startDt.getFullYear()}${pad2(startDt.getMonth() + 1)}${pad2(startDt.getDate())}`;
+  const timePart = Number.isNaN(startDt.getTime())
+    ? '0000'
+    : `${pad2(startDt.getHours())}${pad2(startDt.getMinutes())}`;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').substring(0, 30) || 'session';
+  return `${datePart}_${timePart}_${slug}.md`;
+};
 
 /**
  * Full-precision duration formatter (e.g. "3m 12s").
@@ -93,7 +117,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
     };
   }, [isResizingDrawer, drawerWidth]);
 
-  const [confirmModal, setConfirmModal] = useState<{isOpen: boolean, title: string, message: string, onConfirm: () => void, onCancel: () => void}>({
+  const [confirmModal, setConfirmModal] = useState<{isOpen: boolean, title: string, message: string, confirmLabel?: string, onConfirm: () => void | Promise<void>, onCancel: () => void}>({
     isOpen: false, title: '', message: '', onConfirm: () => {}, onCancel: () => {}
   });
 
@@ -157,15 +181,38 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
     return null;
   }, [node]);
 
-  const handleExcludeDomain = (domainToExclude: string, activityId?: number) => {
+  const handleExcludeDomain = async (domainToExclude: string, activityId?: number) => {
     if (!domainToExclude) return;
+    let preview: PurgePreview | null = null;
+    try {
+      preview = await invoke<PurgePreview>("preview_domain_purge", {
+        domain: domainToExclude,
+        includeSubdomains: true,
+      });
+    } catch {
+      preview = null;
+    }
+
+    const totalMatches = preview
+      ? preview.activity_logs_count + preview.sub_sessions_count
+      : 0;
+    const message = preview
+      ? `Exclude "${domainToExclude}" (and subdomains) from future tracking? Found ${totalMatches} matching entries (${preview.activity_logs_count} activities, ${preview.sub_sessions_count} browser events) — confirming will permanently purge them from local history.`
+      : `Exclude "${domainToExclude}" (and subdomains) from future tracking and purge matching local history?`;
+
     setConfirmModal({
       isOpen: true,
       title: "1-Click Privacy Exclusion",
-      message: `Exclude "${domainToExclude}" from future tracking? Any window or tab matching this domain will be ignored permanently.`,
+      message,
+      confirmLabel: "Exclude & Purge",
       onConfirm: async () => {
         try {
-          await invoke("add_domain_exclusion", { domain: domainToExclude });
+          await invoke("add_excluded_domain", {
+            domain: domainToExclude,
+            includeSubdomains: true,
+            purgeHistory: true,
+          });
+          window.dispatchEvent(new CustomEvent("excluded-domains-changed"));
           sound.playCelebration();
           if (activityId != null && onDeleteLog) {
             onDeleteLog(activityId);
@@ -392,16 +439,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
 
       // Auto-persist session note to the Knowledge Vault using local date/time
       try {
-        const startDt = new Date(node.start_time);
-        const pad2 = (n: number) => String(n).padStart(2, "0");
-        const datePart = Number.isNaN(startDt.getTime())
-          ? "session"
-          : `${startDt.getFullYear()}${pad2(startDt.getMonth() + 1)}${pad2(startDt.getDate())}`;
-        const timePart = Number.isNaN(startDt.getTime())
-          ? "0000"
-          : `${pad2(startDt.getHours())}${pad2(startDt.getMinutes())}`;
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-        const filename = `${datePart}_${timePart}_${slug}.md`;
+        const filename = buildSessionFilename(node.start_time, title);
 
         const relPath = await invoke<string>("save_session_to_vault", {
           relativeFilename: filename,
@@ -422,9 +460,11 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
   }, [node, activeDuration, summaryText]);
 
   useEffect(() => {
-    if (node) {
+    if (!node) return;
+    const timer = setTimeout(() => {
       compileMarkdown();
-    }
+    }, 700);
+    return () => clearTimeout(timer);
   }, [node, compileMarkdown]);
 
   const handleEnrichWithAI = async () => {
@@ -467,10 +507,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
         content = compiled || "";
       }
       const title = getGroupedSessionTitle(node);
-      const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-      const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-      const filename = `${datePart}_${timePart}_${slug}.md`;
+      const filename = buildSessionFilename(node.start_time, title);
 
       const relPath = await invoke<string>("save_session_to_vault", {
         relativeFilename: filename,
@@ -500,10 +537,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
     if (!node || !markdownContent) return;
     try {
       const title = getGroupedSessionTitle(node);
-      const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-      const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-      const filename = savedPath || `${datePart}_${timePart}_${slug}.md`;
+      const filename = savedPath || buildSessionFilename(node.start_time, title);
 
       const relPath = await invoke<string>("save_session_to_vault", {
         relativeFilename: filename,
@@ -876,13 +910,13 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
 
                         <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5">
                           <span className="truncate">{extractDomain(event.url) || event.app}</span>
-                          {event.url && event.url.startsWith("http") && (
+                          {isSafeHttpUrl(event.url) && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                if (event.url) {
+                                if (event.url && isSafeHttpUrl(event.url)) {
                                   openUrl(event.url).catch((err) => console.warn("Failed to open external url:", err));
                                 }
                               }}

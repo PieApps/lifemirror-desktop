@@ -212,7 +212,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
               <div className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 rounded-xl shadow-xs font-semibold">
                 <span>👑</span>
                 <span>
-                  Best Day: {dayNamesShort[new Date(masterpieceEntry.dateStr).getDay()]} ({formatDuration(masterpieceEntry.duration)})
+                  Best Day: {dayNamesShort[parseLocalDate(masterpieceEntry.dateStr).getDay()]} ({formatDuration(masterpieceEntry.duration)})
                 </span>
               </div>
             )}
@@ -261,7 +261,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
       <div className="h-64 flex items-end justify-between gap-4 mt-4 px-2 select-none">
         {daysOfWeek.map((dateStr) => {
           const dayData = dataByDay[dateStr];
-            const dateObj = new Date(dateStr);
+            const dateObj = parseLocalDate(dateStr);
             const dayLabel = dayNamesShort[dateObj.getDay()];
             const dayNum = dateObj.getDate();
             const colHeightPct = (dayData.totalDuration / maxDailyDuration) * 100;
@@ -309,7 +309,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
                           onMouseEnter={(e) => {
                             const rect = e.currentTarget.getBoundingClientRect();
                             setHoveredStack({
-                              day: new Date(dateStr).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }),
+                              day: parseLocalDate(dateStr).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }),
                               app: app.name,
                               duration: app.duration,
                               category: app.category,

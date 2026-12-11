@@ -1,6 +1,7 @@
 import type { ActivityNode, DailySummary } from "../types";
 import { type ProductivityMetrics, formatDuration } from "./analytics";
 import { mapAppToCategory } from "../utils/categoryMapper";
+import { parseLocalDate } from "../utils/formatDuration";
 
 /**
  * Generates a Markdown-formatted daily work journal.
@@ -10,7 +11,7 @@ export function generateMarkdownJournal(
   activities: ActivityNode[],
   metrics: ProductivityMetrics
 ): string {
-  const d = new Date(date);
+  const d = parseLocalDate(date);
   const formattedDate = d.toLocaleDateString(undefined, {
     weekday: "long",
     year: "numeric",

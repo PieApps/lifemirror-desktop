@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
@@ -122,6 +122,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
   // Journal selection
   const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
+  const loadSeqRef = useRef(0);
 
   // ─── Navigation ────────────────────────────────────────
 
@@ -187,13 +188,16 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
   // ─── Data Loading ──────────────────────────────────────
 
   const loadData = async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const todayStr = getLocalDateString();
       const currentActive = await invoke<ActivityNode | null>("get_current_activity");
+      if (seq !== loadSeqRef.current) return;
 
       if (viewMode === "daily") {
         const dbActivities = await invoke<ActivityNode[]>("get_daily_activities", { date: selectedDate });
         const dbMemoryNodes = await invoke<MemoryNode[]>("get_memory_nodes_for_day", { date: selectedDate });
+        if (seq !== loadSeqRef.current) return;
         let mergedActivities = [...dbActivities];
         
         const isToday = selectedDate === todayStr;
@@ -213,6 +217,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         setMemoryNodes(prev => areMemoryNodesEqual(prev, dbMemoryNodes) ? prev : dbMemoryNodes);
         try {
           const events = await invoke<SubSessionEvent[]>("get_sub_session_events_for_day", { date: selectedDate });
+          if (seq !== loadSeqRef.current) return;
           setSubSessionEvents(prev => areEntitiesEqual(prev, events) ? prev : events);
         } catch (err) {
           console.error("Failed to load sub session events:", err);
@@ -220,6 +225,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         
         try {
           const dEvents = await invoke<DistractionEvent[]>("get_distraction_events_for_day", { date: selectedDate });
+          if (seq !== loadSeqRef.current) return;
           setDistractionEvents(prev => areEntitiesEqual(prev, dEvents) ? prev : dEvents);
         } catch (err) {
           console.error("Failed to load distraction events:", err);
@@ -233,6 +239,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           const yestStr = getLocalDateString(yest);
           const summaryStart = yestStr < weekRange.start ? yestStr : weekRange.start;
           const summaries = await invoke<DailySummary[]>("get_weekly_summary", { startDate: summaryStart, endDate: weekRange.end });
+          if (seq !== loadSeqRef.current) return;
           setWeeklySummaries(summaries);
         } catch (err) {
           console.error("Failed to preload weekly summaries:", err);
@@ -240,6 +247,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
         try {
           const insights = await invoke<MirrorInsightsData>("get_mirror_insights", { days: 14 });
+          if (seq !== loadSeqRef.current) return;
           setMirrorInsights(insights);
         } catch {
           // Non-fatal if backend insights aren't ready yet
@@ -248,19 +256,23 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         const range = getWeekRange(selectedDate);
         const summaries = await invoke<DailySummary[]>("get_weekly_summary", { startDate: range.start, endDate: range.end });
         const heat = await invoke<HourlyMetric[]>("get_hourly_heatmap", { startDate: range.start, endDate: range.end });
+        if (seq !== loadSeqRef.current) return;
         setWeeklySummaries(summaries);
         setHeatmapData(heat);
       } else if (viewMode === "monthly") {
         const range = getMonthRange(selectedDate);
         const summaries = await invoke<DailySummary[]>("get_monthly_summary", { startDate: range.start, endDate: range.end });
+        if (seq !== loadSeqRef.current) return;
         setMonthlySummaries(summaries);
       }
       const incognitoState = await invoke<boolean>("is_incognito");
+      if (seq !== loadSeqRef.current) return;
       setIsIncognito(incognitoState);
 
       if (!incognitoState) {
         try {
           const history = await invoke<ChatMessage[]>("get_chat_history", { date: selectedDate });
+          if (seq !== loadSeqRef.current) return;
           setChatMessages(prev => areEntitiesEqual(prev, history) ? prev : history);
         } catch (err) {
           console.error("Failed to load chat history:", err);

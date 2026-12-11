@@ -55,6 +55,30 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   const [reelProgress, setReelProgress] = useState(0);
   const [isExportingPostcard, setIsExportingPostcard] = useState(false);
   const [postcardCopied, setPostcardCopied] = useState(false);
+  const reelRafRef = useRef<number | null>(null);
+  const reelTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setIsSealed(false);
+    setIsPlayingReel(false);
+    setActiveReelIndex(null);
+    setReelProgress(0);
+    if (reelRafRef.current !== null) {
+      cancelAnimationFrame(reelRafRef.current);
+      reelRafRef.current = null;
+    }
+    if (reelTimeoutRef.current !== null) {
+      clearTimeout(reelTimeoutRef.current);
+      reelTimeoutRef.current = null;
+    }
+  }, [isOpen, dateStr, periodType]);
+
+  useEffect(() => {
+    return () => {
+      if (reelRafRef.current !== null) cancelAnimationFrame(reelRafRef.current);
+      if (reelTimeoutRef.current !== null) clearTimeout(reelTimeoutRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -133,9 +157,11 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       });
 
       if (progress < 1) {
-        requestAnimationFrame(animFrame);
+        reelRafRef.current = requestAnimationFrame(animFrame);
       } else {
-        setTimeout(() => {
+        reelRafRef.current = null;
+        reelTimeoutRef.current = setTimeout(() => {
+          reelTimeoutRef.current = null;
           setIsPlayingReel(false);
           setActiveReelIndex(null);
           sound.playEveningEpilogue();
@@ -143,7 +169,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       }
     };
 
-    requestAnimationFrame(animFrame);
+    reelRafRef.current = requestAnimationFrame(animFrame);
   };
 
   const handleCopy = async () => {
@@ -194,7 +220,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       a.href = url;
       a.download = `lifemirror-${periodType}-flow-${dateStr}.png`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
 
       sound.playCelebration();
       setPostcardCopied(true);

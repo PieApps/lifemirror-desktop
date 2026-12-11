@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { Search, Calendar, Loader2, Brain, Sparkles, Clock, CornerDownLeft, X, Layers, Command } from "lucide-react";
+import { Search, Calendar, Loader2, Brain, Sparkles, Clock, CornerDownLeft, X, Layers, Command, Globe } from "lucide-react";
 import type { ActivityNode, MemoryNode } from "../types";
 import type { QuickCommand } from "../utils/commandRegistry";
 import { sound } from "../utils/sound";
@@ -22,6 +22,22 @@ type SearchItem =
   | { type: "command"; item: QuickCommand }
   | { type: "memory"; item: MemoryNode }
   | { type: "activity"; item: ActivityNode };
+
+const SearchResultIcon: React.FC<{ iconUrl?: string }> = ({ iconUrl }) => {
+  const [failed, setFailed] = useState(false);
+  const safeSrc = iconUrl && /^(data:|asset:|tauri:)/i.test(iconUrl) ? iconUrl : "";
+  if (failed || !safeSrc) {
+    return <Globe className="w-4 h-4 text-blue-400" />;
+  }
+  return (
+    <img
+      src={safeSrc}
+      alt=""
+      className="w-5 h-5 rounded"
+      onError={() => setFailed(true)}
+    />
+  );
+};
 
 export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
   isOpen,
@@ -385,14 +401,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
                   }`}
                 >
                   <div className="w-9 h-9 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-color)] flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
-                    <img
-                      src={act.icon_url || `https://www.google.com/s2/favicons?domain=${act.domain_tag || "google.com"}&sz=32`}
-                      alt="icon"
-                      className="w-5 h-5 rounded"
-                      onError={(e) => {
-                        e.currentTarget.src = `https://www.google.com/s2/favicons?domain=google.com&sz=32`;
-                      }}
-                    />
+                    <SearchResultIcon iconUrl={act.icon_url} />
                   </div>
 
                   <div className="flex-1 min-w-0">

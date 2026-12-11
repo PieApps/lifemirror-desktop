@@ -69,6 +69,8 @@ interface TimelinePanelProps {
   isResuming?: boolean;
   isEpilogueOpen?: boolean;
   setIsEpilogueOpen?: (open: boolean) => void;
+  isSoundtrackModalOpen?: boolean;
+  setIsSoundtrackModalOpen?: (open: boolean) => void;
   onOpenMorningPrelude?: () => void;
   mirrorInsights?: MirrorInsightsData | null;
 }
@@ -107,6 +109,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   isResuming = false,
   isEpilogueOpen: propIsEpilogueOpen,
   setIsEpilogueOpen: propSetIsEpilogueOpen,
+  isSoundtrackModalOpen: propIsSoundtrackModalOpen,
+  setIsSoundtrackModalOpen: propSetIsSoundtrackModalOpen,
   onOpenMorningPrelude,
   mirrorInsights = null,
 }) => {
@@ -120,7 +124,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const isEpilogueOpen = propIsEpilogueOpen !== undefined ? propIsEpilogueOpen : localIsEpilogueOpen;
   const setIsEpilogueOpen = propSetIsEpilogueOpen !== undefined ? propSetIsEpilogueOpen : setLocalIsEpilogueOpen;
   const [lastSynthesizedMarkdown, setLastSynthesizedMarkdown] = useState<string | undefined>(undefined);
-  const [isSoundtrackModalOpen, setIsSoundtrackModalOpen] = useState(false);
+  const [localIsSoundtrackModalOpen, setLocalIsSoundtrackModalOpen] = useState(false);
+  const isSoundtrackModalOpen = propIsSoundtrackModalOpen !== undefined ? propIsSoundtrackModalOpen : localIsSoundtrackModalOpen;
+  const setIsSoundtrackModalOpen = propSetIsSoundtrackModalOpen !== undefined ? propSetIsSoundtrackModalOpen : setLocalIsSoundtrackModalOpen;
   const [soundtrackTitle, setSoundtrackTitle] = useState<string>(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem("lifemirror_soundtrack_title") || "Focus Music";

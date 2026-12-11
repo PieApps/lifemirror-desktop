@@ -6,6 +6,7 @@ import type { ProductivityMetrics } from "../services/analytics";
 import { generateMarkdownJournal, generateAggregateJournal } from "../services/reports";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { sound } from "../utils/sound";
+import { parseLocalDate } from "../utils/formatDuration";
 
 interface ExportJournalModalProps {
   date: string;
@@ -53,11 +54,12 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
     }
   };
 
+  const localDate = parseLocalDate(date);
   const periodLabel = viewMode === "daily" 
-    ? new Date(date).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
+    ? localDate.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
     : viewMode === "weekly"
-      ? `Week of ${new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-      : `${new Date(date).toLocaleDateString(undefined, { month: "long", year: "numeric" })}`;
+      ? `Week of ${localDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+      : `${localDate.toLocaleDateString(undefined, { month: "long", year: "numeric" })}`;
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">

@@ -17,6 +17,7 @@ import type { ResumeContextResponse } from "./types/resume";
 import type { ActivityNode, MemoryNode } from "./types";
 import { type TimelineNode, type SubSessionEvent, formatCleanTitle } from "./components/SCurveTimeline";
 import TimelineSidebar from "./components/TimelineSidebar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { calculateNonOverlappingDuration } from "./utils/formatDuration";
 
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
@@ -213,19 +214,22 @@ function App() {
   const search = useSearch();
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isEpilogueOpen, setIsEpilogueOpen] = useState(false);
+  const [isSoundtrackOpen, setIsSoundtrackOpen] = useState(false);
 
   const [isSoundEnabled, toggleSound] = useSoundState();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsSpotlightOpen((prev) => !prev);
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setIsSpotlightOpen((prev) => !prev);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "m") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "m") {
         e.preventDefault();
         toggleSound();
       }
@@ -256,13 +260,12 @@ function App() {
         settings.setShowSettings(true);
       },
       onJumpToday: () => {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = getLocalDateString();
         data.setSelectedDate(today);
         data.setViewMode("daily");
       },
       onOpenSoundtrack: () => {
-        const btn = document.querySelector<HTMLButtonElement>('button[title*="Soundtrack"]');
-        if (btn) btn.click();
+        setIsSoundtrackOpen(true);
       },
       isZenMode,
       isIncognito: settings.isIncognito,
@@ -615,6 +618,8 @@ function App() {
           isResuming={isResuming}
           isEpilogueOpen={isEpilogueOpen}
           setIsEpilogueOpen={setIsEpilogueOpen}
+          isSoundtrackModalOpen={isSoundtrackOpen}
+          setIsSoundtrackModalOpen={setIsSoundtrackOpen}
           onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
           mirrorInsights={data.mirrorInsights}
         />
@@ -646,11 +651,12 @@ function App() {
               className="sidebar-panel-wrapper space-y-3 sm:space-y-6 flex flex-col sm:h-full sm:overflow-hidden sm:pr-1 sm:pb-6"
             >
               {settings.showSettings ? (
-                <Suspense fallback={
-                  <div className="flex-1 flex items-center justify-center glass rounded-3xl border border-[var(--border-color)]">
-                    <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                  </div>
-                }>
+                <ErrorBoundary fallbackTitle="Settings failed to load.">
+                  <Suspense fallback={
+                    <div className="flex-1 flex items-center justify-center glass rounded-3xl border border-[var(--border-color)]">
+                      <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+                    </div>
+                  }>
                   <SettingsPanel
                     theme={settings.theme}
                     setTheme={settings.setTheme}
@@ -690,7 +696,8 @@ function App() {
                     onSaveCloudConfig={settings.saveCloudConfig}
                     onRevokeCloudAccess={settings.revokeCloudAccess}
                   />
-                </Suspense>
+                  </Suspense>
+                </ErrorBoundary>
               ) : (
                 <AISidebar
                   metrics={metrics}
@@ -890,7 +897,8 @@ function App() {
 
       {/* Universal ⌘K Celestial Spotlight Command Palette */}
       {isSpotlightOpen && (
-        <Suspense fallback={null}>
+        <ErrorBoundary fallbackTitle="Command palette failed to load.">
+          <Suspense fallback={null}>
           <SearchResultsOverlay
             isOpen={isSpotlightOpen}
             searchQuery={search.searchQuery}
@@ -913,7 +921,8 @@ function App() {
               search.setSearchQuery("");
             }}
           />
-        </Suspense>
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       <FirstLogCelebration activityCount={data.activities.length} />
