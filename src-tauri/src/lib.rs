@@ -1469,19 +1469,7 @@ pub fn run() {
         env::AppEnvironment::Testing => "com.lifemirror.desktop.test",
     };
 
-    #[allow(unused_mut)]
-    let mut builder = tauri::Builder::default();
-
-    #[cfg(all(debug_assertions, feature = "dev-mcp"))]
-    {
-        builder = builder.plugin(tauri_plugin_mcp::init_with_config(
-            tauri_plugin_mcp::PluginConfig::new("LifeMirror Desktop".to_string())
-                .start_socket_server(true)
-                .socket_path(std::path::PathBuf::from("/tmp/lifemirror-mcp.sock")),
-        ));
-    }
-
-    builder
+    tauri::Builder::default()
         .plugin(
             tauri_plugin_single_instance::Builder::new()
                 .dbus_id(single_instance_id)

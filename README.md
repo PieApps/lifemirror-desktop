@@ -1,4 +1,4 @@
-# 🪞 LifeMirror Desktop — 1.0 Gold Master
+# 🪞 LifeMirror Desktop (v1.5.0)
 
 > **"A bicycle for your creative attention."**
 
@@ -8,7 +8,7 @@ Designed at the intersection of technology and the liberal arts, LifeMirror repl
 
 ---
 
-## ✨ 1.0 Gold Master Highlights
+## ✨ v1.5.0 Highlights
 
 * **🌊 Living S-Curve River Timeline & The Estuary of Time**:
   Your day is visualized as an organic, flowing serpentine river. The active moment pulses with harmonic dual-wave concentric ripples (`animate-ping` / `animate-pulse`), a glowing emerald specular halo, and a live `FLOWING · {duration}` badge ticking in real time.
@@ -212,7 +212,7 @@ LifeMirror features an abstracted `InferenceProvider` architecture that puts pri
    - **Online Service (Cloud)**: Enter your API key (Groq, OpenAI, or OpenRouter), inspect the live data payload preview, and confirm.
    - **Skip**: Continue tracking offline without AI.
 
-For cross-OS local setup and model management, see the [Ollama Configuration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/OLLAMA_SETUP.md) and [AI Integration Architecture](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md).
+For cross-OS local setup and model management, see the [Ollama Configuration Guide](docs/OLLAMA_SETUP.md) and [AI Integration Architecture](docs/AI_INTEGRATION.md).
 
 ---
 
@@ -270,11 +270,11 @@ Output: `src-tauri/target/release/bundle/dmg/lifemirror-desktop_x.x.x_x64.dmg`
 
 | Document | Description |
 |----------|-------------|
-| [User Guide](file:///var/www/pieapps/lifemirror-desktop/docs/USER.md) | Initial installation, Chrome extension setup, Knowledge Vault, and settings |
-| [Core Use Cases](file:///var/www/pieapps/lifemirror-desktop/docs/use_cases.md) | Autonomous semantic memory graph, Knowledge Vault, distraction defense, and workflow automation |
-| [AI Integration](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md) | Inference engine architecture, local & cloud provider specifications, and privacy boundaries |
-| [Ollama Setup](file:///var/www/pieapps/lifemirror-desktop/docs/OLLAMA_SETUP.md) | Model management and environment variable configuration |
-| [Database Schema](file:///var/www/pieapps/lifemirror-desktop/docs/database_schema.md) | SQLCipher encrypted tables, indexes, memory graph, and settings key-value definitions |
-| [Developer Docs](file:///var/www/pieapps/lifemirror-desktop/docs/DEVELOPER.md) | IPC commands, Knowledge Vault architecture, Wayland focus hooks, S-curve geometry, packaging |
-| [Development Environment](file:///var/www/pieapps/lifemirror-desktop/docs/development-environment.md) | Concurrent dev/prod isolation, database paths, and data management scripts |
-| [Workflow Guide](file:///var/www/pieapps/lifemirror-desktop/docs/WORKFLOW.md) | Step-by-step instructions for safely implementing future changes |
+| [User Guide](docs/USER.md) | Initial installation, Chrome extension setup, Knowledge Vault, and settings |
+| [Core Use Cases](docs/use_cases.md) | Autonomous semantic memory graph, Knowledge Vault, distraction defense, and workflow automation |
+| [AI Integration](docs/AI_INTEGRATION.md) | Inference engine architecture, local & cloud provider specifications, and privacy boundaries |
+| [Ollama Setup](docs/OLLAMA_SETUP.md) | Model management and environment variable configuration |
+| [Database Schema](docs/database_schema.md) | SQLCipher encrypted tables, indexes, memory graph, and settings key-value definitions |
+| [Developer Docs](docs/DEVELOPER.md) | IPC commands, Knowledge Vault architecture, Wayland focus hooks, S-curve geometry, packaging |
+| [Development Environment](docs/development-environment.md) | Concurrent dev/prod isolation, database paths, and data management scripts |
+| [Workflow Guide](docs/WORKFLOW.md) | Step-by-step instructions for safely implementing future changes |

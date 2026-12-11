@@ -119,11 +119,11 @@ In the AI sidebar on the right:
 * Click **Reflect with AI** to synthesize your daily activity into a concise mindfulness reflection. Reflection cards display a provenance badge indicating which engine generated them (e.g., `[Local: llama3.2]` or `[Cloud: Groq llama-3.3-70b-versatile]`).
 * Select **Chat** to ask natural-language questions about your productivity (*"Where did my time go this morning?"*). All chat queries respect your incognito and domain exclusion filters.
 
-> For advanced Ollama setup and cross-platform installation instructions, see the [Ollama Configuration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/OLLAMA_SETUP.md). Detailed engineering specifications are available in the [AI Integration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md).
+> For advanced Ollama setup and cross-platform installation instructions, see the [Ollama Configuration Guide](OLLAMA_SETUP.md). Detailed engineering specifications are available in the [AI Integration Guide](AI_INTEGRATION.md).
 
 ---
 
-## 4. Key Application Features (1.0 Gold Master)
+## 4. Key Application Features (v1.5.0)
 
 ### 🌊 Living S-Curve River Timeline & The Estuary of Time
 Scroll through a winding serpentine infographic mapping your computer usage. Monitored active OS window sessions sit alongside browser tab events. 
@@ -166,7 +166,7 @@ Begin your day with conscious intention rather than reactive distraction:
 
 ### 🌅 Evening Epilogue & 🌟 The Friday Afternoon Tapestry
 Close your day and week with intentional celebration rather than cognitive fatigue:
-* **The Evening Epilogue**: Click `🌅 Evening Epilogue` to open the golden-hour closure ceremony. Review your top sculpted chapters, read the Biographer AI's literary reflection, and watch a 5-second cinematic playback reel of your daily flow.
+* **The Evening Epilogue**: Click `🌅 Evening Epilogue` to open the golden-hour closure ceremony. Review your top sculpted chapters, read the AI's literary reflection, and watch a 5-second cinematic playback reel of your daily flow.
 * **The Friday Afternoon Tapestry (Weekly Opus)**: In Weekly View, click `✨ Synthesize Week` to compile the 7-day review into your vault and open **The Weekly Opus Tapestry** modal celebrating your weekly momentum.
 * **📸 "Proof of Craft" High-Resolution Flow Postcard Exporter**:
   Click `[ 📸 Export Postcard ]` (or `[ 📸 Export Tapestry ]`) to instantly generate a 1200x675 2x Retina dark-mode visual artifact. Features ambient auroras, serpentine milestone paths, purity metrics, top craft chapters, and literary quotes. Automatically copies the PNG image to your system clipboard and downloads the file.

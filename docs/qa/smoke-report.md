@@ -1,10 +1,9 @@
 # LifeMirror Desktop — MCP Automated Smoke Test Report
 
 **Execution Date:** 2026-11-25  
-**Harness:** `tools/tauri-mcp/smoke-test.mjs` running against `tools/tauri-mcp/mcp-server-ts`  
-**Target Environment:** Linux x86_64, `DISPLAY=:0`, Node v22.14.0, Tauri v2  
-**Transport:** Local Unix Domain Socket (`/tmp/lifemirror-mcp.sock`)  
-**Data Isolation:** `LIFEMIRROR_DATA_DIR=/tmp/lifemirror-throwaway-data` (`lifemirror-desktop-dev.db`)  
+**Harness:** Local Tauri MCP smoke harness (out-of-tree dev plugin)  
+**Target Environment:** Linux x86_64, Tauri v2  
+**Data Isolation:** Throwaway dev data directory (`lifemirror-desktop-dev.db`)  
 **Overall Result:** **PASS (All 8 Core Flows Verified via MCP)**
 
 ---
@@ -28,31 +27,20 @@ All eight core application flows passed verification without crashes, data leaks
 | **5** | **Background Tracking Toggle** | **PASS** | `click_element`, `get_dom` | Toggled tracking switch off; header pill status changed to `Paused`. Toggled switch on; header pill returned to `Recording`. |
 | **6** | **Min Logging Threshold Input Validation** | **PASS** | `send_text_to_element`, `get_dom` | Tested boundaries: `59` clamped to `60`; `60` preserved as `60`; `300` preserved as `300`; `301` clamped to `300`; non-numeric string `"abc"` safely resolved to `60`. |
 | **7** | **Blacklist Rule Add / Delete (Invalid Regex)** | **PASS** | `click_element`, `send_text_to_element`, `get_dom` | Navigated to Sanctum & Privacy tab. Submitted invalid malformed regex `[a-z(`. Verified rule added to database and UI list without crashing regex engine. Clicked delete button; verified rule cleanly purged. |
-| **8** | **AI Setup Modal & Cloud Consent Boundary** | **PASS** | `click_element`, `get_dom`, `take_screenshot` | Navigated to The Biographer tab. Selected `Online Service`. Clicked `Privacy Review`. Verified `CloudPrivacyDisclosureModal` mounted with explicit data boundary disclosures ("What is NEVER sent", "What is sent"). Verified `Accept & Enable Cloud AI` remained strictly disabled without agreement checkbox. Clicked `Go Back` to exit cleanly without entering or persisting any real API keys. |
-
----
-
-## Visual Verification Artifacts
-
-The following visual checkpoints were recorded via MCP `take_screenshot` during execution:
-
-- **Flow 1 (Timeline Render):** [flow-1-timeline-rendered.jpg](file:///var/www/pieapps/lifemirror-desktop/docs/qa/screenshots/flow-1-timeline-rendered.jpg)
-- **Flow 4 (Incognito Encrypted Overlay):** [flow-4-incognito-active.jpg](file:///var/www/pieapps/lifemirror-desktop/docs/qa/screenshots/flow-4-incognito-active.jpg)
-- **Flow 7 (Blacklist Rule Ingestion):** [flow-7-rule-added.jpg](file:///var/www/pieapps/lifemirror-desktop/docs/qa/screenshots/flow-7-rule-added.jpg)
-- **Flow 8 (Cloud Privacy Disclosure & Consent Boundary):** [flow-8-cloud-privacy-disclosure.jpg](file:///var/www/pieapps/lifemirror-desktop/docs/qa/screenshots/flow-8-cloud-privacy-disclosure.jpg)
+| **8** | **AI Setup Modal & Cloud Consent Boundary** | **PASS** | `click_element`, `get_dom`, `take_screenshot` | Navigated to the AI Settings tab. Selected `Online Service`. Clicked `Privacy Review`. Verified `CloudPrivacyDisclosureModal` mounted with explicit data boundary disclosures ("What is NEVER sent", "What is sent"). Verified `Accept & Enable Cloud AI` remained strictly disabled without agreement checkbox. Clicked `Go Back` to exit cleanly without entering or persisting any real API keys. |
 
 ---
 
 ## Defect Triage & Resolution Log
 
-During test harness development, three integration friction points were identified and resolved in the MCP guest layer:
+During test harness development, three integration friction points were identified and resolved in the external test guest layer:
 
 1. **React Synthetic Event Propagation:**
    - *Symptom:* Setting input values or calling `.click()` directly in webview did not trigger React state updates or `onBlur` validation clamping.
-   - *Fix:* Enhanced `tools/tauri-mcp/guest-js/index.ts` to dispatch prototype property setters (`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set`) followed by `InputEvent`, `change`, and `focusout` bubbling events.
+   - *Fix:* Dispatched prototype property setters (`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set`) followed by `InputEvent`, `change`, and `focusout` bubbling events.
 2. **Duplicate Click Event Dispatch:**
    - *Symptom:* Rapid double-toggling of binary switches (turning Incognito on then immediately off).
-   - *Fix:* Replaced redundant `htmlEl.click()` + `dispatchEvent(new MouseEvent('click'))` with a single checked dispatch in `guest-js/index.ts`.
+   - *Fix:* Replaced redundant `htmlEl.click()` + `dispatchEvent(new MouseEvent('click'))` with a single checked dispatch.
 3. **DOM Content Truncation:**
    - *Symptom:* `get_dom` output was truncated inside large Vite Tailwind stylesheet dumps in `<head>`.
    - *Fix:* Filtered `<style>` and `<script>` elements from the serialized DOM tree and expanded the limit to 250,000 characters.
