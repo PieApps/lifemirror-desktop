@@ -488,7 +488,8 @@ pub fn start_window_tracker(
             if loop_ticks % 5 == 0 {
                 let idle_limit: u64 = if source == "Browser" { 900 } else { 300 };
                 let sys_idle = get_system_idle_seconds();
-                let passive_file_idle = is_passive_utility_app(&app)
+                let passive_file_idle = sys_idle.is_some()
+                    && is_passive_utility_app(&app)
                     && app == parent_app
                     && title == parent_title
                     && parent_duration >= 900;

@@ -11,31 +11,26 @@ static PROBE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static HEALTH_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static INFERENCE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
+fn build_loopback_client(timeout: Option<Duration>) -> reqwest::Client {
+    // validate_local_ai_url restricts OllamaProvider strictly to loopback addresses;
+    // bypass proxy so local AI traffic never routes through an HTTP_PROXY.
+    let mut b = reqwest::Client::builder().no_proxy();
+    if let Some(t) = timeout {
+        b = b.timeout(t);
+    }
+    b.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
 fn get_probe_client() -> &'static reqwest::Client {
-    PROBE_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_millis(600))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    PROBE_CLIENT.get_or_init(|| build_loopback_client(Some(Duration::from_millis(600))))
 }
 
 fn get_health_client() -> &'static reqwest::Client {
-    HEALTH_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    HEALTH_CLIENT.get_or_init(|| build_loopback_client(Some(Duration::from_secs(2))))
 }
 
 fn get_inference_client() -> &'static reqwest::Client {
-    INFERENCE_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    INFERENCE_CLIENT.get_or_init(|| build_loopback_client(Some(Duration::from_secs(60))))
 }
 
 pub struct OllamaProvider {
@@ -211,7 +206,7 @@ impl InferenceProvider for OllamaProvider {
     async fn pull_model(&self, purpose: ModelPurpose, app_handle: tauri::AppHandle) -> Result<(), InferenceError> {
         let (ai_url, ai_model) = self.get_config(purpose)?;
         
-        let client = reqwest::Client::new();
+        let client = build_loopback_client(None);
         let body = json!({
             "name": ai_model
         });

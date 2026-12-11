@@ -192,17 +192,8 @@ pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) ->
     let provider = get_inference_provider(state.inner().clone());
     
     if let Ok(text) = provider.prompt(&prompt, InferenceOrigin::Explicit).await {
-        // Find JSON array in the response (sometimes AI outputs markdown code blocks)
-        let json_start = text.find('[').unwrap_or(0);
-        let json_end = text.rfind(']').unwrap_or_else(|| text.len().saturating_sub(1)) + 1;
-        
-        if json_start < json_end {
-            let json_str = &text[json_start..json_end];
-            if let Ok(parsed_arr) = serde_json::from_str::<Vec<String>>(json_str) {
-                if !parsed_arr.is_empty() {
-                    return Ok(parsed_arr.into_iter().take(5).collect());
-                }
-            }
+        if let Some(parsed_arr) = extract_json_array_from_text(&text) {
+            return Ok(parsed_arr.into_iter().take(5).collect());
         }
     }
     
@@ -212,4 +203,36 @@ pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) ->
         "What was my most distracting app today?".to_string(),
         "How can I improve my focus?".to_string()
     ])
+}
+
+fn extract_json_array_from_text(text: &str) -> Option<Vec<String>> {
+    let json_start = text.find('[')?;
+    let last_bracket = text.rfind(']')?;
+    let json_end = last_bracket + 1;
+    if json_start >= json_end {
+        return None;
+    }
+    let json_str = &text[json_start..json_end];
+    let parsed = serde_json::from_str::<Vec<String>>(json_str).ok()?;
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_json_array_handles_empty_and_malformed_without_panic() {
+        assert_eq!(extract_json_array_from_text(""), None);
+        assert_eq!(extract_json_array_from_text("]inverted["), None);
+        assert_eq!(extract_json_array_from_text("[]"), None);
+        assert_eq!(
+            extract_json_array_from_text("```json\n[\"One\", \"Two\"]\n```"),
+            Some(vec!["One".to_string(), "Two".to_string()])
+        );
+    }
 }

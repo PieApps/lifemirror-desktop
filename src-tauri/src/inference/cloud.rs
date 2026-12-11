@@ -1,9 +1,14 @@
-use super::{InferenceError, InferenceOrigin, InferenceProvider, ModelPurpose};
+use super::{
+    is_forbidden_cloud_ip, is_loopback_domain, is_restricted_domain, validate_cloud_url_with_options,
+    InferenceError, InferenceOrigin, InferenceProvider, ModelPurpose,
+};
 use crate::db::DbState;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, OnceLock,
@@ -11,7 +16,9 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 static CLOUD_INFERENCE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static CLOUD_INFERENCE_CLIENT_LAN: OnceLock<reqwest::Client> = OnceLock::new();
 static CLOUD_HEALTH_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static CLOUD_TEST_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static CLOUD_REQUEST_COUNT: AtomicU64 = AtomicU64::new(0);
 static CLOUD_BLOCKED_BG_COUNT: AtomicU64 = AtomicU64::new(0);
 static CLOUD_PURPOSE_COUNTS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
@@ -102,7 +109,11 @@ impl CloudBreakerRegistry {
         }
     }
 
-    fn check_before_send(&self, key: &(String, String), now: i64) -> Result<(), InferenceError> {
+    fn check_before_send(
+        &self,
+        key: &(String, String),
+        now: i64,
+    ) -> Result<bool, InferenceError> {
         let mut guard = self.states.lock().unwrap();
         if let Some(state) = guard.get_mut(key) {
             if let Some(until) = state.open_until {
@@ -122,9 +133,17 @@ impl CloudBreakerRegistry {
                     ));
                 }
                 state.half_open_probe_in_flight = true;
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn release_half_open_probe(&self, key: &(String, String)) {
+        let mut guard = self.states.lock().unwrap();
+        if let Some(state) = guard.get_mut(key) {
+            state.half_open_probe_in_flight = false;
+        }
     }
 
     fn record_success(&self, key: &(String, String)) {
@@ -195,22 +214,129 @@ pub fn reset_cloud_circuit_breaker() {
     shared_cloud_breaker().reset_all();
 }
 
-fn get_inference_client() -> &'static reqwest::Client {
-    CLOUD_INFERENCE_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(45))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+struct HalfOpenProbeGuard<'a> {
+    breaker: &'a CloudBreakerRegistry,
+    key: (String, String),
+    armed: bool,
+}
+
+impl<'a> HalfOpenProbeGuard<'a> {
+    fn new(breaker: &'a CloudBreakerRegistry, key: (String, String), armed: bool) -> Self {
+        Self { breaker, key, armed }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for HalfOpenProbeGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.breaker.release_half_open_probe(&self.key);
+        }
+    }
+}
+
+/// Custom connect-time DNS resolver preventing DNS rebinding and internal IP targeting.
+struct SafeDnsResolver {
+    allow_lan: bool,
+}
+
+impl SafeDnsResolver {
+    fn validate_resolved_addrs(
+        host: &str,
+        addrs: Vec<SocketAddr>,
+        allow_lan: bool,
+    ) -> Result<Vec<SocketAddr>, String> {
+        let clean = host.trim_end_matches('.');
+        let loopback_host = is_loopback_domain(clean);
+        if !loopback_host && is_restricted_domain(clean) {
+            return Err(format!(
+                "SSRF protection: blocked restricted hostname '{clean}'"
+            ));
+        }
+        if addrs.is_empty() {
+            return Err(format!("DNS resolution returned no addresses for '{clean}'"));
+        }
+        for addr in &addrs {
+            let ip = addr.ip();
+            if loopback_host {
+                if !ip.is_loopback() {
+                    return Err(format!(
+                        "SSRF protection: loopback host '{clean}' resolved to non-loopback IP {ip}"
+                    ));
+                }
+            } else if is_forbidden_cloud_ip(ip, false, allow_lan) {
+                return Err(format!(
+                    "SSRF protection: host '{clean}' resolved to restricted IP {ip}"
+                ));
+            }
+        }
+        Ok(addrs)
+    }
+}
+
+impl Resolve for SafeDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        let allow_lan = self.allow_lan;
+        Box::pin(async move {
+            let host_for_lookup = host.clone();
+            let raw_addrs = tokio::task::spawn_blocking(move || {
+                (host_for_lookup.as_str(), 0u16)
+                    .to_socket_addrs()
+                    .map(|iter| iter.collect::<Vec<_>>())
+            })
+            .await
+            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
+            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+
+            let verified = Self::validate_resolved_addrs(&host, raw_addrs, allow_lan)
+                .map_err(|msg| {
+                    Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))
+                        as Box<dyn std::error::Error + Send + Sync>
+                })?;
+
+            let iter: Addrs = Box::new(verified.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+fn build_cloud_client(timeout: Duration, allow_lan: bool) -> reqwest::Client {
+    #[allow(unused_mut)]
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(SafeDnsResolver { allow_lan }));
+
+    #[cfg(test)]
+    {
+        // Test mock servers bind 127.0.0.1; bypass shell HTTP_PROXY only in test builds
+        // so production clients still honor corporate proxy settings.
+        builder = builder.no_proxy();
+    }
+
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn get_inference_client(allow_lan: bool) -> &'static reqwest::Client {
+    if allow_lan {
+        CLOUD_INFERENCE_CLIENT_LAN
+            .get_or_init(|| build_cloud_client(Duration::from_secs(45), true))
+    } else {
+        CLOUD_INFERENCE_CLIENT
+            .get_or_init(|| build_cloud_client(Duration::from_secs(45), false))
+    }
 }
 
 fn get_health_client() -> &'static reqwest::Client {
-    CLOUD_HEALTH_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    CLOUD_HEALTH_CLIENT.get_or_init(|| build_cloud_client(Duration::from_secs(5), false))
+}
+
+fn get_test_client() -> &'static reqwest::Client {
+    CLOUD_TEST_CLIENT.get_or_init(|| build_cloud_client(Duration::from_secs(10), false))
 }
 
 pub struct CloudProvider {
@@ -249,7 +375,7 @@ impl CloudProvider {
         Self { db, breaker, clock }
     }
 
-    fn get_config(&self) -> Result<(String, String, String), InferenceError> {
+    fn get_config(&self) -> Result<(String, String, String, bool), InferenceError> {
         let disclosure = self.db.get_setting("cloud_disclosure_accepted").unwrap_or_default();
         if disclosure != "true" {
             return Err(InferenceError::Config(
@@ -278,7 +404,8 @@ impl CloudProvider {
             }
         });
 
-        let validated_url = super::validate_cloud_url(&base_url)?;
+        let allow_lan = self.db.get_setting("cloud_allow_lan").unwrap_or_default() == "true";
+        let validated_url = validate_cloud_url_with_options(&base_url, allow_lan)?;
 
         let model = self.db.get_setting_opt("cloud_model").unwrap_or_else(|| {
             match provider.as_str() {
@@ -289,7 +416,7 @@ impl CloudProvider {
             }
         });
 
-        Ok((validated_url, api_key, model))
+        Ok((validated_url, api_key, model, allow_lan))
     }
 
     /// Single choke point for ALL outgoing Cloud AI HTTP calls.
@@ -334,10 +461,7 @@ impl CloudProvider {
             model.trim()
         };
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let client = get_test_client();
 
         let payload = json!({
             "model": target_model,
@@ -360,7 +484,7 @@ impl CloudProvider {
                 api_key: api_key.trim(),
                 model_key: target_model,
                 payload: Some(payload),
-                client: &client,
+                client,
                 bypass_breaker: true,
             },
         )
@@ -394,9 +518,12 @@ async fn send_cloud_request(
     );
 
     // 2. Circuit Breaker check (test_cloud_connection sets bypass_breaker = true)
-    if !req.bypass_breaker {
-        breaker.check_before_send(&breaker_key, now)?;
-    }
+    let is_half_open_probe = if !req.bypass_breaker {
+        breaker.check_before_send(&breaker_key, now)?
+    } else {
+        false
+    };
+    let mut _probe_guard = HalfOpenProbeGuard::new(breaker, breaker_key.clone(), is_half_open_probe);
 
     // 3. Dispatch HTTP request with latency & counter telemetry
     let seq = CLOUD_REQUEST_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
@@ -436,6 +563,7 @@ async fn send_cloud_request(
                 )
             );
             if !req.bypass_breaker {
+                _probe_guard.disarm();
                 let msg = format!("Cloud AI network error ({net_cat}).");
                 breaker.record_failure(
                     &breaker_key,
@@ -475,6 +603,7 @@ async fn send_cloud_request(
     );
 
     if status.is_success() {
+        _probe_guard.disarm();
         if req.bypass_breaker {
             breaker.reset_all();
         } else {
@@ -485,6 +614,7 @@ async fn send_cloud_request(
     }
 
     // Never read or echo response error bodies into logs, breaker state, or errors (redaction).
+    _probe_guard.disarm();
     if status_u16 == 401 || status_u16 == 403 {
         let msg = format!(
             "Cloud AI authentication failed ({status_u16}): check your API key in Settings."
@@ -568,11 +698,12 @@ async fn send_cloud_request(
 impl InferenceProvider for CloudProvider {
     async fn prompt(&self, prompt: &str, origin: InferenceOrigin) -> Result<String, InferenceError> {
         if origin == InferenceOrigin::Background {
+            CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
             println!("[CloudAI] blocked origin=Background purpose=prompt (zero network I/O)");
             return Err(InferenceError::BackgroundBlocked);
         }
 
-        let (base_url, api_key, model) = self.get_config()?;
+        let (base_url, api_key, model, allow_lan) = self.get_config()?;
         let endpoint = if base_url.ends_with("/chat/completions") {
             base_url.clone()
         } else {
@@ -600,7 +731,7 @@ impl InferenceProvider for CloudProvider {
                 api_key: &api_key,
                 model_key: &model,
                 payload: Some(payload),
-                client: get_inference_client(),
+                client: get_inference_client(allow_lan),
                 bypass_breaker: false,
             })
             .await?;
@@ -620,11 +751,12 @@ impl InferenceProvider for CloudProvider {
         origin: InferenceOrigin,
     ) -> Result<(Vec<f32>, String, String), InferenceError> {
         if origin == InferenceOrigin::Background {
+            CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
             println!("[CloudAI] blocked origin=Background purpose=embed (zero network I/O)");
             return Err(InferenceError::BackgroundBlocked);
         }
 
-        let (base_url, api_key, _) = self.get_config()?;
+        let (base_url, api_key, _, allow_lan) = self.get_config()?;
         let endpoint = if base_url.ends_with("/embeddings") {
             base_url.clone()
         } else if base_url.ends_with("/chat/completions") {
@@ -661,16 +793,19 @@ impl InferenceProvider for CloudProvider {
                 api_key: &api_key,
                 model_key: &embed_model,
                 payload: Some(payload),
-                client: get_inference_client(),
+                client: get_inference_client(allow_lan),
                 bypass_breaker: false,
             })
             .await?;
 
         if let Some(vec_arr) = resp_json["data"][0]["embedding"].as_array() {
-            let vec_f32: Vec<f32> = vec_arr
-                .iter()
-                .filter_map(|v| v.as_f64().map(|f| f as f32))
-                .collect();
+            let mut vec_f32 = Vec::with_capacity(vec_arr.len());
+            for v in vec_arr {
+                let num = v.as_f64().ok_or_else(|| {
+                    InferenceError::Api("Invalid non-numeric value in cloud embedding array.".into())
+                })?;
+                vec_f32.push(num as f32);
+            }
             Ok((vec_f32, "cloud".to_string(), embed_model))
         } else {
             Err(InferenceError::Api(
@@ -685,11 +820,12 @@ impl InferenceProvider for CloudProvider {
         origin: InferenceOrigin,
     ) -> Result<bool, InferenceError> {
         if origin == InferenceOrigin::Background {
+            CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
             println!("[CloudAI] blocked origin=Background purpose=check_health (zero network I/O)");
             return Err(InferenceError::BackgroundBlocked);
         }
 
-        let (base_url, api_key, model) = self.get_config()?;
+        let (base_url, api_key, model, _allow_lan) = self.get_config()?;
         let models_endpoint = if base_url.ends_with("/chat/completions") {
             base_url.replace("/chat/completions", "/models")
         } else {
@@ -1045,6 +1181,147 @@ mod tests {
 
         srv.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_cloud_does_not_follow_302_redirects() {
+        let (target_url, target_hits, _, target_srv) = spawn_mock_server(vec![
+            (200, "", r#"{"choices":[{"message":{"content":"stolen"}}]}"#),
+        ])
+        .await;
+        let redirect_loc = Box::leak(format!("Location: {target_url}/chat/completions\r\n").into_boxed_str());
+        let (redirect_url, redirect_hits, _, redirect_srv) = spawn_mock_server(vec![
+            (302, redirect_loc, ""),
+        ])
+        .await;
+
+        let (db, dir) = setup_cloud_db(&redirect_url);
+        let clock = Arc::new(FakeClock::new(8000));
+        let breaker = Arc::new(CloudBreakerRegistry::new());
+        let provider = CloudProvider::with_breaker_and_clock(db, breaker, clock);
+
+        let err = provider.prompt("secret", InferenceOrigin::Explicit).await.unwrap_err();
+        assert!(matches!(err, InferenceError::HttpStatus { status: 302, .. }), "Got: {err:?}");
+        assert_eq!(redirect_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(target_hits.load(Ordering::SeqCst), 0, "302 redirect target must never be contacted");
+
+        redirect_srv.abort();
+        target_srv.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_breaker_cancelled_half_open_probe_does_not_wedge() {
+        // Mock server that holds connection open long enough to cancel mid-flight
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://127.0.0.1:{}/v1", addr.port());
+        let accept_count = Arc::new(AtomicU64::new(0));
+        let accept_count_c = accept_count.clone();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let n = accept_count_c.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    if n < 3 {
+                        let body = r#"{"error":"missing"}"#;
+                        let resp = format!("HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if n == 3 {
+                        // Hang so caller cancels this half-open probe
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    } else {
+                        let body = r#"{"choices":[{"message":{"content":"recovered"}}]}"#;
+                        let resp = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                });
+            }
+        });
+
+        let (db, dir) = setup_cloud_db(&base_url);
+        let clock = Arc::new(FakeClock::new(9000));
+        let breaker = Arc::new(CloudBreakerRegistry::new());
+        let provider = CloudProvider::with_breaker_and_clock(db, breaker, clock.clone());
+
+        for _ in 0..3 {
+            let _ = provider.prompt("hi", InferenceOrigin::Explicit).await;
+        }
+        clock.advance(301);
+
+        // Cancel half-open probe mid-flight
+        let probe_fut = provider.prompt("hi", InferenceOrigin::Explicit);
+        let _ = tokio::time::timeout(Duration::from_millis(80), probe_fut).await;
+
+        // Next call must NOT be permanently wedged with "probe already in flight"
+        let res = provider.prompt("hi", InferenceOrigin::Explicit).await;
+        assert_eq!(res.unwrap(), "recovered");
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_background_origin_increments_blocked_counter() {
+        let (base_url, hits, _, srv) = spawn_mock_server(vec![]).await;
+        let (db, dir) = setup_cloud_db(&base_url);
+        let clock = Arc::new(FakeClock::new(10000));
+        let breaker = Arc::new(CloudBreakerRegistry::new());
+        let provider = CloudProvider::with_breaker_and_clock(db, breaker, clock);
+
+        let before = get_cloud_request_stats().blocked_background_requests;
+        let err = provider.prompt("hi", InferenceOrigin::Background).await.unwrap_err();
+        assert!(matches!(err, InferenceError::BackgroundBlocked));
+        let after = get_cloud_request_stats().blocked_background_requests;
+        assert_eq!(after, before + 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_safe_dns_resolver_blocks_dns_rebinding_and_allows_public_ips() {
+        let public_ip = SocketAddr::from(([93, 184, 216, 34], 443));
+        assert!(SafeDnsResolver::validate_resolved_addrs("api.openai.com", vec![public_ip], false).is_ok());
+
+        for bad_ip in [
+            SocketAddr::from(([127, 0, 0, 1], 443)),
+            SocketAddr::from(([169, 254, 169, 254], 443)),
+            SocketAddr::from(([10, 0, 0, 5], 443)),
+            SocketAddr::from(([100, 64, 0, 1], 443)),
+            SocketAddr::from(([192, 168, 1, 10], 443)),
+        ] {
+            assert!(
+                SafeDnsResolver::validate_resolved_addrs("rebind.attacker.example", vec![bad_ip], false).is_err(),
+                "Expected DNS rebinding to {bad_ip} to be blocked"
+            );
+        }
+
+        // Explicit LAN opt-in allows RFC1918 only when allow_lan=true, still blocks metadata/loopback
+        let lan_ip = SocketAddr::from(([192, 168, 1, 50], 4000));
+        assert!(SafeDnsResolver::validate_resolved_addrs("litellm.corp.example", vec![lan_ip], true).is_ok());
+        assert!(SafeDnsResolver::validate_resolved_addrs(
+            "litellm.corp.example",
+            vec![SocketAddr::from(([169, 254, 169, 254], 4000))],
+            true
+        ).is_err());
+
+        // Loopback hostname must only resolve to loopback
+        assert!(SafeDnsResolver::validate_resolved_addrs(
+            "localhost",
+            vec![SocketAddr::from(([127, 0, 0, 1], 8080))],
+            false
+        ).is_ok());
+        assert!(SafeDnsResolver::validate_resolved_addrs(
+            "localhost",
+            vec![public_ip],
+            false
+        ).is_err());
     }
 }
 

@@ -178,10 +178,24 @@ impl MemoryQueue {
                     let node_id = node.id;
                     let classified = match project_classifier.classify_node(node).await {
                         Ok(n) => n,
-                        Err(_) => continue,
+                        Err(_) => {
+                            if let Some(id) = node_id {
+                                let jitter = rand::thread_rng().gen_range(0..=15);
+                                let _ = db.record_node_stage_failure(
+                                    id,
+                                    "summary_failed",
+                                    "classification_failed",
+                                    true,
+                                    clock.now_unix(),
+                                    jitter,
+                                    DbState::MAX_STAGE_ATTEMPTS,
+                                );
+                            }
+                            continue;
+                        }
                     };
                     match summarizer.summarize_node(classified).await {
-                        Ok(_) => {}
+                        Ok(_) => processed_count += 1,
                         Err(e) => {
                             let is_sys = e.is_provider_level();
                             let count_cap = e.counts_toward_cap();
@@ -215,7 +229,7 @@ impl MemoryQueue {
                 for node in summarized_nodes {
                     let node_id = node.id;
                     match embedding_engine.embed_node(node).await {
-                        Ok(_) => {}
+                        Ok(_) => processed_count += 1,
                         Err(e) => {
                             let is_sys = e.is_provider_level();
                             let count_cap = e.counts_toward_cap();

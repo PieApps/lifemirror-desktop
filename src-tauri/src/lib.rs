@@ -492,7 +492,8 @@ fn set_db_setting(
             .map_err(|e| format!("Invalid AI URL: {e}"))?;
     }
     if key == "cloud_base_url" && !value.trim().is_empty() {
-        crate::inference::validate_cloud_url(&value)
+        let allow_lan = state.get_setting("cloud_allow_lan").unwrap_or_default() == "true";
+        crate::inference::validate_cloud_url_with_options(&value, allow_lan)
             .map_err(|e| format!("Invalid Cloud URL: {e}"))?;
     }
     if key.len() > 128 {
@@ -509,6 +510,7 @@ fn set_db_setting(
             | "cloud_model"
             | "cloud_embed_model"
             | "cloud_base_url"
+            | "cloud_allow_lan"
             | "cloud_api_key"
             | "ollama_url"
             | "ollama_model"
@@ -720,52 +722,100 @@ pub struct LocalMusicTrack {
     pub size_mb: f64,
 }
 
+fn expand_home_tilde(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home_dir = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()));
+        if let Some(home) = home_dir {
+            return trimmed.replacen('~', &home, 1);
+        }
+    }
+    trimmed.to_string()
+}
+
+fn user_music_root() -> Option<std::path::PathBuf> {
+    let home_dir = std::env::var("HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()))?;
+    Some(std::path::Path::new(&home_dir).join("Music"))
+}
+
 #[tauri::command]
 fn get_default_music_dir() -> String {
-    if let Ok(home) = std::env::var("HOME") {
-        let music = std::path::Path::new(&home).join("Music");
-        if music.exists() {
-            return music.to_string_lossy().to_string();
-        }
-        return home;
+    user_music_root()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn validate_open_system_path_in_roots(
+    raw_path: &str,
+    approved_roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    let expanded = expand_home_tilde(raw_path);
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() {
+        return Err("Path cannot be empty".to_string());
     }
-    #[cfg(target_os = "windows")]
-    if let Ok(userprofile) = std::env::var("USERPROFILE") {
-        let music = std::path::Path::new(&userprofile).join("Music");
-        if music.exists() {
-            return music.to_string_lossy().to_string();
-        }
-        return userprofile;
+    if trimmed.starts_with('-') {
+        return Err("Invalid path prefix".to_string());
     }
-    "".to_string()
+
+    let candidate = std::path::PathBuf::from(trimmed);
+    let can_path = std::fs::canonicalize(&candidate)
+        .map_err(|e| format!("Path is not accessible: {e}"))?;
+
+    let in_approved_root = approved_roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|can_root| can_path.starts_with(&can_root))
+            .unwrap_or(false)
+    });
+    if !in_approved_root {
+        return Err("Access denied: path is outside approved vault and music directories".to_string());
+    }
+
+    if !can_path.is_dir() {
+        let allowed_exts = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "opus", "wma", "md"];
+        let ext_ok = can_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| allowed_exts.contains(&e.to_ascii_lowercase().as_str()))
+            .unwrap_or(false);
+        if !ext_ok {
+            return Err("Unsupported file type for system open".to_string());
+        }
+    }
+
+    Ok(can_path)
 }
 
 #[tauri::command]
 fn list_local_music_tracks(folder_path: Option<String>) -> Result<Vec<LocalMusicTrack>, String> {
+    let Some(music_root) = user_music_root() else {
+        return Ok(Vec::new());
+    };
     let target = match folder_path {
-        Some(p) if !p.trim().is_empty() => {
-            if p.starts_with("~/") || p == "~" {
-                if let Ok(home) = std::env::var("HOME") {
-                    p.replacen('~', &home, 1)
-                } else {
-                    p
-                }
-            } else {
-                p
-            }
-        }
-        _ => get_default_music_dir(),
+        Some(p) if !p.trim().is_empty() => expand_home_tilde(&p),
+        _ => music_root.to_string_lossy().to_string(),
     };
 
-    let path = std::path::Path::new(&target);
-    if !path.exists() || !path.is_dir() {
+    let Ok(can_root) = std::fs::canonicalize(&music_root) else {
         return Ok(Vec::new());
+    };
+    let Ok(can_target) = std::fs::canonicalize(&target) else {
+        return Ok(Vec::new());
+    };
+    if !can_target.starts_with(&can_root) || !can_target.is_dir() {
+        return Err("Music folder must be inside your Music directory".to_string());
     }
 
     let audio_exts = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "opus", "wma"];
     let mut tracks = Vec::new();
 
-    if let Ok(entries) = std::fs::read_dir(path) {
+    if let Ok(entries) = std::fs::read_dir(&can_target) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_file() {
@@ -794,39 +844,35 @@ fn list_local_music_tracks(folder_path: Option<String>) -> Result<Vec<LocalMusic
 }
 
 #[tauri::command]
-fn open_system_path(path: String) -> Result<(), String> {
-    let resolved = if path.starts_with("~/") || path == "~" {
-        if let Ok(home) = std::env::var("HOME") {
-            path.replacen('~', &home, 1)
-        } else {
-            path
-        }
-    } else {
-        path
-    };
+fn open_system_path(db: State<'_, Arc<DbState>>, path: String) -> Result<(), String> {
+    let mut approved_roots = vec![vault::resolve_vault_path(&db)];
+    if let Some(music_root) = user_music_root() {
+        approved_roots.push(music_root);
+    }
+    let can_path = validate_open_system_path_in_roots(&path, &approved_roots)?;
 
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
-            .arg(&resolved)
+            .arg(&can_path)
             .spawn()
-            .map_err(|e| format!("Failed to open {}: {}", resolved, e))?;
+            .map_err(|e| format!("Failed to open path: {e}"))?;
         Ok(())
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&resolved)
+            .arg(&can_path)
             .spawn()
-            .map_err(|e| format!("Failed to open {}: {}", resolved, e))?;
+            .map_err(|e| format!("Failed to open path: {e}"))?;
         Ok(())
     }
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
-            .arg(&resolved)
+            .arg(&can_path)
             .spawn()
-            .map_err(|e| format!("Failed to open {}: {}", resolved, e))?;
+            .map_err(|e| format!("Failed to open path: {e}"))?;
         Ok(())
     }
 }
@@ -1711,6 +1757,53 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
         srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_open_system_path_validator_allowlist() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_open_path_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let music_dir = temp_dir.join("Music");
+        let outside_dir = temp_dir.join("outside");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&music_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let track = music_dir.join("ambient.mp3");
+        let md = vault_dir.join("note.md");
+        let script = vault_dir.join("evil.sh");
+        let outside = outside_dir.join("secret.mp3");
+        std::fs::write(&track, b"mp3").unwrap();
+        std::fs::write(&md, b"# note").unwrap();
+        std::fs::write(&script, b"#!/bin/sh").unwrap();
+        std::fs::write(&outside, b"mp3").unwrap();
+
+        let roots = vec![vault_dir.clone(), music_dir.clone()];
+
+        // Allowed
+        assert!(validate_open_system_path_in_roots(music_dir.to_str().unwrap(), &roots).is_ok());
+        assert!(validate_open_system_path_in_roots(track.to_str().unwrap(), &roots).is_ok());
+        assert!(validate_open_system_path_in_roots(md.to_str().unwrap(), &roots).is_ok());
+
+        // Rejected: schemes, flags, outside dirs, traversal, disallowed extensions
+        assert!(validate_open_system_path_in_roots("https://evil.com", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("file:///etc/passwd", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("-rf", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("", &roots).is_err());
+        assert!(validate_open_system_path_in_roots(outside.to_str().unwrap(), &roots).is_err());
+        assert!(validate_open_system_path_in_roots(script.to_str().unwrap(), &roots).is_err());
+        assert!(
+            validate_open_system_path_in_roots(
+                &format!("{}/../outside/secret.mp3", music_dir.display()),
+                &roots
+            )
+            .is_err()
+        );
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
