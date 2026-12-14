@@ -1016,12 +1016,12 @@ async function loadData() {
           }
         } else {
           lastDesktopTopSites = null;
-          renderTopDomains(currentAnalytics.domains);
+          renderTopDomains((currentAnalytics && currentAnalytics.domains) || {});
         }
       }).catch(() => {
         if (currentSeq !== loadDataSeq) return;
         lastDesktopTopSites = null;
-        renderTopDomains(currentAnalytics.domains);
+        renderTopDomains((currentAnalytics && currentAnalytics.domains) || {});
       });
 
       const { mapDesktopEventToSession } = globalThis.LifeMirrorSearchUtils;
@@ -1278,7 +1278,7 @@ async function loadExcludedDomainsList() {
   if (!drawerExcludedList) return;
   try {
     const res = await chrome.runtime.sendMessage({ action: "get_excluded_domains" });
-    const list = (res && res.excludedDomains) || [];
+    const list = (res && (res.excludedDomains || res.entries)) || [];
     if (list.length === 0) {
       drawerExcludedList.innerHTML = `<span class="drawer-empty-hint">No domains excluded yet.</span>`;
       return;
@@ -1669,7 +1669,8 @@ async function updateActiveTabPreview() {
       }
 
       if (activeTabFavicon) {
-        activeTabFavicon.src = tab.favIconUrl || DEFAULT_FAVICON;
+        const fav = tab.favIconUrl || "";
+        activeTabFavicon.src = /^(https:\/\/|data:image\/)/i.test(fav) ? fav : DEFAULT_FAVICON;
       }
 
       // Check current session from background
@@ -1695,7 +1696,7 @@ async function updateActiveTabPreview() {
       let isExcluded = false;
       try {
         const exclRes = await chrome.runtime.sendMessage({ action: "get_excluded_domains" });
-        const list = (exclRes && exclRes.excludedDomains) || [];
+        const list = (exclRes && (exclRes.excludedDomains || exclRes.entries)) || [];
         for (const entry of list) {
           if (!entry.removed && LifeMirrorDomainRules.hostMatches(currentActiveDomain, entry.domain, entry.include_subdomains !== false)) {
             isExcluded = true;
@@ -1719,7 +1720,7 @@ async function updateActiveTabPreview() {
       // Update Domain focus time & switches from analytics
       if (currentAnalytics && currentActiveDomain) {
         const domStats = currentAnalytics.domains && currentAnalytics.domains[currentActiveDomain];
-        const domSeconds = (domStats && domStats.total_duration_secs) || 0;
+        const domSeconds = (domStats && (domStats.seconds ?? domStats.total_duration_secs)) || 0;
         if (activeDomainTime) activeDomainTime.textContent = formatDuration(domSeconds);
         if (todaySwitchesPreview) todaySwitchesPreview.textContent = String(currentAnalytics.contextSwitches || 0);
       }
