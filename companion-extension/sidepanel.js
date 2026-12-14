@@ -150,6 +150,23 @@ let isFetchingMore = false;
 let loadedSessions = [];
 let isConnectedToDesktop = false;
 let lastDesktopTopSites = null;
+let streamQuerySeq = 0;
+let searchDebounceTimer = null;
+
+function getActiveSessions() {
+  if (isConnectedToDesktop) {
+    return loadedSessions;
+  }
+  return (currentAnalytics && currentAnalytics.recentSessions) || [];
+}
+
+function getDesktopFilterParams() {
+  const query = searchQuery.trim();
+  return {
+    query: query.length > 0 ? query : null,
+    tag: activeFilter !== "all" ? activeFilter : null
+  };
+}
 
 // ── Instant Sync Placeholders on Both Tabs ────────────────────────────────────
 function showSyncingPlaceholders(force = false) {
@@ -358,7 +375,10 @@ function renderTopDomains(domainsInput = {}) {
 
 // ── Render Recent Page Reflections with Descriptions & Tags ───────────────────
 function renderSessions(sessions = []) {
-  if (!sessions || sessions.length === 0) {
+  const query = searchQuery.trim();
+  const hasActiveCriteria = Boolean(query) || activeFilter !== "all";
+
+  if ((!sessions || sessions.length === 0) && !hasActiveCriteria) {
     sessionsStream.innerHTML = `
       <div class="empty-state warm-empty-state">
         <div class="empty-emoji">✨</div>
@@ -369,15 +389,11 @@ function renderSessions(sessions = []) {
     return;
   }
 
-  const query = searchQuery.trim().toLowerCase();
-  const filtered = sessions.filter((s) => {
+  const { sessionMatchesQuery } = globalThis.LifeMirrorSearchUtils;
+  const filtered = (sessions || []).filter((s) => {
     const matchesCategory = activeFilter === "all" || s.tag === activeFilter;
     if (!matchesCategory) return false;
-    if (!query) return true;
-    const title = (s.title || "").toLowerCase();
-    const domain = (s.domain || "").toLowerCase();
-    const desc = (s.description || "").toLowerCase();
-    return title.includes(query) || domain.includes(query) || desc.includes(query);
+    return sessionMatchesQuery(s, query);
   });
 
   if (filtered.length === 0) {
@@ -599,7 +615,10 @@ categoryFilters.querySelectorAll(".filter-chip").forEach((btn) => {
     } else if (currentAnalytics) {
       renderTopDomains(currentAnalytics.domains);
     }
-    renderSessions(loadedSessions.length > 0 ? loadedSessions : (currentAnalytics ? currentAnalytics.recentSessions : []));
+    renderSessions(getActiveSessions());
+    if (isConnectedToDesktop) {
+      refreshDesktopStream();
+    }
   });
 });
 
@@ -696,6 +715,29 @@ function initCategoryFiltersScroll() {
 }
 
 // ── Instant Search Logic ──────────────────────────────────────────────────────
+function clearSearchInputAndRefresh() {
+  searchQuery = "";
+  if (sessionSearchInput) {
+    sessionSearchInput.value = "";
+    sessionSearchInput.focus();
+  }
+  if (searchClearBtn) {
+    searchClearBtn.classList.add("hidden");
+  }
+  clearTimeout(searchDebounceTimer);
+  renderSessions(getActiveSessions());
+  if (isConnectedToDesktop) {
+    refreshDesktopStream();
+  }
+}
+
+function scheduleDesktopStreamRefresh() {
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    refreshDesktopStream();
+  }, 250);
+}
+
 if (sessionSearchInput) {
   sessionSearchInput.addEventListener("input", (e) => {
     searchQuery = e.target.value || "";
@@ -706,24 +748,23 @@ if (sessionSearchInput) {
         searchClearBtn.classList.add("hidden");
       }
     }
-    if (currentAnalytics) {
-      renderSessions(currentAnalytics.recentSessions);
+    renderSessions(getActiveSessions());
+    if (isConnectedToDesktop) {
+      scheduleDesktopStreamRefresh();
+    }
+  });
+
+  sessionSearchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && searchQuery.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearSearchInputAndRefresh();
     }
   });
 }
 
 if (searchClearBtn) {
-  searchClearBtn.addEventListener("click", () => {
-    searchQuery = "";
-    if (sessionSearchInput) {
-      sessionSearchInput.value = "";
-      sessionSearchInput.focus();
-    }
-    searchClearBtn.classList.add("hidden");
-    if (currentAnalytics) {
-      renderSessions(currentAnalytics.recentSessions);
-    }
-  });
+  searchClearBtn.addEventListener("click", clearSearchInputAndRefresh);
 }
 
 // ── 1-Click Copy Standup Summary ──────────────────────────────────────────────
@@ -975,54 +1016,49 @@ async function loadData() {
           }
         } else {
           lastDesktopTopSites = null;
-          renderTopDomains(currentAnalytics.domains);
+          renderTopDomains((currentAnalytics && currentAnalytics.domains) || {});
         }
       }).catch(() => {
         if (currentSeq !== loadDataSeq) return;
         lastDesktopTopSites = null;
-        renderTopDomains(currentAnalytics.domains);
+        renderTopDomains((currentAnalytics && currentAnalytics.domains) || {});
       });
+
+      const { mapDesktopEventToSession } = globalThis.LifeMirrorSearchUtils;
+      const filterParams = getDesktopFilterParams();
+      const querySeq = ++streamQuerySeq;
 
       const sessionsPromise = chrome.runtime.sendMessage({
         action: "get_desktop_sub_sessions",
         profileId: targetProfileId,
         cursor: null,
-        limit: 25
+        limit: 25,
+        query: filterParams.query,
+        tag: filterParams.tag
       }).then((sessRes) => {
-        if (currentSeq !== loadDataSeq) return;
+        if (currentSeq !== loadDataSeq || querySeq !== streamQuerySeq) return;
         if (sessRes && Array.isArray(sessRes.items) && sessRes.items.length > 0) {
-          loadedSessions = sessRes.items.map((ev) => {
-            let domain = ev.context_tag;
-            if (!domain && ev.primary_uri) {
-              try { domain = new URL(ev.primary_uri).hostname.replace(/^www\./, ""); } catch {}
-            }
-            return {
-              domain: domain || "other",
-              url: ev.primary_uri,
-              title: ev.title,
-              description: ev.metadata,
-              tag: ev.context_tag,
-              favIconUrl: ev.icon_url,
-              timestamp: ev.timestamp,
-              duration: 60,
-              profile_label: ev.profile_label,
-              browser_name: ev.browser_name
-            };
-          });
+          loadedSessions = sessRes.items.map(mapDesktopEventToSession);
           nextCursor = sessRes.nextCursor;
           renderSessions(loadedSessions);
+        } else if (filterParams.query || filterParams.tag) {
+          loadedSessions = [];
+          nextCursor = null;
+          renderSessions(loadedSessions);
         } else {
-          loadedSessions = currentAnalytics.recentSessions;
+          loadedSessions = (currentAnalytics && currentAnalytics.recentSessions) || [];
           nextCursor = null;
           renderSessions(loadedSessions);
         }
       }).catch(() => {
-        if (currentSeq !== loadDataSeq) return;
-        loadedSessions = currentAnalytics.recentSessions;
+        if (currentSeq !== loadDataSeq || querySeq !== streamQuerySeq) return;
+        loadedSessions = (filterParams.query || filterParams.tag)
+          ? []
+          : ((currentAnalytics && currentAnalytics.recentSessions) || []);
         nextCursor = null;
         renderSessions(loadedSessions);
       }).finally(() => {
-        if (currentSeq === loadDataSeq && streamDesktopLoader) {
+        if (currentSeq === loadDataSeq && querySeq === streamQuerySeq && streamDesktopLoader) {
           streamDesktopLoader.classList.add("hidden");
         }
       });
@@ -1045,40 +1081,70 @@ async function loadData() {
   }
 }
 
+async function refreshDesktopStream() {
+  if (!isConnectedToDesktop) return;
+  const querySeq = ++streamQuerySeq;
+  const targetProfileId = activeProfileScope === "profile" ? myProfileId : null;
+  const filterParams = getDesktopFilterParams();
+  if (streamDesktopLoader) streamDesktopLoader.classList.remove("hidden");
+
+  try {
+    const sessRes = await chrome.runtime.sendMessage({
+      action: "get_desktop_sub_sessions",
+      profileId: targetProfileId,
+      cursor: null,
+      limit: 25,
+      query: filterParams.query,
+      tag: filterParams.tag
+    });
+    if (querySeq !== streamQuerySeq) return;
+
+    const { mapDesktopEventToSession } = globalThis.LifeMirrorSearchUtils;
+    if (sessRes && Array.isArray(sessRes.items) && sessRes.items.length > 0) {
+      loadedSessions = sessRes.items.map(mapDesktopEventToSession);
+      nextCursor = sessRes.nextCursor || null;
+    } else if (filterParams.query || filterParams.tag) {
+      loadedSessions = [];
+      nextCursor = null;
+    } else {
+      loadedSessions = (currentAnalytics && currentAnalytics.recentSessions) || [];
+      nextCursor = null;
+    }
+    renderSessions(loadedSessions);
+  } catch (err) {
+    if (querySeq !== streamQuerySeq) return;
+    console.warn("Failed to refresh desktop stream:", err);
+  } finally {
+    if (querySeq === streamQuerySeq && streamDesktopLoader) {
+      streamDesktopLoader.classList.add("hidden");
+    }
+  }
+}
+
 async function fetchMoreSessions() {
   if (isFetchingMore || !nextCursor || !isConnectedToDesktop) return;
+  const querySeq = streamQuerySeq;
   isFetchingMore = true;
   if (loadMoreText) loadMoreText.textContent = "Loading earlier activity from Desktop...";
   if (streamDesktopLoader) streamDesktopLoader.classList.remove("hidden");
 
   try {
     const targetProfileId = activeProfileScope === "profile" ? myProfileId : null;
+    const filterParams = getDesktopFilterParams();
     const sessRes = await chrome.runtime.sendMessage({
       action: "get_desktop_sub_sessions",
       profileId: targetProfileId,
       cursor: nextCursor,
-      limit: 25
+      limit: 25,
+      query: filterParams.query,
+      tag: filterParams.tag
     });
 
+    if (querySeq !== streamQuerySeq) return;
+
     if (sessRes && Array.isArray(sessRes.items) && sessRes.items.length > 0) {
-      const more = sessRes.items.map((ev) => {
-        let domain = ev.context_tag;
-        if (!domain && ev.primary_uri) {
-          try { domain = new URL(ev.primary_uri).hostname.replace(/^www\./, ""); } catch {}
-        }
-        return {
-          domain: domain || "other",
-          url: ev.primary_uri,
-          title: ev.title,
-          description: ev.metadata,
-          tag: ev.context_tag,
-          favIconUrl: ev.icon_url,
-          timestamp: ev.timestamp,
-          duration: 60,
-          profile_label: ev.profile_label,
-          browser_name: ev.browser_name
-        };
-      });
+      const { mapDesktopEventToSession } = globalThis.LifeMirrorSearchUtils;
+      const more = sessRes.items.map(mapDesktopEventToSession);
       loadedSessions = loadedSessions.concat(more);
       nextCursor = sessRes.nextCursor;
       renderSessions(loadedSessions);
@@ -1091,7 +1157,9 @@ async function fetchMoreSessions() {
   } finally {
     isFetchingMore = false;
     if (loadMoreText) loadMoreText.textContent = "↓ Load earlier activity";
-    if (streamDesktopLoader) streamDesktopLoader.classList.add("hidden");
+    if (querySeq === streamQuerySeq && streamDesktopLoader) {
+      streamDesktopLoader.classList.add("hidden");
+    }
   }
 }
 
@@ -1210,7 +1278,7 @@ async function loadExcludedDomainsList() {
   if (!drawerExcludedList) return;
   try {
     const res = await chrome.runtime.sendMessage({ action: "get_excluded_domains" });
-    const list = (res && res.excludedDomains) || [];
+    const list = (res && (res.excludedDomains || res.entries)) || [];
     if (list.length === 0) {
       drawerExcludedList.innerHTML = `<span class="drawer-empty-hint">No domains excluded yet.</span>`;
       return;
@@ -1601,7 +1669,8 @@ async function updateActiveTabPreview() {
       }
 
       if (activeTabFavicon) {
-        activeTabFavicon.src = tab.favIconUrl || DEFAULT_FAVICON;
+        const fav = tab.favIconUrl || "";
+        activeTabFavicon.src = /^(https:\/\/|data:image\/)/i.test(fav) ? fav : DEFAULT_FAVICON;
       }
 
       // Check current session from background
@@ -1627,7 +1696,7 @@ async function updateActiveTabPreview() {
       let isExcluded = false;
       try {
         const exclRes = await chrome.runtime.sendMessage({ action: "get_excluded_domains" });
-        const list = (exclRes && exclRes.excludedDomains) || [];
+        const list = (exclRes && (exclRes.excludedDomains || exclRes.entries)) || [];
         for (const entry of list) {
           if (!entry.removed && LifeMirrorDomainRules.hostMatches(currentActiveDomain, entry.domain, entry.include_subdomains !== false)) {
             isExcluded = true;
@@ -1651,7 +1720,7 @@ async function updateActiveTabPreview() {
       // Update Domain focus time & switches from analytics
       if (currentAnalytics && currentActiveDomain) {
         const domStats = currentAnalytics.domains && currentAnalytics.domains[currentActiveDomain];
-        const domSeconds = (domStats && domStats.total_duration_secs) || 0;
+        const domSeconds = (domStats && (domStats.seconds ?? domStats.total_duration_secs)) || 0;
         if (activeDomainTime) activeDomainTime.textContent = formatDuration(domSeconds);
         if (todaySwitchesPreview) todaySwitchesPreview.textContent = String(currentAnalytics.contextSwitches || 0);
       }

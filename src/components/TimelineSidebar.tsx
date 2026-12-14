@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { X, Edit2, Check, MessageSquare, Trash2, FileText, Sparkles, Copy, ExternalLink, FolderOpen, CheckCheck } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Edit2, MessageSquare, Trash2, FileText, Sparkles, Copy, FolderOpen, CheckCheck, Layers, ChevronDown, ChevronUp, Shield } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl, openPath } from '@tauri-apps/plugin-opener';
 import { TimelineNode, getGroupedSessionTitle, formatCleanTitle } from './SCurveTimeline';
@@ -8,6 +9,31 @@ import { ConfirmModal } from './ConfirmModal';
 import { formatDurationFull, formatDuration, formatTime } from '../utils/formatDuration';
 import { MarkdownRenderer } from '../utils/markdownRenderer';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
+import { sound } from '../utils/sound';
+import type { PurgePreview } from '../types';
+
+const isSafeHttpUrl = (raw?: string): boolean => {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const buildSessionFilename = (startTime: string, title: string): string => {
+  const startDt = new Date(startTime);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const datePart = Number.isNaN(startDt.getTime())
+    ? 'session'
+    : `${startDt.getFullYear()}${pad2(startDt.getMonth() + 1)}${pad2(startDt.getDate())}`;
+  const timePart = Number.isNaN(startDt.getTime())
+    ? '0000'
+    : `${pad2(startDt.getHours())}${pad2(startDt.getMinutes())}`;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').substring(0, 30) || 'session';
+  return `${datePart}_${timePart}_${slug}.md`;
+};
 
 /**
  * Full-precision duration formatter (e.g. "3m 12s").
@@ -35,25 +61,27 @@ interface TimelineSidebarProps {
   node: TimelineNode | null;
   onClose: () => void;
   onDeleteLog?: (id: number) => void;
+  onDeleteMemoryNode?: (id: number) => void;
+  onUngroup?: () => void;
 }
 
-export default function TimelineSidebar({ node, onClose, onDeleteLog }: TimelineSidebarProps) {
-  const [activeTab, setActiveTab] = useState<"breakdown" | "note">("breakdown");
+export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMemoryNode, onUngroup }: TimelineSidebarProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [summaryText, setSummaryText] = useState("");
   const [markdownContent, setMarkdownContent] = useState("");
   const [isCompiling, setIsCompiling] = useState(false);
   const [isEnriching, setIsEnriching] = useState(false);
   const [isEditingNote, setIsEditingNote] = useState(false);
+  const [showCompiledNote, setShowCompiledNote] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
   const [isDeleteNoteModalOpen, setIsDeleteNoteModalOpen] = useState(false);
   const [drawerWidth, setDrawerWidth] = useState<number>(() => {
     try {
       const saved = localStorage.getItem("lifemirror_session_drawer_width");
-      return saved ? Math.max(360, Math.min(850, parseInt(saved, 10))) : 440;
+      return saved ? Math.max(380, Math.min(850, parseInt(saved, 10))) : 460;
     } catch {
-      return 440;
+      return 460;
     }
   });
   const [isResizingDrawer, setIsResizingDrawer] = useState<boolean>(false);
@@ -89,19 +117,28 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
     };
   }, [isResizingDrawer, drawerWidth]);
 
-  const [confirmModal, setConfirmModal] = useState<{isOpen: boolean, title: string, message: string, onConfirm: () => void, onCancel: () => void}>({
+  const [confirmModal, setConfirmModal] = useState<{isOpen: boolean, title: string, message: string, confirmLabel?: string, onConfirm: () => void | Promise<void>, onCancel: () => void}>({
     isOpen: false, title: '', message: '', onConfirm: () => {}, onCancel: () => {}
   });
 
+  const lastNodeKeyRef = useRef<string | null>(null);
+  const enrichInFlightRef = useRef(false);
+
   useEffect(() => {
-    if (node?.isMemoryNode && node.memoryData) {
-      setSummaryText(node.memoryData.summary || "");
-    } else {
-      setSummaryText("");
+    const currentKey = node ? `${node.id}_${node.start_time}` : null;
+    // Only reset state if the user selected a DIFFERENT card/node.
+    // If the node object reference updated due to background polling, preserve isEditing and input!
+    if (currentKey !== lastNodeKeyRef.current) {
+      lastNodeKeyRef.current = currentKey;
+      if (node?.isMemoryNode && node.memoryData) {
+        setSummaryText(node.memoryData.summary || "");
+      } else {
+        setSummaryText(node?.notes || "");
+      }
+      setIsEditing(false);
+      setIsEditingNote(false);
+      setSavedPath(null);
     }
-    setIsEditing(false);
-    setIsEditingNote(false);
-    setSavedPath(null);
   }, [node]);
 
   // Escape key closes the panel
@@ -114,14 +151,80 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
 
 
   const handleSaveSummary = async () => {
-    if (!node?.isMemoryNode || !node.memoryData?.id) return;
+    if (!node) return;
     try {
-      await invoke("update_memory_node_summary", { id: node.memoryData.id, summary: summaryText });
-      node.memoryData.summary = summaryText;
+      if (node.isMemoryNode && node.memoryData?.id) {
+        await invoke("update_memory_node_summary", { id: node.memoryData.id, summary: summaryText });
+        node.memoryData.summary = summaryText;
+      } else {
+        node.notes = summaryText;
+        const actIds = (node.originalActivities || []).map(a => a.id).filter((id): id is number => id != null);
+        await invoke("add_journal", {
+          notes: summaryText,
+          activityId: node.id || null,
+          activityIds: actIds.length > 0 ? actIds : null,
+        });
+      }
       setIsEditing(false);
+      await compileMarkdown(summaryText);
+      sound.playFocusIgnite();
     } catch (e) {
       console.error("Failed to update summary", e);
     }
+  };
+
+  const dominantDomain = useMemo(() => {
+    if (!node) return null;
+    if (node.domain_tag) return node.domain_tag;
+    if (node.url) return extractDomain(node.url);
+    if (node.originalActivities?.[0]?.url) return extractDomain(node.originalActivities[0].url);
+    return null;
+  }, [node]);
+
+  const handleExcludeDomain = async (domainToExclude: string, activityId?: number) => {
+    if (!domainToExclude) return;
+    let preview: PurgePreview | null = null;
+    try {
+      preview = await invoke<PurgePreview>("preview_domain_purge", {
+        domain: domainToExclude,
+        includeSubdomains: true,
+      });
+    } catch {
+      preview = null;
+    }
+
+    const totalMatches = preview
+      ? preview.activity_logs_count + preview.sub_sessions_count
+      : 0;
+    const message = preview
+      ? `Exclude "${domainToExclude}" (and subdomains) from future tracking? Found ${totalMatches} matching entries (${preview.activity_logs_count} activities, ${preview.sub_sessions_count} browser events) — confirming will permanently purge them from local history.`
+      : `Exclude "${domainToExclude}" (and subdomains) from future tracking and purge matching local history?`;
+
+    setConfirmModal({
+      isOpen: true,
+      title: "1-Click Privacy Exclusion",
+      message,
+      confirmLabel: "Exclude & Purge",
+      onConfirm: async () => {
+        try {
+          await invoke("add_excluded_domain", {
+            domain: domainToExclude,
+            includeSubdomains: true,
+            purgeHistory: true,
+          });
+          window.dispatchEvent(new CustomEvent("excluded-domains-changed"));
+          sound.playCelebration();
+          if (activityId != null && onDeleteLog) {
+            onDeleteLog(activityId);
+          }
+        } catch (err) {
+          console.error("Failed to add domain exclusion:", err);
+        } finally {
+          setConfirmModal(prev => ({ ...prev, isOpen: false }));
+        }
+      },
+      onCancel: () => setConfirmModal(prev => ({ ...prev, isOpen: false })),
+    });
   };
 
   // Memoize non-overlapping timeline breakdown items.
@@ -289,6 +392,20 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
 
   const activeDuration = totalDuration > 0 ? Math.min(rawActiveSum, totalDuration) : rawActiveSum;
 
+  const instantDigest = useMemo(() => {
+    if (!node) return "";
+    const durStr = getFormatDuration(activeDuration);
+    const spanStr = totalDuration > activeDuration ? `${getFormatDuration(totalDuration)} total span` : "continuous flow";
+    const toolNames = (node.tools || []).map(t => t.app_name).filter(Boolean);
+    const toolListStr = toolNames.length > 1
+      ? `${toolNames.slice(0, -1).join(", ")} and ${toolNames[toolNames.length - 1]}`
+      : (node.app_name || "creative tools");
+    const momentsCount = timelineItems.length;
+    const projectPart = node.dominantProject ? ` on **${node.dominantProject}**` : "";
+
+    return `Between ${formatTime(node.start_time)} and ${formatTime(node.end_time || node.start_time)} (${spanStr}), you engaged in ${durStr} of focused deep work${projectPart}. This chapter orchestrated craft across **${toolListStr}**, touching ${momentsCount} moments of creative output.`;
+  }, [node, activeDuration, totalDuration, timelineItems]);
+
   const compileMarkdown = useCallback(async (summaryOverride?: string) => {
     if (!node) return;
     setIsCompiling(true);
@@ -306,6 +423,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
           app_name: a.app_name,
           duration: a.duration,
           url: a.url || undefined,
+          notes: a.notes || undefined,
         })),
         sub_events: (node.subEvents || []).map(s => ({
           title: formatCleanTitle(s.title, s.parent_app_name, s.context_tag, s.primary_uri),
@@ -313,17 +431,15 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
           metadata: s.metadata || undefined,
           timestamp: s.timestamp,
         })),
-        ai_summary: summaryOverride ?? (summaryText || (node.isMemoryNode ? node.memoryData?.summary : undefined)),
+        ai_summary: summaryOverride ?? (summaryText || (node.isMemoryNode ? node.memoryData?.summary : instantDigest)),
+        notes: node.notes || undefined,
       };
       const md = await invoke<string>("compile_session_markdown", { payload });
       setMarkdownContent(md);
 
-      // Auto-persist session note to the Knowledge Vault
+      // Auto-persist session note to the Knowledge Vault using local date/time
       try {
-        const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-        const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-        const filename = `${datePart}_${timePart}_${slug}.md`;
+        const filename = buildSessionFilename(node.start_time, title);
 
         const relPath = await invoke<string>("save_session_to_vault", {
           relativeFilename: filename,
@@ -334,25 +450,34 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
       } catch (saveErr) {
         console.warn("Could not auto-save session note to vault:", saveErr);
       }
+      return md;
     } catch (err) {
       console.error("Failed to compile session markdown:", err);
+      return undefined;
     } finally {
       setIsCompiling(false);
     }
   }, [node, activeDuration, summaryText]);
 
   useEffect(() => {
-    if (node) {
+    if (!node) return;
+    const timer = setTimeout(() => {
       compileMarkdown();
-    }
+    }, 700);
+    return () => clearTimeout(timer);
   }, [node, compileMarkdown]);
 
   const handleEnrichWithAI = async () => {
-    if (!node || isEnriching) return;
+    if (!node || isEnriching || enrichInFlightRef.current) return;
+    enrichInFlightRef.current = true;
     setIsEnriching(true);
+    sound.playClick();
     try {
       const sessionTitle = getGroupedSessionTitle(node);
-      const activitiesSummary = timelineItems.map(it => `- ${it.app}: ${it.title} (${getFormatDuration(it.duration)})`).join("\n");
+      const activitiesSummary = timelineItems.map(it => {
+        const noteStr = it.notes ? ` [User Note: "${it.notes}"]` : "";
+        return `- ${it.app}: ${it.title} (${getFormatDuration(it.duration)})${noteStr}`;
+      }).join("\n");
       const enriched = await invoke<string>("enrich_session_note", {
         sessionTitle,
         activitiesSummary: activitiesSummary || sessionTitle,
@@ -363,34 +488,48 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
         node.memoryData.summary = enriched;
       }
       await compileMarkdown(enriched);
+      sound.playFocusIgnite();
     } catch (err) {
       console.error("AI enrichment failed:", err);
     } finally {
+      enrichInFlightRef.current = false;
       setIsEnriching(false);
     }
   };
 
-  const handleSaveAndOpen = async () => {
-    if (!node || !markdownContent) return;
+  const handleImmortalizeToVault = async () => {
+    if (!node) return;
+    sound.playFocusIgnite();
     try {
+      let content = markdownContent;
+      if (!content) {
+        const compiled = await compileMarkdown();
+        content = compiled || "";
+      }
       const title = getGroupedSessionTitle(node);
-      const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-      const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-      const filename = `${datePart}_${timePart}_${slug}.md`;
+      const filename = buildSessionFilename(node.start_time, title);
 
       const relPath = await invoke<string>("save_session_to_vault", {
         relativeFilename: filename,
-        content: markdownContent,
+        content,
         title,
       });
-
-      const vaultDir = await invoke<string>("get_vault_directory");
-      const fullFilePath = `${vaultDir.replace(/[\\\/]$/, "")}/${relPath}`;
       setSavedPath(relPath);
-      await openPath(fullFilePath);
+      sound.playCelebration();
     } catch (err) {
-      console.error("Failed to save and open markdown:", err);
+      console.error("Failed to immortalize session to vault:", err);
+    }
+  };
+
+  const handleOpenInEditor = async () => {
+    if (!savedPath) return;
+    try {
+      const vaultDir = await invoke<string>("get_vault_directory");
+      const fullFilePath = `${vaultDir.replace(/[\\\/]$/, "")}/${savedPath}`;
+      await openPath(fullFilePath);
+      sound.playClick();
+    } catch (err) {
+      console.error("Failed to open file in editor:", err);
     }
   };
 
@@ -398,10 +537,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
     if (!node || !markdownContent) return;
     try {
       const title = getGroupedSessionTitle(node);
-      const datePart = (node.start_time.split("T")[0] || "session").replace(/-/g, "");
-      const timePart = (node.start_time.split("T")[1] || "00-00").substring(0, 5).replace(":", "");
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").substring(0, 30) || "session";
-      const filename = savedPath || `${datePart}_${timePart}_${slug}.md`;
+      const filename = savedPath || buildSessionFilename(node.start_time, title);
 
       const relPath = await invoke<string>("save_session_to_vault", {
         relativeFilename: filename,
@@ -410,6 +546,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
       });
       setSavedPath(relPath);
       setIsEditingNote(false);
+      sound.playClick();
     } catch (err) {
       console.error("Failed to save edited note:", err);
     }
@@ -419,12 +556,13 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
     if (!markdownContent) return;
     await navigator.clipboard.writeText(markdownContent);
     setCopySuccess(true);
+    sound.playClick();
     setTimeout(() => setCopySuccess(false), 2000);
   };
 
   if (!node) return null;
 
-  return (
+  return createPortal(
     <>
       {/* Backdrop overlay for clicking outside to close */}
       <div 
@@ -451,191 +589,285 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
           {/* Hit area expander */}
           <div className="absolute inset-y-0 -left-1 -right-1 cursor-col-resize" />
         </div>
-        <div className="flex items-center justify-between p-5 border-b border-[var(--border-color)]">
-          <h2 className="text-sm font-semibold text-[var(--text-color)] truncate pr-4" title={getGroupedSessionTitle(node)}>
-            {getGroupedSessionTitle(node)}
-          </h2>
-          <button onClick={onClose} className="p-1.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors shrink-0">
-            <X className="w-5 h-5 text-[var(--text-muted)]" />
-          </button>
+        <div className="flex items-center justify-between p-5 border-b border-[var(--border-color)] bg-[var(--card-bg)]/50">
+          <div className="min-w-0 pr-4">
+            <span className="text-[10px] font-bold text-violet-400 uppercase tracking-widest block mb-0.5">
+              Session
+            </span>
+            <h2 className="text-sm font-bold text-[var(--text-color)] truncate" title={getGroupedSessionTitle(node)}>
+              {getGroupedSessionTitle(node)}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {dominantDomain && (
+              <button
+                onClick={() => handleExcludeDomain(dominantDomain)}
+                className="p-1.5 hover:bg-amber-500/10 text-[var(--text-muted)] hover:text-amber-400 rounded-lg transition-colors cursor-pointer"
+                title={`Exclude ${dominantDomain} from future tracking`}
+              >
+                <Shield className="w-4 h-4" />
+              </button>
+            )}
+            {onUngroup && node.isGroupedSession && node.originalActivities.length > 1 && (
+              <button
+                onClick={onUngroup}
+                className="p-1.5 hover:bg-violet-500/10 text-[var(--text-muted)] hover:text-violet-400 rounded-lg transition-colors cursor-pointer"
+                title="Show all items on timeline"
+              >
+                <Layers className="w-4 h-4" />
+              </button>
+            )}
+            {onDeleteLog && (
+              <button
+                onClick={() => {
+                  setConfirmModal({
+                    isOpen: true,
+                    title: "Delete Session",
+                    message: "Delete this session and its recorded timeline activity?",
+                    onConfirm: () => {
+                      if (node.isShield) {
+                        node.distractionEvents?.forEach(ev => onDeleteLog(-ev.id));
+                      } else if (node.isGroupedSession) {
+                        node.originalActivities.forEach(act => {
+                          if (act.id) onDeleteLog(act.id);
+                        });
+                        if (node.isMemoryNode && onDeleteMemoryNode && node.id) {
+                          onDeleteMemoryNode(node.id);
+                        }
+                      } else if (node.id) {
+                        onDeleteLog(node.id);
+                      }
+                      onClose();
+                    },
+                    onCancel: () => setConfirmModal(prev => ({ ...prev, isOpen: false }))
+                  });
+                }}
+                className="p-1.5 hover:bg-rose-500/10 text-[var(--text-muted)] hover:text-rose-500 rounded-lg transition-colors cursor-pointer"
+                title="Delete Session"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-5 h-5 text-[var(--text-muted)]" />
+            </button>
+          </div>
         </div>
 
-        {/* Tab Switcher: Breakdown vs Session Note */}
-        <div className="flex border-b border-[var(--border-color)] bg-[var(--bg-color)]/50 px-5 pt-3 gap-2 shrink-0">
-          <button
-            onClick={() => setActiveTab("breakdown")}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === "breakdown"
-                ? "border-violet-600 text-violet-600 dark:text-violet-400 font-bold"
-                : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-color)]"
-            }`}
-          >
-            <span>Activity Breakdown</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/5 dark:bg-white/10">{timelineItems.length}</span>
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab("note");
-              if (!markdownContent) compileMarkdown();
-            }}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === "note"
-                ? "border-violet-600 text-violet-600 dark:text-violet-400 font-bold"
-                : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-color)]"
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>Session Note</span>
-            {summaryText && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
-          </button>
-        </div>
+        {/* Single Unified Reading Flow */}
+        <div className="flex-1 overflow-y-auto p-5 custom-scrollbar space-y-6">
+          
+          {/* Section 1: Hero Episode Card */}
+          <div className="glass rounded-2xl p-4 border border-[var(--border-color)] bg-[var(--card-bg)] flex flex-col gap-3">
+            <div className="flex items-start gap-4">
+              <AppIcon
+                appName={node.app_name}
+                url={node.url}
+                iconUrl={node.icon_url}
+                domainTag={node.domain_tag}
+                source={node.source}
+                className="w-12 h-12 shrink-0 rounded-xl mt-0.5"
+                showBadge={true}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-[var(--text-color)] font-mono">
+                    {getFormatDuration(activeDuration)}
+                  </span>
+                  <span className="text-xs text-violet-400 font-semibold uppercase tracking-wider">Focused</span>
+                </div>
 
-        <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
-          {activeTab === "breakdown" ? (
-            <>
-              <div className="mb-6 flex items-center gap-4">
-            <AppIcon
-              appName={node.app_name}
-              url={node.url}
-              iconUrl={node.icon_url}
-              domainTag={node.domain_tag}
-              source={node.source}
-              className="w-12 h-12 shrink-0"
-              showBadge={true}
-            />
-            <div className="flex-1 min-w-0">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xl font-bold text-[var(--text-color)] font-mono whitespace-nowrap">
-                  {getFormatDuration(activeDuration)}
-                </span>
-                <span className="text-xs text-[var(--text-muted)] font-medium">active</span>
-              </div>
+                <h2 className="text-base font-bold text-[var(--text-color)] leading-snug mt-1" title={getGroupedSessionTitle(node)}>
+                  {getGroupedSessionTitle(node)}
+                </h2>
 
-              {(node.isGroupedSession && node.end_time && node.end_time !== node.start_time) ? (
-                <div className="text-xs text-[var(--text-muted)] font-mono opacity-80 flex items-center gap-1.5 flex-wrap mt-1">
-                  <span className="whitespace-nowrap">{formatTime(node.start_time)} – {formatTime(node.end_time)}</span>
+                <div className="text-xs text-[var(--text-muted)] font-mono flex items-center gap-1.5 flex-wrap mt-1">
+                  <span>{formatTime(node.start_time)} – {formatTime(node.end_time || node.start_time)}</span>
                   {totalDuration > activeDuration && (
                     <>
                       <span>•</span>
-                      <span className="whitespace-nowrap" title="Total elapsed session span">
-                        {formatDuration(totalDuration)} total
-                      </span>
+                      <span title="Total elapsed span">{formatDuration(totalDuration)} span</span>
+                      <span>•</span>
+                      <span className="text-emerald-400 font-semibold">{Math.round((activeDuration / totalDuration) * 100)}% focus</span>
                     </>
                   )}
                 </div>
-              ) : (
-                totalDuration > activeDuration && (
-                  <div className="text-xs text-[var(--text-muted)] font-mono opacity-80 mt-1 whitespace-nowrap">
-                    {formatDuration(totalDuration)} total
-                  </div>
-                )
-              )}
 
-              <div className="mt-2">
-                <span className="text-xs text-[var(--text-muted)] capitalize px-2.5 py-0.5 rounded-full bg-black/5 dark:bg-white/5 inline-block">
-                  {node.isMemoryNode ? 'AI Processed Session' : node.source}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {node.isMemoryNode && node.memoryData && (
-            <div className="mb-8 space-y-4">
-              <div className="flex flex-wrap gap-2 text-xs font-mono">
-                <span className="bg-violet-500/10 text-violet-500 dark:text-violet-400 px-2.5 py-1.5 rounded border border-violet-500/20 flex items-center gap-1.5">
-                  <span className="opacity-70">Score:</span> {(node.memoryData.importance_score || 0).toFixed(1)}
-                </span>
-                <span className="bg-blue-500/10 text-blue-500 dark:text-blue-400 px-2.5 py-1.5 rounded border border-blue-500/20 flex items-center gap-1.5">
-                  <span className="opacity-70">Conf:</span> {(node.memoryData.confidence || 0).toFixed(2)}
-                </span>
-                <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2.5 py-1.5 rounded border border-emerald-500/20 capitalize">
-                  {node.memoryData.status}
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-violet-500/5 dark:bg-violet-500/10 border border-violet-500/20 relative overflow-hidden group">
-                <div className="absolute top-0 right-0 w-16 h-16 bg-violet-500/10 rounded-bl-full -mr-8 -mt-8" />
-                <div className="flex items-center justify-between mb-3 relative z-10">
-                  <h3 className="text-[11px] font-semibold text-violet-600 dark:text-violet-400 uppercase tracking-widest flex items-center gap-2">
-                    <span className="w-1 h-1 rounded-full bg-violet-500"></span>
-                    AI Summary
-                  </h3>
-                  {!isEditing ? (
-                    <button 
-                      onClick={() => setIsEditing(true)}
-                      className="p-1.5 rounded hover:bg-violet-500/10 text-violet-500 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title="Edit Summary"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <button 
-                      onClick={handleSaveSummary}
-                      className="p-1.5 rounded hover:bg-violet-500/20 bg-violet-500/10 text-violet-600 dark:text-violet-400 transition-colors"
-                      title="Save Summary"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
+                <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                  {node.dominantProject && (
+                    <span className="text-[10px] font-bold text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded-full bg-violet-600/15 dark:bg-violet-600/20 border border-violet-500/30 inline-block">
+                      {node.dominantProject}
+                    </span>
+                  )}
+                  <span className="text-[10px] font-semibold text-[var(--text-color)] px-2 py-0.5 rounded-full bg-black/5 dark:bg-zinc-800/60 border border-[var(--border-color)] inline-block">
+                    {node.isMemoryNode ? '✨ AI Summary' : `${node.source}`}
+                  </span>
+                  {node.isGroupedSession && (
+                    <span className="text-[10px] font-semibold text-violet-400 px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 flex items-center gap-1">
+                      <Layers className="w-3 h-3" />
+                      <span>{timelineItems.length} Items</span>
+                    </span>
                   )}
                 </div>
-                
-                <div className="relative z-10">
-                  {!isEditing ? (
-                    <p className="text-sm text-[var(--text-color)] leading-relaxed min-h-[40px] whitespace-pre-wrap">
-                      {node.memoryData.summary || "No summary available."}
-                    </p>
-                  ) : (
+              </div>
+            </div>
+
+            {node.tools && node.tools.length > 1 && (
+              <div className="pt-2.5 border-t border-[var(--border-color)]/60 flex items-center gap-2 flex-wrap">
+                <span className="text-[9px] font-bold text-[var(--text-muted)] uppercase tracking-wider">Apps:</span>
+                {node.tools.map((t, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 text-[10px]">
+                    <AppIcon appName={t.app_name} iconUrl={t.icon_url} url={t.url} source={t.source} className="w-3.5 h-3.5" showBadge={false} />
+                    <span className="font-medium text-[var(--text-color)]">{t.app_name}</span>
+                    <span className="text-[9px] text-[var(--text-muted)] font-mono">({formatDuration(t.duration)})</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Section 2: The Biographer's Episode Story */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-bold text-violet-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                <span>Summary</span>
+              </h3>
+              {summaryText && !isEditing && (
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-violet-400 flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Edit2 className="w-3 h-3" />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+
+            {summaryText ? (
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-500/10 via-violet-500/5 to-transparent border border-violet-500/25 relative">
+                {!isEditing ? (
+                  <p className="text-xs text-[var(--text-color)] leading-relaxed font-serif whitespace-pre-wrap">
+                    "{summaryText}"
+                  </p>
+                ) : (
+                  <div className="space-y-2">
                     <textarea
                       value={summaryText}
                       onChange={(e) => setSummaryText(e.target.value)}
-                      className="w-full text-sm text-[var(--text-color)] leading-relaxed bg-white/50 dark:bg-black/20 border border-violet-500/30 rounded p-2 focus:outline-none focus:border-violet-500 custom-scrollbar resize-none"
+                      className="w-full text-xs text-[var(--text-color)] leading-relaxed bg-[var(--bg-color)] border border-violet-500/40 rounded-xl p-3 focus:outline-none focus:border-violet-500 custom-scrollbar resize-none font-serif"
                       rows={4}
                       autoFocus
                     />
-                  )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        onClick={() => setIsEditing(false)}
+                        className="px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={handleSaveSummary}
+                        className="px-3 py-1 bg-violet-600 hover:bg-violet-500 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-500/10 via-violet-500/5 to-transparent border border-violet-500/20 relative space-y-3">
+                <p className="text-xs text-[var(--text-color)] leading-relaxed font-serif whitespace-pre-wrap">
+                  "{instantDigest}"
+                </p>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-color)]/50 flex-wrap">
+                  <span className="text-[10px] text-[var(--text-muted)] font-mono">
+                    Instant Summary
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        setSummaryText(instantDigest);
+                        setIsEditing(true);
+                      }}
+                      className="px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-violet-400 flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Edit summary"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      onClick={handleEnrichWithAI}
+                      disabled={isEnriching}
+                      className="px-3 py-1 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white flex items-center gap-1.5 shrink-0 shadow-xs shadow-violet-600/30 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {isEnriching ? (
+                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isEnriching ? "Summarizing..." : "Summarize with AI"}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
+          {/* Section 3: User Notes (if manually annotated) */}
           {(node.notes && !node.isMemoryNode) && (
-            <div className="mb-8 p-4 rounded-xl bg-blue-500/5 border border-blue-500/20">
-              <h3 className="text-[11px] font-semibold text-blue-500 uppercase tracking-widest mb-2">Notes</h3>
-              <p className="text-sm text-[var(--text-color)] leading-relaxed italic">"{node.notes}"</p>
+            <div className="p-3.5 rounded-xl bg-blue-500/5 border border-blue-500/20 text-xs">
+              <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wider block mb-1">Session Note</span>
+              <p className="text-[var(--text-color)] italic">"{node.notes}"</p>
             </div>
           )}
 
+          {/* Section 4: All Stacked Cards & Moments in this Episode */}
           {node.isGroupedSession && !node.isShield && (
-            <div>
-              <h3 className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-4 flex items-center gap-2">
-                <span className="w-4 h-[1px] bg-[var(--text-muted)] opacity-30"></span>
-                Event Timeline ({timelineItems.length})
-                <span className="flex-1 h-[1px] bg-[var(--text-muted)] opacity-30"></span>
-              </h3>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-[11px] font-bold text-violet-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Timeline ({timelineItems.length})</span>
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    Apps and tabs in this session:
+                  </p>
+                </div>
+              </div>
               
-              <div className="space-y-2.5 relative before:absolute before:inset-y-0 before:left-[19px] before:w-[2px] before:bg-black/5 dark:before:bg-white/5">
+              <div className="space-y-2 relative before:absolute before:inset-y-0 before:left-[19px] before:w-[2px] before:bg-black/5 dark:before:bg-white/5">
                 {timelineItems.map((event, idx) => {
                   const formattedDur = event.duration > 0 ? getFormatDuration(event.duration) : "<1s";
 
                   return (
-                    <div key={event.id ?? idx} className="relative flex items-start gap-4 p-2.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors group">
-                      <div className="relative z-10 w-10 h-10 shrink-0 bg-[var(--bg-primary)] p-0.5 rounded-full shadow-sm">
+                    <div key={event.id ?? idx} className="relative flex items-start gap-3 p-2.5 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 hover:border-violet-500/30 transition-all group">
+                      <div className="flex items-center justify-center w-5 h-5 rounded-md bg-violet-500/10 text-violet-400 text-[10px] font-mono font-bold shrink-0 mt-1">
+                        #{idx + 1}
+                      </div>
+                      <div className="relative z-10 w-9 h-9 shrink-0 bg-[var(--card-bg)] p-0.5 rounded-xl shadow-xs">
                         <AppIcon
                           appName={event.app || node.app_name}
                           url={event.url}
                           iconUrl={event.icon}
                           domainTag={event.context}
                           source={event.source}
-                          className="w-full h-full"
+                          className="w-full h-full rounded-lg"
                           showBadge={false}
                         />
                       </div>
                       <div className="flex flex-col flex-1 min-w-0 pt-0.5">
-                        <div className="flex items-start justify-between gap-2 mb-1">
+                        <div className="flex items-start justify-between gap-2">
                           <span className="text-xs font-semibold text-[var(--text-color)] truncate" title={event.title}>
                             {event.title}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             {(event.isActivity || event.activityId) && onDeleteLog && (
                               <button
                                 onClick={() => {
@@ -650,49 +882,55 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
                                     });
                                   }
                                 }}
-                                className="p-1 rounded text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-pointer"
+                                className="p-1 rounded text-rose-500 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                                 title="Delete activity"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3 h-3" />
                               </button>
                             )}
-                            <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0 bg-black/5 dark:bg-white/5 px-1.5 py-0.5 rounded group-hover:bg-black/10 dark:group-hover:bg-white/10 transition-colors">
+                            {event.url && extractDomain(event.url) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const domain = extractDomain(event.url!);
+                                  if (domain) handleExcludeDomain(domain, event.activityId);
+                                }}
+                                className="p-1 rounded text-amber-500 hover:bg-amber-500/10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                title={`Exclude ${extractDomain(event.url)} from future tracking`}
+                              >
+                                <Shield className="w-3 h-3" />
+                              </button>
+                            )}
+                            <span className="text-[10px] font-mono text-[var(--text-muted)] bg-black/5 dark:bg-white/5 px-1.5 py-0.5 rounded">
                               {formattedDur}
                             </span>
                           </div>
                         </div>
-                        <span className="text-[11px] text-[var(--text-muted)] truncate flex items-center gap-1.5 flex-wrap">
-                          <span>{extractDomain(event.url) || event.app}</span>
-                          {event.context && event.context !== extractDomain(event.url) && event.context !== event.app && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-500/20">
-                              {event.context}
-                            </span>
-                          )}
-                          {event.url && event.url.startsWith("http") && (
+
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5">
+                          <span className="truncate">{extractDomain(event.url) || event.app}</span>
+                          {isSafeHttpUrl(event.url) && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                if (event.url) {
+                                if (event.url && isSafeHttpUrl(event.url)) {
                                   openUrl(event.url).catch((err) => console.warn("Failed to open external url:", err));
                                 }
                               }}
-                              className="text-blue-500 hover:underline px-1 py-0.5 rounded hover:bg-blue-500/10 transition-colors cursor-pointer text-[11px]"
+                              className="text-violet-400 hover:underline px-1 py-0.5 rounded hover:bg-violet-500/10 transition-colors cursor-pointer text-[10px]"
                               title={`Open ${event.url}`}
                             >
                               ↗
                             </button>
                           )}
-                        </span>
-                        {event.metadata && (
-                          <p className="mt-1 text-[11px] text-[var(--text-muted)] bg-black/5 dark:bg-white/5 px-2 py-1 rounded border-l-2 border-emerald-500 italic line-clamp-2 leading-relaxed">
-                            "{event.metadata}"
-                          </p>
-                        )}
+                        </div>
+
                         {event.notes && (
-                          <div className="mt-1.5 p-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[11px] text-violet-600 dark:text-violet-300 italic flex items-center gap-1.5">
-                            <MessageSquare className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                          <div className="mt-1 p-1.5 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[11px] text-violet-300 italic flex items-center gap-1.5">
+                            <MessageSquare className="w-3 h-3 text-violet-400 shrink-0" />
                             <span>"{event.notes}"</span>
                           </div>
                         )}
@@ -700,130 +938,126 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
                     </div>
                   );
                 })}
-                
-                {timelineItems.length === 0 && (
-                  <div className="text-sm text-[var(--text-muted)] italic text-center py-8">No granular events recorded</div>
-                )}
               </div>
             </div>
           )}
 
           {node.isShield && (
             <div>
-              <h3 className="text-[11px] font-semibold text-red-500 uppercase tracking-widest mb-4 flex items-center gap-2">
-                <span className="w-1 h-1 rounded-full bg-red-500"></span>
+              <h3 className="text-[11px] font-bold text-red-400 uppercase tracking-wider mb-3 flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
                 Blocked Distractions
               </h3>
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {node.distractionEvents?.map((event, idx) => (
-                  <div key={event.id || idx} className="flex flex-col gap-1.5 p-3 rounded-lg bg-red-500/5 border border-red-500/10">
+                  <div key={event.id || idx} className="flex flex-col gap-1 p-3 rounded-xl bg-red-500/5 border border-red-500/15">
                     <div className="flex justify-between items-start gap-2">
-                      <span className="text-xs font-semibold text-red-500 dark:text-red-400 truncate">{event.app_name}: {event.window_title}</span>
+                      <span className="text-xs font-semibold text-red-400 truncate">{event.app_name}: {event.window_title}</span>
                       <span className="text-[10px] font-mono text-red-400/80 bg-red-500/10 px-1.5 py-0.5 rounded">{getFormatDuration(event.duration_blocked)}</span>
                     </div>
-                    <span className="text-[11px] text-red-400/80 italic">"{event.interception_reason}"</span>
+                    <span className="text-[11px] text-red-400/70 italic">"{event.interception_reason}"</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
-          </>
-        ) : (
-          /* Session Note View */
-          <div className="space-y-4">
-            {/* Action Toolbar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--bg-color)]/60 border border-[var(--border-color)] shadow-xs">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  onClick={handleEnrichWithAI}
-                  disabled={isEnriching}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-                  title="Synthesize session accomplishments and key takeaways with AI"
-                >
-                  {isEnriching ? (
-                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  <span>{isEnriching ? "Enriching..." : "Enrich with AI"}</span>
-                </button>
 
-                <button
-                  onClick={handleSaveAndOpen}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-[var(--text-color)] border border-[var(--border-color)] transition-colors cursor-pointer"
-                  title="Save to vault and open in external editor (Obsidian / VS Code)"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-violet-500" />
-                  <span>Open in Editor</span>
-                </button>
+          {/* Section 5: Collapsible Markdown Note Preview */}
+          <div className="pt-2 border-t border-[var(--border-color)]">
+            <button
+              onClick={() => setShowCompiledNote(!showCompiledNote)}
+              className="flex items-center justify-between w-full py-2 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-violet-400" />
+                <span>Markdown Note</span>
               </div>
+              {showCompiledNote ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
 
-              <div className="flex items-center justify-end gap-1">
+            {showCompiledNote && (
+              <div className="mt-2 space-y-3 animate-in fade-in duration-200">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[10px] text-[var(--text-muted)] font-mono">
+                    {savedPath ? `Notes: ${savedPath}` : "Not saved to Notes yet"}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={handleCopyMarkdown}
+                      className="px-2 py-1 rounded-lg bg-[var(--card-bg)] border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors text-[10px] flex items-center gap-1 cursor-pointer"
+                    >
+                      {copySuccess ? <CheckCheck className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      <span>{copySuccess ? "Copied" : "Copy"}</span>
+                    </button>
+                    {isEditingNote ? (
+                      <button
+                        onClick={handleSaveEditedNote}
+                        className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[10px] cursor-pointer"
+                      >
+                        Save Edits
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setIsEditingNote(true)}
+                        className="px-2 py-1 rounded-lg bg-[var(--card-bg)] border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors text-[10px] cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {isEditingNote ? (
-                  <button
-                    onClick={handleSaveEditedNote}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer shadow-xs"
-                    title="Save Changes to Vault"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Save</span>
-                  </button>
-                ) : null}
-                <button
-                  onClick={handleCopyMarkdown}
-                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-[var(--border-color)] transition-colors cursor-pointer"
-                  title="Copy Markdown"
-                >
-                  {copySuccess ? <CheckCheck className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-                </button>
-                <button
-                  onClick={() => setIsEditingNote(!isEditingNote)}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    isEditingNote ? "bg-violet-500/20 text-violet-500" : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-[var(--border-color)]"
-                  }`}
-                  title={isEditingNote ? "Cancel Editing" : "Edit Markdown"}
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                {savedPath && (
-                  <button
-                    onClick={() => setIsDeleteNoteModalOpen(true)}
-                    className="p-1.5 rounded-lg text-red-500/80 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
-                    title="Move Session Note to Trash (.trash/)"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <textarea
+                    value={markdownContent}
+                    onChange={(e) => setMarkdownContent(e.target.value)}
+                    className="w-full h-64 p-3 text-xs font-mono rounded-xl bg-[var(--bg-color)] border border-[var(--border-color)] text-[var(--text-color)] focus:outline-none focus:ring-1 focus:ring-violet-500 resize-none custom-scrollbar"
+                  />
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-[var(--bg-color)]/60 border border-[var(--border-color)] text-xs">
+                    <MarkdownRenderer content={markdownContent} />
+                  </div>
                 )}
-              </div>
-            </div>
-
-            {savedPath && (
-              <div className="text-[11px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg flex items-center justify-between">
-                <span>Saved to: <code className="font-mono font-semibold">{savedPath}</code></span>
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-              </div>
-            )}
-
-            {/* Note Content */}
-            {isCompiling ? (
-              <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-[var(--text-muted)]">
-                <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                <span>Compiling session note...</span>
-              </div>
-            ) : isEditingNote ? (
-              <textarea
-                value={markdownContent}
-                onChange={(e) => setMarkdownContent(e.target.value)}
-                className="w-full h-[450px] p-3 text-xs font-mono rounded-xl bg-[var(--bg-color)] border border-[var(--border-color)] text-[var(--text-color)] focus:outline-none focus:ring-1 focus:ring-violet-500 resize-none custom-scrollbar"
-                placeholder="Write or edit markdown..."
-              />
-            ) : (
-              <div className="p-4 rounded-2xl bg-[var(--bg-color)]/40 border border-[var(--border-color)] shadow-xs">
-                <MarkdownRenderer content={markdownContent} />
               </div>
             )}
           </div>
-        )}
+        </div>
+
+        {/* Sticky Immortalize Action Footer */}
+        <div className="p-4 border-t border-[var(--border-color)] bg-[var(--bg-color)]/90 backdrop-blur-md flex items-center justify-between gap-3">
+          {savedPath ? (
+            <div className="flex items-center justify-between w-full">
+              <div className="flex items-center gap-2">
+                <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
+                <span className="text-xs font-semibold text-emerald-400">Saved to Notes</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleOpenInEditor}
+                  className="px-3 py-1.5 rounded-xl bg-[var(--card-bg)] hover:bg-[var(--border-color)] border border-[var(--border-color)] text-xs font-medium text-[var(--text-color)] flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-violet-400" />
+                  <span>Open in Notes</span>
+                </button>
+                <button
+                  onClick={handleCopyMarkdown}
+                  className="p-1.5 rounded-xl bg-[var(--card-bg)] hover:bg-[var(--border-color)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer transition-colors"
+                  title="Copy Markdown"
+                >
+                  {copySuccess ? <CheckCheck className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={handleImmortalizeToVault}
+              disabled={isCompiling}
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-lg shadow-violet-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Save to Notes</span>
+            </button>
+          )}
         </div>
       </div>
       <ConfirmModal {...confirmModal} />
@@ -843,6 +1077,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog }: Timeline
         }}
         onCancel={() => setIsDeleteNoteModalOpen(false)}
       />
-    </>
+    </>,
+    document.body
   );
 }

@@ -304,6 +304,21 @@ To prevent excessive CPU load and fan noise from continuous SVG re-renders:
 * **Referential Stability Helpers:** Data hooks (`useActivityData.ts`) perform field-by-field equality checks (`areActivitiesEqual`, `areMemoryNodesEqual`, `areEntitiesEqual`) between previous state and incoming IPC payloads.
 * **Redundant Render Suppression:** If the activity list, memory nodes, or entity tags have not changed, React state setters are skipped, preserving referential equality. This completely avoids re-calculating cubic Bézier paths and DOM layout thrashing, reducing `WebKitWebProcess` idle CPU usage from ~30% down to ~1%.
 
+### The Semantic Lens & Context-Aware Chapter Clustering (`SCurveTimeline.tsx`, `TimelinePanel.tsx`)
+Rather than relying on legacy blind idle timers (e.g. merging all activities within an arbitrary 15-minute gap), the timeline organizes activities through the **Semantic Lens**:
+
+1. **Dual Perspective Architecture**:
+   - **Story Mode (`timelinePerspective = 'story'`)**: Default view. Synthesizes continuous activity into human-meaningful Chapters.
+   - **Stream Mode (`timelinePerspective = 'stream'`)**: Forensic ground truth. Unbundles events into pure chronological moments. Micro-events (`< 30s`) are tagged as `isMicroNode` for visually proportional rendering without SVG distortion.
+2. **Context-Aware Chapter Clustering Heuristics**:
+   - **Project Affinity**: Activities matching the same extracted repository, workspace, or issue context (`detectProjectContext`) coalesce into a single Chapter across multiple tools (IDE, Terminal, Chrome docs).
+   - **App Continuity**: Consecutive switches within the same application are unified across short gaps (< 300s).
+   - **Micro-Detour Absorption (< 120s)**: Fleeting distractions (e.g. 25s checking email or chat) do not fragment the chapter. Instead, `detourCount` and `detourSeconds` increment, computing an honest **Focus Purity** score:
+     $$\text{Focus Purity} = \min\left(100, \max\left(0, \text{round}\left(\frac{\text{Duration} - \text{DetourSeconds}}{\text{Duration}} \times 100\right)\right)\right)$$
+3. **Human Title Synthesis**:
+   - Prioritizes `Project · CoreTask` or the dominant craft focus (`uniqueTitles[0]`), eliminating robotic string concatenation (`Title A & Title B`).
+
+
 ---
 
 ## 6. Building Executable Files for Different OS Targets

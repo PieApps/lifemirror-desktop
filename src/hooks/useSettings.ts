@@ -8,13 +8,29 @@ import {
 } from "@tauri-apps/plugin-autostart";
 import { ExclusionEntry, PurgePreview, PurgeReport, JournalEntry } from "../types";
 
+export type ThemePreference = "system" | "dark" | "light";
+
 export function useSettings() {
-  // Theme
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
+  // Theme preference ("system" follows OS prefers-color-scheme)
+  const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem("theme");
-    if (saved === "dark" || saved === "light") return saved;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    if (saved === "system" || saved === "dark" || saved === "light") return saved;
+    return "system";
   });
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)").matches : false
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const resolvedTheme: "dark" | "light" =
+    theme === "system" ? (systemPrefersDark ? "dark" : "light") : theme;
 
   // Incognito & Tracking
   const [isIncognito, setIsIncognito] = useState(false);
@@ -117,11 +133,12 @@ export function useSettings() {
     await loadExcludedDomains();
   }, [loadExcludedDomains]);
 
-  // Apply theme class and data attribute
+  // Apply resolved theme attribute/class and persist user preference
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-theme", resolvedTheme);
+    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
     localStorage.setItem("theme", theme);
-  }, [theme]);
+  }, [theme, resolvedTheme]);
 
   // Load configuration settings on mount
   useEffect(() => {
@@ -426,6 +443,7 @@ export function useSettings() {
 
   return {
     theme,
+    resolvedTheme,
     setTheme,
     isIncognito,
     setIsIncognito,

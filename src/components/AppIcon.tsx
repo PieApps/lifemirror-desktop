@@ -89,9 +89,9 @@ export const extractDomain = (url?: string): string => {
 
 const resolveIconSrc = (src?: string): string => {
   if (!src) return "";
-  if (/^(https?:|data:|asset:|tauri:)/i.test(src)) return src;
+  if (/^(data:|asset:|tauri:)/i.test(src)) return src;
   if (src.startsWith("/")) return convertFileSrc(src);
-  return src;
+  return "";
 };
 
 const IconImage: React.FC<{ src: string; fallback: React.ReactNode }> = ({ src, fallback }) => {
@@ -118,7 +118,7 @@ interface AppIconProps {
   showBadge?: boolean;
 }
 
-const AppIcon: React.FC<AppIconProps> = ({ appName, url, iconUrl, domainTag, source, className = "w-5 h-5", showBadge = false }) => {
+const AppIcon: React.FC<AppIconProps> = ({ appName, iconUrl, source, className = "w-5 h-5", showBadge = false }) => {
   const isBrowser = source.toLowerCase() === "browser";
   const nameLower = String(appName).toLowerCase();
 
@@ -136,18 +136,11 @@ const AppIcon: React.FC<AppIconProps> = ({ appName, url, iconUrl, domainTag, sou
     browserIconNode = <Globe className="w-2.5 h-2.5 text-blue-400" />;
   }
 
-  // Resolve main icon
+  // Resolve main icon (strictly offline: never fetch external favicons over WAN)
   if (isBrowser) {
-    let faviconSrc = iconUrl;
-    if (!faviconSrc) {
-      const domain = domainTag || (url ? extractDomain(url) : "");
-      if (domain) {
-        faviconSrc = `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
-      }
-    }
-
-    mainIcon = faviconSrc ? (
-      <IconImage src={faviconSrc} fallback={<Globe className="w-full h-full text-blue-400" />} />
+    const safeIconSrc = resolveIconSrc(iconUrl);
+    mainIcon = safeIconSrc ? (
+      <IconImage src={safeIconSrc} fallback={<Globe className="w-full h-full text-blue-400" />} />
     ) : (
       <Globe className="w-full h-full text-blue-400" />
     );

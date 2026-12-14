@@ -1,8 +1,11 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, openPath } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
-import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw, Volume2, Clock, ShieldCheck, Monitor, Sun, Moon } from "lucide-react";
+import { sound } from "../utils/sound";
+import type { ThemePreference } from "../hooks/useSettings";
 import { CloudPrivacyDisclosureModal } from "./CloudPrivacyDisclosureModal";
 import { ConfirmModal } from "./ConfirmModal";
 import { CATEGORIES, ActivityCategory, getCategoryOverrides, saveCategoryOverrides, CategoryOverrides } from "../utils/categoryMapper";
@@ -12,6 +15,8 @@ import { normalizeDomain } from "../utils/domainRules";
 type SettingsTab = "general" | "focus" | "ai" | "about";
 
 interface SettingsPanelProps {
+  theme?: ThemePreference;
+  setTheme?: (theme: ThemePreference) => void;
   isIncognito: boolean;
   onToggleIncognito: () => void;
   aiUrl: string;
@@ -50,6 +55,8 @@ interface SettingsPanelProps {
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  theme = "system",
+  setTheme,
   isIncognito,
   onToggleIncognito,
   aiUrl,
@@ -86,6 +93,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRevokeCloudAccess,
 }) => {
   const [activeTab, setActiveTab] = React.useState<SettingsTab>(initialTab);
+  const [soundEnabled, setSoundEnabled] = React.useState<boolean>(sound.getEnabled());
 
   React.useEffect(() => {
     if (initialTab) {
@@ -579,25 +587,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [aiMode]);
 
   return (
-    <div className="glass rounded-2xl p-4 sm:p-6 border border-[var(--border-color)] w-full text-left flex flex-col flex-1 h-full min-h-0 overflow-y-auto custom-scrollbar">
+    <div className="glass rounded-2xl p-4 sm:p-6 pb-16 sm:pb-20 border border-[var(--border-color)] w-full text-left flex flex-col flex-1 h-full min-h-0 overflow-y-auto custom-scrollbar">
       {/* Header with Title and Version */}
       <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-[var(--border-color)] shrink-0">
         <div className="flex items-center gap-2">
           <Settings className="w-5 h-5 text-violet-400" />
-          <h3 className="text-base sm:text-lg font-bold text-[var(--text-color)]">Settings & Preferences</h3>
+          <h3 className="text-base sm:text-lg font-bold text-[var(--text-color)]">Settings</h3>
         </div>
         <span className="text-[10px] font-mono text-[var(--text-muted)] bg-[var(--surface-color)] px-2 py-0.5 rounded-md border border-[var(--border-color)]">
           v{appVersion}
         </span>
       </div>
 
-      {/* Segmented Tab Navigation */}
-      <div className="grid grid-cols-4 gap-1 p-1 mb-5 bg-[var(--bg-color)]/60 rounded-xl border border-[var(--border-color)] shrink-0">
+      {/* Segmented Tab Navigation: The Sacred Trio + Origin */}
+      <div className="grid grid-cols-4 gap-1 p-1 mb-5 bg-[var(--surface-color)] rounded-xl border border-[var(--border-color)] shrink-0">
         {[
-          { id: "general", label: "General", icon: Sliders },
-          { id: "focus", label: "Focus & Blocks", icon: Target },
-          { id: "ai", label: "AI & Privacy", icon: Sparkles },
-          { id: "about", label: "About & Help", icon: Heart },
+          { id: "general", label: "General & Tracking", shortLabel: "General", icon: Clock },
+          { id: "focus", label: "Privacy & Distractions", shortLabel: "Privacy", icon: Shield },
+          { id: "ai", label: "AI Settings", shortLabel: "AI", icon: Sparkles },
+          { id: "about", label: "Support & Apps", shortLabel: "About", icon: BookOpen },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -605,6 +613,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as SettingsTab)}
+              title={tab.label}
               className={`flex items-center justify-center gap-1.5 py-1.5 px-1 sm:px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 isActive
                   ? "bg-violet-600 text-white shadow-sm shadow-violet-600/30"
@@ -612,7 +621,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden min-[480px]:inline truncate">{tab.label}</span>
+              <span className="truncate">
+                {tab.shortLabel}
+              </span>
             </button>
           );
         })}
@@ -667,6 +678,86 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               Pauses tracking immediately. Nothing is recorded or shown on your timeline.
             </p>
           </div>
+
+          {/* Sensorial Sound Chimes */}
+          <div className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-violet-400" />
+                <span className="text-sm font-medium text-[var(--text-color)]">Sound Effects</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {soundEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => sound.playFocusIgnite()}
+                    className="px-2.5 py-1 text-[11px] font-medium text-violet-400 hover:text-violet-300 rounded-lg border border-violet-500/30 bg-violet-500/10 cursor-pointer transition-colors"
+                  >
+                    Preview
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    const next = !sound.getEnabled();
+                    sound.setEnabled(next);
+                    setSoundEnabled(next);
+                    if (next) sound.playIgniteFocus();
+                  }}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                    soundEnabled ? "bg-violet-600" : "bg-zinc-400 dark:bg-zinc-800"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      soundEnabled ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-[var(--text-muted)]">
+              Plays subtle chimes when starting focus and completing your day.
+            </p>
+            <div className="pt-2 border-t border-[var(--border-color)]/50 flex items-center justify-between text-xs text-[var(--text-muted)]">
+              <span>Focus Mode Shortcut</span>
+              <kbd className="px-2 py-0.5 text-[10px] font-mono font-bold bg-black/5 dark:bg-zinc-800/60 rounded-md border border-[var(--border-color)] text-[var(--text-color)]">
+                ⌘D / Ctrl+D
+              </kbd>
+            </div>
+          </div>
+
+          {/* Appearance Theme (System / Light / Dark) */}
+          {setTheme && (
+            <div className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-sm font-medium text-[var(--text-color)] block">Appearance</span>
+                  <p className="text-xs text-[var(--text-muted)]">Match your OS theme or lock Light / Dark mode.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--surface-color)] border border-[var(--border-color)] text-xs font-semibold">
+                {([
+                  { id: "system", label: "System", Icon: Monitor },
+                  { id: "light", label: "Light", Icon: Sun },
+                  { id: "dark", label: "Dark", Icon: Moon },
+                ] as const).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTheme(id)}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg transition-all cursor-pointer ${
+                      theme === id
+                        ? "bg-violet-600 text-white shadow-xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Minimum Session to Log */}
           <div className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20">
@@ -777,7 +868,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <BookOpen className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-semibold text-[var(--text-color)]">Knowledge Vault Directory</h4>
+                  <h4 className="text-sm font-semibold text-[var(--text-color)]">Notes Folder</h4>
                   <p className="text-[11px] text-[var(--text-muted)]">Obsidian-compatible Markdown second brain</p>
                 </div>
               </div>
@@ -975,7 +1066,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     onRefreshUnattachedNotes?.();
                     setNotesModalOpen(true);
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-violet-600/30 hover:bg-violet-600/50 text-violet-300 text-xs font-medium transition-colors shrink-0 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-violet-600/20 hover:bg-violet-600/40 text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                 >
                   View Notes
                 </button>
@@ -1102,9 +1193,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 2: FOCUS & RULES */}
+      {/* TAB 2: SANCTUM & PRIVACY */}
       {activeTab === "focus" && (
         <div className="space-y-6 animate-in fade-in duration-150">
+          {/* Cryptographic Sovereign Seal */}
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-emerald-400">SQLCipher AES-256 Encrypted Vault</div>
+                <div className="text-[11px] text-[var(--text-muted)]">100% on-device sovereignty · Zero telemetry · Hardware-backed local key</div>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              SEALED
+            </span>
+          </div>
           {/* Deep Work & Distractions */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-muted)] uppercase tracking-wider">
@@ -1127,7 +1233,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               />
               <button 
                 onClick={handleAddRule}
-                className="bg-zinc-800 hover:bg-zinc-700 text-white p-2 rounded-xl border border-zinc-700 transition-colors cursor-pointer"
+                className="bg-violet-600 hover:bg-violet-500 text-white p-2 rounded-xl border border-violet-500/50 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1379,12 +1485,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {selectedAiMode === "local" && (
                   <button
                     type="button"
-                    onClick={() => handleTestConnection(true)}
+                    onClick={async () => {
+                      if (!aiUrl || aiUrl === "false") setAiUrl("http://localhost:11434");
+                      if (!aiModel || aiModel === "false") setAiModel("llama3.2");
+                      await handleTestConnection(true);
+                    }}
                     disabled={connectionStatus === "testing"}
-                    className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/60 hover:bg-[var(--surface-color)] text-[11px] font-medium text-[var(--text-color)] transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+                    title="Auto-detect running local Ollama instance and bind models"
                   >
-                    <RefreshCw className={`w-3 h-3 ${connectionStatus === "testing" ? "animate-spin" : ""}`} />
-                    <span>Check Connection</span>
+                    {connectionStatus === "testing" ? (
+                      <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    <span>{connectionStatus === "testing" ? "Detecting..." : "Auto-Connect Ollama"}</span>
                   </button>
                 )}
                 {selectedAiMode === "cloud" && (
@@ -1435,7 +1550,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    Choose Intelligence Engine
+                    AI Provider
                   </h4>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     Select where reflections and focus insights are processed.
@@ -1451,8 +1566,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </button>
               </div>
 
-              {/* 3 Mode Choice Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* 3 Mode Choice Cards — Stacked for Spacious Ergonomics */}
+              <div className="flex flex-col gap-2.5">
                 {/* Mode: On-Device */}
                 <button
                   type="button"
@@ -1460,30 +1575,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     setSelectedAiMode("local");
                     await onUpdateAiMode?.("local");
                   }}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+                  className={`p-3 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col gap-1.5 ${
                     selectedAiMode === "local"
                       ? "border-emerald-500/60 bg-emerald-500/10 shadow-sm shadow-emerald-500/10 text-[var(--text-color)]"
-                      : "border-[var(--border-color)] bg-[var(--bg-color)]/30 hover:border-[var(--border-color)]/80 text-[var(--text-muted)]"
+                      : "border-[var(--border-color)] bg-[var(--surface-color)] hover:border-zinc-400/50 text-[var(--text-muted)]"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5 font-bold text-xs text-[var(--text-color)]">
-                        <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>On-Device</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-[var(--text-color)]">
+                      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selectedAiMode === "local" ? "border-emerald-500 bg-emerald-500 text-white" : "border-[var(--border-color)]"
+                      }`}>
+                        {selectedAiMode === "local" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                        100% Private
-                      </span>
+                      <Cpu className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>On-Device</span>
                     </div>
-                    <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
-                      Runs locally on your computer via Ollama. Free forever, no data sent to cloud.
-                    </p>
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
+                      100% Private
+                    </span>
                   </div>
-                  <div className="mt-2 flex items-center gap-1 text-[10px] text-emerald-400 font-medium">
-                    <Check className={`w-3 h-3 ${selectedAiMode === "local" ? "opacity-100" : "opacity-0"}`} />
-                    <span>{selectedAiMode === "local" ? "Active Engine" : "Select On-Device"}</span>
-                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed pl-6">
+                    Runs locally on your computer via Ollama. Free forever, zero telemetry or cloud transit.
+                  </p>
                 </button>
 
                 {/* Mode: Online Service */}
@@ -1493,30 +1607,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     setSelectedAiMode("cloud");
                     await onUpdateAiMode?.("cloud");
                   }}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+                  className={`p-3 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col gap-1.5 ${
                     selectedAiMode === "cloud"
                       ? "border-violet-500/60 bg-violet-500/10 shadow-sm shadow-violet-500/10 text-[var(--text-color)]"
-                      : "border-[var(--border-color)] bg-[var(--bg-color)]/30 hover:border-[var(--border-color)]/80 text-[var(--text-muted)]"
+                      : "border-[var(--border-color)] bg-[var(--surface-color)] hover:border-zinc-400/50 text-[var(--text-muted)]"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5 font-bold text-xs text-[var(--text-color)]">
-                        <Cloud className="w-3.5 h-3.5 text-violet-400" />
-                        <span>Online Service</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-[var(--text-color)]">
+                      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selectedAiMode === "cloud" ? "border-violet-500 bg-violet-500 text-white" : "border-[var(--border-color)]"
+                      }`}>
+                        {selectedAiMode === "cloud" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-400 border border-violet-500/30">
-                        Zero RAM
-                      </span>
+                      <Cloud className="w-4 h-4 text-violet-400 shrink-0" />
+                      <span>Online Service</span>
                     </div>
-                    <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
-                      Connect Gemini, Groq, or OpenAI with your key. Instant setup, zero downloads.
-                    </p>
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-500 dark:text-violet-400 border border-violet-500/30 shrink-0">
+                      Zero RAM
+                    </span>
                   </div>
-                  <div className="mt-2 flex items-center gap-1 text-[10px] text-violet-400 font-medium">
-                    <Check className={`w-3 h-3 ${selectedAiMode === "cloud" ? "opacity-100" : "opacity-0"}`} />
-                    <span>{selectedAiMode === "cloud" ? "Active Engine" : "Select Online"}</span>
-                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed pl-6">
+                    Connect Gemini, Groq, or OpenAI with your key. Instant setup, zero model downloads.
+                  </p>
                 </button>
 
                 {/* Mode: Disabled */}
@@ -1526,30 +1639,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     setSelectedAiMode("off");
                     await onUpdateAiMode?.("off");
                   }}
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+                  className={`p-3 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer relative flex flex-col gap-1.5 ${
                     selectedAiMode === "off"
                       ? "border-zinc-500/60 bg-zinc-500/10 shadow-sm text-[var(--text-color)]"
-                      : "border-[var(--border-color)] bg-[var(--bg-color)]/30 hover:border-[var(--border-color)]/80 text-[var(--text-muted)]"
+                      : "border-[var(--border-color)] bg-[var(--surface-color)] hover:border-zinc-400/50 text-[var(--text-muted)]"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5 font-bold text-xs text-[var(--text-color)]">
-                        <Ban className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>AI Off</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-[var(--text-color)]">
+                      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selectedAiMode === "off" ? "border-zinc-500 bg-zinc-500 text-white" : "border-[var(--border-color)]"
+                      }`}>
+                        {selectedAiMode === "off" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-zinc-500/20 text-zinc-400 border border-zinc-500/30">
-                        Tracking Only
-                      </span>
+                      <Ban className="w-4 h-4 text-zinc-400 shrink-0" />
+                      <span>AI Off</span>
                     </div>
-                    <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
-                      Pause all AI processing. Track app time and focus without summaries or chat.
-                    </p>
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-500/15 text-zinc-500 dark:text-zinc-400 border border-zinc-500/30 shrink-0">
+                      Tracking Only
+                    </span>
                   </div>
-                  <div className="mt-2 flex items-center gap-1 text-[10px] text-zinc-400 font-medium">
-                    <Check className={`w-3 h-3 ${selectedAiMode === "off" ? "opacity-100" : "opacity-0"}`} />
-                    <span>{selectedAiMode === "off" ? "Active Engine" : "Turn AI Off"}</span>
-                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-relaxed pl-6">
+                    Pause all AI processing. Track app time and focus rhythm without cloud or local models.
+                  </p>
                 </button>
               </div>
             </div>
@@ -1844,23 +1956,40 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     )}
                   </div>
 
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      if (!aiUrl || aiUrl === "false") setAiUrl("http://localhost:11434");
-                      if (!aiModel || aiModel === "false") setAiModel("llama3.2");
-                      handleTestConnection(true);
-                    }}
-                    disabled={connectionStatus === 'testing'}
-                    className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 text-white px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm shadow-emerald-900/20"
-                  >
-                    {connectionStatus === 'testing' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>{connectionStatus === 'testing' ? 'Testing Ollama...' : 'Test Local Connection'}</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setAiUrl("http://localhost:11434");
+                        if (!aiModel || aiModel === "false") setAiModel("llama3.2");
+                        await handleTestConnection(true);
+                      }}
+                      disabled={connectionStatus === 'testing'}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      title="Reset URL to default localhost:11434 and auto-query running Ollama instance"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Auto-Detect Ollama</span>
+                    </button>
+
+                    <button 
+                      type="button"
+                      onClick={() => {
+                        if (!aiUrl || aiUrl === "false") setAiUrl("http://localhost:11434");
+                        if (!aiModel || aiModel === "false") setAiModel("llama3.2");
+                        handleTestConnection(true);
+                      }}
+                      disabled={connectionStatus === 'testing'}
+                      className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 text-white px-3.5 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm shadow-emerald-900/20"
+                    >
+                      {connectionStatus === 'testing' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )}
+                      <span>{connectionStatus === 'testing' ? 'Testing...' : 'Test Connection'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1873,7 +2002,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <label className="block text-xs font-semibold text-[var(--text-color)] mb-1.5">
                     Select Cloud Provider
                   </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {/* Google Gemini */}
                     <button
                       type="button"
@@ -1886,11 +2015,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                         localCloudProvider === "gemini"
                           ? "border-violet-500 bg-violet-500/15 text-[var(--text-color)] font-bold shadow-sm"
-                          : "border-[var(--border-color)] bg-[var(--bg-color)]/30 text-[var(--text-muted)]"
+                          : "border-[var(--border-color)] bg-[var(--surface-color)] text-[var(--text-muted)] hover:border-zinc-400/50"
                       }`}
                     >
                       <span className="block text-xs font-semibold">Gemini</span>
-                      <span className="text-[9px] text-emerald-400 font-medium">Free AI Studio</span>
+                      <span className="text-[9px] text-emerald-500 dark:text-emerald-400 font-medium">Free AI Studio</span>
                     </button>
 
                     {/* Groq */}
@@ -1905,11 +2034,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                         localCloudProvider === "groq"
                           ? "border-violet-500 bg-violet-500/15 text-[var(--text-color)] font-bold shadow-sm"
-                          : "border-[var(--border-color)] bg-[var(--bg-color)]/30 text-[var(--text-muted)]"
+                          : "border-[var(--border-color)] bg-[var(--surface-color)] text-[var(--text-muted)] hover:border-zinc-400/50"
                       }`}
                     >
                       <span className="block text-xs font-semibold">Groq</span>
-                      <span className="text-[9px] text-emerald-400 font-medium">Fast / Free Tier</span>
+                      <span className="text-[9px] text-emerald-500 dark:text-emerald-400 font-medium">Fast / Free Tier</span>
                     </button>
 
                     {/* OpenAI */}
@@ -1924,11 +2053,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                         localCloudProvider === "openai"
                           ? "border-violet-500 bg-violet-500/15 text-[var(--text-color)] font-bold shadow-sm"
-                          : "border-[var(--border-color)] bg-[var(--bg-color)]/30 text-[var(--text-muted)]"
+                          : "border-[var(--border-color)] bg-[var(--surface-color)] text-[var(--text-muted)] hover:border-zinc-400/50"
                       }`}
                     >
                       <span className="block text-xs font-semibold">OpenAI</span>
-                      <span className="text-[9px] text-zinc-400">gpt-4o-mini</span>
+                      <span className="text-[9px] text-zinc-500 dark:text-zinc-400">gpt-4o-mini</span>
                     </button>
 
                     {/* OpenRouter */}
@@ -1943,11 +2072,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
                         localCloudProvider === "openrouter"
                           ? "border-violet-500 bg-violet-500/15 text-[var(--text-color)] font-bold shadow-sm"
-                          : "border-[var(--border-color)] bg-[var(--bg-color)]/30 text-[var(--text-muted)]"
+                          : "border-[var(--border-color)] bg-[var(--surface-color)] text-[var(--text-muted)] hover:border-zinc-400/50"
                       }`}
                     >
                       <span className="block text-xs font-semibold">OpenRouter</span>
-                      <span className="text-[9px] text-sky-400">Aggregator</span>
+                      <span className="text-[9px] text-sky-500 dark:text-sky-400">Aggregator</span>
                     </button>
                   </div>
                 </div>
@@ -2107,6 +2236,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                   <p className="leading-relaxed">
                     LifeMirror communicates directly with {localCloudProvider === "gemini" ? "Google" : localCloudProvider === "groq" ? "Groq" : "OpenAI"} over HTTPS using your personal API key. Your logs never pass through or get saved on LifeMirror servers.
+                  </p>
+                  <p className="leading-relaxed text-[var(--text-color)]/90 font-medium">
+                    Strict On-Demand Quota Guard: In Cloud mode, LifeMirror never sends activity data in the background, on startup, or while typing in search. Requests are sent only when you explicitly click an AI action (1 request per action).
                   </p>
                 </div>
 
@@ -2355,13 +2487,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       )}
 
       {/* Purge Confirmation Modal */}
-      {purgeModalOpen && purgePreview && (
+      {purgeModalOpen && purgePreview && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => !isPurging && setPurgeModalOpen(false)}
           />
-          <div className="relative bg-[var(--bg-primary)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-[var(--card-bg)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-rose-500/10 flex items-center justify-center shrink-0">
                 <Ban className="w-5 h-5 text-rose-500" />
@@ -2496,17 +2628,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Unattached Notes Modal */}
-      {notesModalOpen && (
+      {notesModalOpen && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => setNotesModalOpen(false)}
           />
-          <div className="relative bg-[var(--bg-primary)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[85vh] flex flex-col">
+          <div className="relative bg-[var(--card-bg)] dark:bg-zinc-900 border border-[var(--border-color)] dark:border-zinc-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <FileText className="w-5 h-5 text-violet-400" />
@@ -2575,13 +2708,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Confirm Modal: Clear & Archive Vault */}
       <ConfirmModal
         isOpen={isClearVaultModalOpen}
-        title="Clear & Archive Vault"
+        title="Clear & Archive Notes"
         message="This will archive all current notes (projects, topics, sessions, periodic) into a timestamped snapshot in .trash/ and reset your vault index. Your encrypted SQLite database history is completely untouched. Are you sure you want to proceed?"
         onConfirm={handleClearVault}
         onCancel={() => setIsClearVaultModalOpen(false)}

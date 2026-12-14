@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode } from "../types";
 
@@ -7,27 +7,32 @@ export function useSearch() {
   const [searchResults, setSearchResults] = useState<ActivityNode[]>([]);
   const [memoryResults, setMemoryResults] = useState<MemoryNode[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
-    // If the query is too short, clear results immediately
-    if (searchQuery.trim().length < 2) {
+    const trimmed = searchQuery.trim();
+    // Allow single-character local SQL LIKE queries (including CJK); clear only when empty
+    if (trimmed.length === 0) {
+      requestIdRef.current += 1;
       setSearchResults([]);
       setMemoryResults([]);
       setIsSearching(false);
       return;
     }
 
+    const reqId = ++requestIdRef.current;
     setIsSearching(true);
     
-    // Debounce the search invocation by 300ms
+    // Debounce the search invocation by 450ms
     const timer = setTimeout(async () => {
       try {
-        const query = searchQuery.trim();
-        
         const [rawResultsResult, memoryResultsResult] = await Promise.allSettled([
-          invoke<ActivityNode[]>("search_activities", { query, limit: 30 }),
-          invoke<MemoryNode[]>("search_memory_nodes", { query, limit: 5 })
+          invoke<ActivityNode[]>("search_activities", { query: trimmed, limit: 30 }),
+          invoke<MemoryNode[]>("search_memory_nodes", { query: trimmed, limit: 5 })
         ]);
+
+        // Discard stale responses if a newer query has been issued
+        if (requestIdRef.current !== reqId) return;
 
         if (rawResultsResult.status === "fulfilled") {
           setSearchResults(rawResultsResult.value);
@@ -44,11 +49,14 @@ export function useSearch() {
         }
 
       } catch (err) {
+        if (requestIdRef.current !== reqId) return;
         console.error("Search failed:", err);
       } finally {
-        setIsSearching(false);
+        if (requestIdRef.current === reqId) {
+          setIsSearching(false);
+        }
       }
-    }, 300);
+    }, 450);
 
     return () => clearTimeout(timer);
   }, [searchQuery]);

@@ -42,15 +42,17 @@ pub fn start_idle_ai_summarizer(db: Arc<DbState>) {
                     // Idle threshold: 10 minutes (600 seconds)
                     if elapsed >= 600 {
                         // Check if we need to generate a new summary
-                        let last_summary_time_str = db.get_setting("last_ai_reflection_time").unwrap_or_default();
-                        let need_summary = if last_summary_time_str.is_empty() {
-                            true
-                        } else if let Ok(last_sum_time) = DateTime::parse_from_rfc3339(&last_summary_time_str) {
-                            let last_sum_utc = last_sum_time.with_timezone(&Utc);
-                            // If there is new activity since the last summary
-                            last_sum_utc < last_time_utc
-                        } else {
-                            true
+                        let need_summary = match db.get_setting_opt("last_ai_reflection_time") {
+                            None => true,
+                            Some(last_summary_time_str) => {
+                                if let Ok(last_sum_time) = DateTime::parse_from_rfc3339(&last_summary_time_str) {
+                                    let last_sum_utc = last_sum_time.with_timezone(&Utc);
+                                    // If there is new activity since the last summary
+                                    last_sum_utc < last_time_utc
+                                } else {
+                                    true
+                                }
+                            }
                         };
 
                         if need_summary {
@@ -120,10 +122,10 @@ fn trigger_background_reflection(db: Arc<DbState>) {
 
         let db_arc = db.clone();
         tauri::async_runtime::spawn(async move {
-            use crate::inference::get_inference_provider;
+            use crate::inference::{get_inference_provider, InferenceOrigin};
             let provider = get_inference_provider(db_arc.clone());
             
-            match provider.prompt(&prompt).await {
+            match provider.prompt(&prompt, InferenceOrigin::Background).await {
                 Ok(reflection) => {
                     let _ = db_arc.set_setting("last_ai_reflection", &reflection);
                     println!("[Background AI] Successfully generated reflection card: \"{}\"", reflection);
@@ -186,21 +188,12 @@ pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) ->
         current_time, oldest_time, oldest_time, summary_text
     );
 
-    use crate::inference::get_inference_provider;
+    use crate::inference::{get_inference_provider, InferenceOrigin};
     let provider = get_inference_provider(state.inner().clone());
     
-    if let Ok(text) = provider.prompt(&prompt).await {
-        // Find JSON array in the response (sometimes AI outputs markdown code blocks)
-        let json_start = text.find('[').unwrap_or(0);
-        let json_end = text.rfind(']').unwrap_or_else(|| text.len().saturating_sub(1)) + 1;
-        
-        if json_start < json_end {
-            let json_str = &text[json_start..json_end];
-            if let Ok(parsed_arr) = serde_json::from_str::<Vec<String>>(json_str) {
-                if !parsed_arr.is_empty() {
-                    return Ok(parsed_arr.into_iter().take(5).collect());
-                }
-            }
+    if let Ok(text) = provider.prompt(&prompt, InferenceOrigin::Explicit).await {
+        if let Some(parsed_arr) = extract_json_array_from_text(&text) {
+            return Ok(parsed_arr.into_iter().take(5).collect());
         }
     }
     
@@ -210,4 +203,36 @@ pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) ->
         "What was my most distracting app today?".to_string(),
         "How can I improve my focus?".to_string()
     ])
+}
+
+fn extract_json_array_from_text(text: &str) -> Option<Vec<String>> {
+    let json_start = text.find('[')?;
+    let last_bracket = text.rfind(']')?;
+    let json_end = last_bracket + 1;
+    if json_start >= json_end {
+        return None;
+    }
+    let json_str = &text[json_start..json_end];
+    let parsed = serde_json::from_str::<Vec<String>>(json_str).ok()?;
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_json_array_handles_empty_and_malformed_without_panic() {
+        assert_eq!(extract_json_array_from_text(""), None);
+        assert_eq!(extract_json_array_from_text("]inverted["), None);
+        assert_eq!(extract_json_array_from_text("[]"), None);
+        assert_eq!(
+            extract_json_array_from_text("```json\n[\"One\", \"Two\"]\n```"),
+            Some(vec!["One".to_string(), "Two".to_string()])
+        );
+    }
 }

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { Clock } from "lucide-react";
+import { Clock, Sparkles, Sun, Moon, ChevronDown, ChevronUp } from "lucide-react";
 import { DailySummary, HourlyMetric } from "../types";
 import { mapAppToCategory, CATEGORIES, ActivityCategory, getCategoryOverrides } from "../utils/categoryMapper";
 import { formatDuration, parseLocalDate } from "../utils/formatDuration";
@@ -44,6 +44,8 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
     x: number; // viewport clientX
     y: number; // viewport clientY
   } | null>(null);
+
+  const [showDetailedHeatmap, setShowDetailedHeatmap] = useState(false);
 
   // Build the 7-day list starting at startDate.
   // IMPORTANT: parse using local date components — new Date("YYYY-MM-DD") is UTC
@@ -98,6 +100,87 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
     3600 // minimum 1 hour scale height to keep visual balance
   );
 
+  // Masterpiece Day calculation
+  const masterpieceEntry = useMemo(() => {
+    return Object.entries(dataByDay).reduce<{ dateStr: string; duration: number } | null>(
+      (best, [dateStr, data]) => {
+        if (data.totalDuration > 0 && (!best || data.totalDuration > best.duration)) {
+          return { dateStr, duration: data.totalDuration };
+        }
+        return best;
+      },
+      null
+    );
+  }, [dataByDay]);
+
+  // Chronotype & Golden Hours Calculation
+  const chronotypeData = useMemo(() => {
+    let morningSecs = 0;
+    let afternoonSecs = 0;
+    let eveningSecs = 0;
+    const hourlyTotals = new Array(24).fill(0);
+
+    heatmapData.forEach((h) => {
+      const hHour = h.hour;
+      hourlyTotals[hHour] += h.total_duration;
+      if (hHour >= 6 && hHour < 12) {
+        morningSecs += h.total_duration;
+      } else if (hHour >= 12 && hHour < 18) {
+        afternoonSecs += h.total_duration;
+      } else {
+        eveningSecs += h.total_duration;
+      }
+    });
+
+    const totalTracked = morningSecs + afternoonSecs + eveningSecs;
+
+    let bestWindowStart = 9;
+    let bestWindowSecs = 0;
+    for (let i = 0; i <= 21; i++) {
+      const windowSum = hourlyTotals[i] + hourlyTotals[i + 1] + hourlyTotals[i + 2];
+      if (windowSum > bestWindowSecs) {
+        bestWindowSecs = windowSum;
+        bestWindowStart = i;
+      }
+    }
+
+    const windowEnd = (bestWindowStart + 3) % 24;
+    const formatHour = (hr: number) => {
+      const h12 = hr % 12 === 0 ? 12 : hr % 12;
+      const ampm = hr < 12 ? "AM" : "PM";
+      return `${h12}:00 ${ampm}`;
+    };
+
+    const windowPct = totalTracked > 0 ? Math.round((bestWindowSecs / totalTracked) * 100) : 0;
+    const morningPct = totalTracked > 0 ? Math.round((morningSecs / totalTracked) * 100) : 0;
+    const afternoonPct = totalTracked > 0 ? Math.round((afternoonSecs / totalTracked) * 100) : 0;
+    const eveningPct = totalTracked > 0 ? Math.max(0, 100 - morningPct - afternoonPct) : 0;
+
+    let chronotypeInsight = "Balanced focus across the day.";
+    if (morningPct >= 50) {
+      chronotypeInsight = "Most of your focused work happens before noon.";
+    } else if (afternoonPct >= 50) {
+      chronotypeInsight = "Your strongest focus hours are in the afternoon.";
+    } else if (eveningPct >= 40) {
+      chronotypeInsight = "You do most of your deep work in the evening and night.";
+    } else {
+      chronotypeInsight = "Your focus is spread steadily between morning and afternoon.";
+    }
+
+    return {
+      morningSecs,
+      afternoonSecs,
+      eveningSecs,
+      morningPct,
+      afternoonPct,
+      eveningPct,
+      goldenWindow: `${formatHour(bestWindowStart)} – ${formatHour(windowEnd)}`,
+      windowPct,
+      chronotypeInsight,
+      totalTracked,
+    };
+  }, [heatmapData]);
+
   // Heatmap processing
   // Days of week index 0 (Sunday) to 6 (Saturday)
   const heatmapGrid = Array.from({ length: 7 }, (_, dIndex) => {
@@ -117,16 +200,26 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
       
       {/* 7-Column Stack Grid */}
       <div className="glass rounded-3xl p-6 border border-[var(--border-color)] bg-[var(--card-bg)] text-left relative">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div>
-            <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Weekly Focus Distribution</h3>
+            <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Time by Category</h3>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Shows absolute focus duration stacked by app categories.
+              Total tracked time per day grouped by category.
             </p>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] bg-[var(--bg-color)]/50 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)]">
-            <Clock className="w-3.5 h-3.5 text-violet-400" />
-            <span>Total: {formatDuration(summaryData.reduce((sum, s) => sum + s.total_duration, 0))}</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {masterpieceEntry && (
+              <div className="flex items-center gap-1.5 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 rounded-xl shadow-xs font-semibold">
+                <span>👑</span>
+                <span>
+                  Best Day: {dayNamesShort[parseLocalDate(masterpieceEntry.dateStr).getDay()]} ({formatDuration(masterpieceEntry.duration)})
+                </span>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] bg-[var(--bg-color)]/50 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)]">
+              <Clock className="w-3.5 h-3.5 text-violet-400" />
+              <span>Total: {formatDuration(summaryData.reduce((sum, s) => sum + s.total_duration, 0))}</span>
+            </div>
           </div>
         </div>
 
@@ -168,7 +261,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
       <div className="h-64 flex items-end justify-between gap-4 mt-4 px-2 select-none">
         {daysOfWeek.map((dateStr) => {
           const dayData = dataByDay[dateStr];
-            const dateObj = new Date(dateStr);
+            const dateObj = parseLocalDate(dateStr);
             const dayLabel = dayNamesShort[dateObj.getDay()];
             const dayNum = dateObj.getDate();
             const colHeightPct = (dayData.totalDuration / maxDailyDuration) * 100;
@@ -180,6 +273,13 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
                 onClick={() => onSelectDate?.(dateStr)}
                 title={`Click to view ${dayLabel}'s detailed timeline`}
               >
+                {/* Masterpiece Day Crown */}
+                {dateStr === masterpieceEntry?.dateStr && (
+                  <div className="mb-1 flex items-center justify-center animate-bounce">
+                    <span className="text-xs" title={`👑 Best Day (${formatDuration(masterpieceEntry.duration)})`}>👑</span>
+                  </div>
+                )}
+
                 {/* Column wrapper */}
                 <div className="w-full relative bg-[var(--bg-color)]/20 dark:bg-zinc-800/10 rounded-xl border border-[var(--border-color)] group-hover:border-violet-500/50 transition-all flex flex-col justify-end overflow-hidden" style={{ height: "80%" }}>
                   
@@ -209,7 +309,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
                           onMouseEnter={(e) => {
                             const rect = e.currentTarget.getBoundingClientRect();
                             setHoveredStack({
-                              day: new Date(dateStr).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }),
+                              day: parseLocalDate(dateStr).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }),
                               app: app.name,
                               duration: app.duration,
                               category: app.category,
@@ -256,86 +356,140 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
         )}
       </div>
 
-      {/* Focus Heatmap (Days x Hours) */}
-      <div className="glass rounded-3xl p-6 border border-[var(--border-color)] bg-[var(--card-bg)] text-left relative">
-        <div className="flex items-center justify-between mb-4">
+      {/* Chronotype & Golden Focus Arc */}
+      <div className="glass rounded-3xl p-6 border border-[var(--border-color)] bg-[var(--card-bg)] text-left relative space-y-5">
+        <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Peak Focus Heatmap</h3>
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-violet-400" />
+              <h3 className="text-sm font-bold tracking-wider text-[var(--text-muted)] uppercase">Peak Focus Hours</h3>
+            </div>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Identifies daily peak focus hours throughout the week (00:00 - 23:00).
+              When you were most focused over the last 7 days.
             </p>
           </div>
-        </div>
-
-        {/* Heatmap Grid Wrapper */}
-        <div className="overflow-x-auto pb-2">
-          <div className="min-w-[700px] flex flex-col gap-1.5 select-none py-2 px-1">
-            {/* Hours Header */}
-            <div className="flex items-center mb-1">
-              <div className="w-12 shrink-0" />
-              <div className="flex-1 flex justify-between text-[10px] text-[var(--text-muted)] font-semibold font-mono px-1">
-                <span>00</span>
-                <span>03</span>
-                <span>06</span>
-                <span>09</span>
-                <span>12</span>
-                <span>15</span>
-                <span>18</span>
-                <span>21</span>
-                <span>23</span>
-              </div>
+          <div className="flex items-center gap-2">
+            <div className="px-3 py-1 rounded-xl bg-violet-600/15 border border-violet-500/30 text-violet-700 dark:text-violet-300 font-semibold text-xs shadow-xs">
+              ⚡ Peak Window: <span className="text-violet-900 dark:text-white font-bold">{chronotypeData.goldenWindow}</span> ({chronotypeData.windowPct}%)
             </div>
-
-            {/* Days Rows */}
-            {dayNamesShort.map((dayName, dayIdx) => (
-              <div key={dayName} className="flex items-center h-6">
-                {/* Day label */}
-                <span className="w-12 text-xs font-bold text-[var(--text-muted)] shrink-0 text-left">
-                  {dayName}
-                </span>
-
-                {/* Hour block cells */}
-                <div className="flex-1 flex gap-1 h-full">
-                  {heatmapGrid[dayIdx].map((duration, hour) => {
-                    const intensity = duration > 0 ? 0.15 + (duration / maxHeatmapHourSecs) * 0.85 : 0;
-                    
-                    return (
-                      <div
-                        key={hour}
-                        className="flex-1 rounded-sm border border-[var(--border-color)]/25 dark:border-white/5 transition-all hover:scale-110 cursor-pointer"
-                        style={{
-                          backgroundColor: duration > 0 ? `rgba(139, 92, 246, ${intensity})` : "transparent",
-                          boxShadow: duration > 0 ? `0 0 4px rgba(139, 92, 246, ${intensity * 0.25})` : "none",
-                        }}
-                        onMouseEnter={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setHoveredHeatCell({
-                            dayName: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dayIdx],
-                            hour,
-                            duration,
-                            x: rect.left + rect.width / 2,
-                            y: rect.top - 10,
-                          });
-                        }}
-                        onMouseLeave={() => setHoveredHeatCell(null)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+            <button
+              onClick={() => setShowDetailedHeatmap(!showDetailedHeatmap)}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] rounded-xl border border-[var(--border-color)] hover:bg-zinc-500/10 transition-colors cursor-pointer"
+              title="Toggle 24-hour breakdown"
+            >
+              <span>{showDetailedHeatmap ? "Hide Grid" : "24-Hour Grid"}</span>
+              {showDetailedHeatmap ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
           </div>
         </div>
 
-        {/* Heatmap Tooltip — Portalled to document.body to break out of CSS transform/filter containing blocks */}
+        {/* 3-Band Energy Flow Spectrum Bar */}
+        <div className="space-y-2">
+          <div className="h-4 w-full rounded-full overflow-hidden flex bg-[var(--bg-color)]/60 border border-[var(--border-color)] shadow-inner">
+            <div
+              style={{ width: `${chronotypeData.morningPct}%` }}
+              className="h-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all duration-500 relative group cursor-pointer"
+              title={`Morning (6am-12pm): ${chronotypeData.morningPct}% (${formatDuration(chronotypeData.morningSecs)})`}
+            />
+            <div
+              style={{ width: `${chronotypeData.afternoonPct}%` }}
+              className="h-full bg-gradient-to-r from-violet-600 to-indigo-500 transition-all duration-500 relative group cursor-pointer"
+              title={`Afternoon (12pm-6pm): ${chronotypeData.afternoonPct}% (${formatDuration(chronotypeData.afternoonSecs)})`}
+            />
+            <div
+              style={{ width: `${chronotypeData.eveningPct}%` }}
+              className="h-full bg-gradient-to-r from-sky-600 to-blue-500 transition-all duration-500 relative group cursor-pointer"
+              title={`Evening & Night (6pm-6am): ${chronotypeData.eveningPct}% (${formatDuration(chronotypeData.eveningSecs)})`}
+            />
+          </div>
+
+          {/* Spectrum Legend */}
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-1 px-1 flex-wrap gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sun className="w-3.5 h-3.5 text-amber-400" />
+              <span className="font-medium text-[var(--text-color)]">Morning (6am–12pm):</span>
+              <span className="font-mono font-bold text-amber-400">{chronotypeData.morningPct}%</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+              <span className="font-medium text-[var(--text-color)]">Afternoon (12pm–6pm):</span>
+              <span className="font-mono font-bold text-violet-400">{chronotypeData.afternoonPct}%</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Moon className="w-3.5 h-3.5 text-sky-400" />
+              <span className="font-medium text-[var(--text-color)]">Evening & Night (6pm–6am):</span>
+              <span className="font-mono font-bold text-sky-400">{chronotypeData.eveningPct}%</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Biographer's Chronotype Observation */}
+        <div className="p-3.5 rounded-2xl bg-[var(--bg-color)]/40 border border-[var(--border-color)] text-xs text-[var(--text-color)] leading-relaxed italic font-medium flex items-center gap-2.5">
+          <span className="text-violet-400 font-bold not-italic font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 shrink-0">
+            Insight
+          </span>
+          <span>"{chronotypeData.chronotypeInsight}"</span>
+        </div>
+
+        {/* Optional Collapsible 24-Hour Matrix */}
+        {showDetailedHeatmap && (
+          <div className="pt-4 border-t border-[var(--border-color)] animate-in fade-in duration-200">
+            <h4 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider mb-2">24-Hour Grid</h4>
+            <div className="overflow-x-auto pb-2">
+              <div className="min-w-[700px] flex flex-col gap-1.5 select-none py-2 px-1">
+                {/* Hours Header */}
+                <div className="flex items-center mb-1">
+                  <div className="w-12 shrink-0" />
+                  <div className="flex-1 flex justify-between text-[10px] text-[var(--text-muted)] font-semibold font-mono px-1">
+                    <span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>23</span>
+                  </div>
+                </div>
+
+                {/* Days Rows */}
+                {dayNamesShort.map((dayName, dayIdx) => (
+                  <div key={dayName} className="flex items-center h-6">
+                    <span className="w-12 text-xs font-bold text-[var(--text-muted)] shrink-0 text-left">{dayName}</span>
+                    <div className="flex-1 flex gap-1 h-full">
+                      {heatmapGrid[dayIdx].map((duration, hour) => {
+                        const intensity = duration > 0 ? 0.15 + (duration / maxHeatmapHourSecs) * 0.85 : 0;
+                        return (
+                          <div
+                            key={hour}
+                            className="flex-1 rounded-sm border border-[var(--border-color)]/25 dark:border-white/5 transition-all hover:scale-110 cursor-pointer"
+                            style={{
+                              backgroundColor: duration > 0 ? `rgba(139, 92, 246, ${intensity})` : "transparent",
+                              boxShadow: duration > 0 ? `0 0 4px rgba(139, 92, 246, ${intensity * 0.25})` : "none",
+                            }}
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredHeatCell({
+                                dayName: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dayIdx],
+                                hour,
+                                duration,
+                                x: rect.left + rect.width / 2,
+                                y: rect.top - 10,
+                              });
+                            }}
+                            onMouseLeave={() => setHoveredHeatCell(null)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Heatmap Tooltip */}
         {hoveredHeatCell && createPortal(
           <div
             className="fixed z-[99999] glass rounded-xl p-3 shadow-xl border border-[var(--border-color)] text-xs pointer-events-none transition-all duration-75 flex flex-col gap-0.5 select-none transform -translate-x-1/2 -translate-y-full"
             style={{ left: hoveredHeatCell.x, top: hoveredHeatCell.y }}
           >
-            <div className="font-bold text-[var(--text-color)]">{hoveredHeatCell.dayName}</div>
-            <div className="text-[var(--text-color)] font-medium mt-1 font-mono">
-              Hour: {String(hoveredHeatCell.hour).padStart(2, "0")}:00 - {String(hoveredHeatCell.hour).padStart(2, "0")}:59
+            <div className="font-bold text-[var(--text-color)]">
+              {hoveredHeatCell.dayName} at {String(hoveredHeatCell.hour).padStart(2, "0")}:00
             </div>
             <div className="text-[var(--text-muted)] font-mono mt-0.5">
               Active Focus: {formatDuration(hoveredHeatCell.duration)}

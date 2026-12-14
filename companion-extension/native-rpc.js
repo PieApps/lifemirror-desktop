@@ -92,7 +92,7 @@ export function getNativePort(force = false) {
         chrome.storage.local.set({ desktop_connected: true }).catch(() => {});
         isDesktopTrackingActive = Boolean(msg.tracking_active);
         if (!isDesktopTrackingActive) {
-          chrome.action.setBadgeText({ text: "PAUSE" });
+          chrome.action.setBadgeText({ text: "OFF" });
           chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
         } else {
           chrome.action.setBadgeText({ text: "" });
@@ -135,7 +135,7 @@ export function getNativePort(force = false) {
           chrome.storage.local.set({ desktop_connected: true }).catch(() => {});
           isDesktopTrackingActive = res.tracking_active;
           if (!isDesktopTrackingActive) {
-            chrome.action.setBadgeText({ text: "PAUSE" });
+            chrome.action.setBadgeText({ text: "OFF" });
             chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
           } else {
             chrome.action.setBadgeText({ text: "" });
@@ -221,7 +221,7 @@ export async function reconnectNative() {
       lastVaultError = null;
       chrome.storage.local.set({ desktop_connected: true }).catch(() => {});
       if (!isDesktopTrackingActive) {
-        chrome.action.setBadgeText({ text: "PAUSE" });
+        chrome.action.setBadgeText({ text: "OFF" });
         chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
       } else {
         chrome.action.setBadgeText({ text: "" });

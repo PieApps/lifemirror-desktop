@@ -7,6 +7,18 @@ use crate::db::DbState;
 
 pub const DEFAULT_VAULT_SETTING_KEY: &str = "vault_directory";
 
+/// Converts an RFC3339 timestamp to local `YYYYMMDD` so vault filenames match local calendar days.
+pub fn local_date_compact(ts: &str) -> String {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+        return dt.with_timezone(&chrono::Local).format("%Y%m%d").to_string();
+    }
+    ts.split('T')
+        .next()
+        .or_else(|| ts.split(' ').next())
+        .unwrap_or("session")
+        .replace('-', "")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultFileItem {
     pub name: String,
@@ -33,6 +45,8 @@ pub struct SessionMarkdownPayload {
     pub activities: Vec<ActivitySummary>,
     pub sub_events: Vec<SubEventSummary>,
     pub ai_summary: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +55,8 @@ pub struct ActivitySummary {
     pub app_name: String,
     pub duration: i64,
     pub url: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,11 +161,14 @@ pub fn sync_projects_to_vault(db: &DbState, vault_path: &Path) -> Result<usize, 
 
     let mut count = 0;
     let mut synced_slugs = Vec::new();
+    let mut used_slugs = std::collections::HashSet::new();
     for proj in rows.flatten() {
         let (id, name, description, created_at) = proj;
-        let clean_name = name.trim().to_lowercase().replace(' ', "-");
-        if clean_name.is_empty() {
-            continue;
+        let base_slug = sanitize_project_slug(&name);
+        let mut clean_name = base_slug.clone();
+        if !used_slugs.insert(clean_name.clone()) {
+            clean_name = format!("{base_slug}-{id}");
+            used_slugs.insert(clean_name.clone());
         }
 
         let linked_count: i64 = conn
@@ -164,9 +183,11 @@ pub fn sync_projects_to_vault(db: &DbState, vault_path: &Path) -> Result<usize, 
         if !file_path.exists() {
             let desc_str = description.unwrap_or_else(|| "Active development project tracked by LifeMirror.".to_string());
             let created_str = created_at.unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+            let esc_title = escape_yaml_string(&name);
+            let esc_created = escape_yaml_string(&created_str);
 
             let content = format!(
-                "---\ntitle: \"{name}\"\ntype: project\nstatus: active\nlinked_sessions: {linked_count}\ncreated: \"{created_str}\"\n---\n\n# Project: {name}\n\n## 📌 Overview\n{desc_str}\n\n## 🕒 Activity Stats\n- **Linked Sessions**: {linked_count} sessions recorded across editors and tools.\n\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
+                "---\ntitle: \"{esc_title}\"\ntype: project\nstatus: active\nlinked_sessions: {linked_count}\ncreated: \"{esc_created}\"\n---\n\n# Project: {name}\n\n## 📌 Overview\n{desc_str}\n\n## 🕒 Activity Stats\n- **Linked Sessions**: {linked_count} sessions recorded across editors and tools.\n\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
             );
 
             let _ = std::fs::write(&file_path, content);
@@ -230,7 +251,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
 
     for item in rows.flatten() {
         let (id, title, summary, timestamp) = item;
-        let date_part = timestamp.split('T').next().or_else(|| timestamp.split(' ').next()).unwrap_or("session").replace('-', "");
+        let date_part = local_date_compact(&timestamp);
         let clean_slug = title.to_lowercase()
             .replace(|c: char| !c.is_alphanumeric(), "-")
             .trim_matches('-')
@@ -279,8 +300,10 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
                 format!("\n## ⏱️ Activity Breakdown\n{acts_md}")
             };
 
+            let esc_title = escape_yaml_string(&title);
+            let esc_ts = escape_yaml_string(&timestamp);
             let content = format!(
-                "---\ntitle: \"{title}\"\ntype: session\nsession_id: {id}\ndate: \"{date_part}\"\ntimestamp: \"{timestamp}\"\n---\n\n# Session: {title}\n\n## 🧠 Reflection & Synthesis\n{sum_text}\n{acts_section}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
+                "---\ntitle: \"{esc_title}\"\ntype: session\nsession_id: {id}\ndate: \"{date_part}\"\ntimestamp: \"{esc_ts}\"\n---\n\n# Session: {title}\n\n## 🧠 Reflection & Synthesis\n{sum_text}\n{acts_section}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
             );
             let _ = std::fs::write(&file_path, content);
             count += 1;
@@ -305,7 +328,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
             }) {
                 for item in raw_rows.flatten() {
                     let (id, app, title, dur, start, url) = item;
-                    let date_part = start.split('T').next().or_else(|| start.split(' ').next()).unwrap_or("session").replace('-', "");
+                    let date_part = local_date_compact(&start);
                     let clean_slug = app.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "-");
                     let filename = format!("{date_part}_act_{id}_{clean_slug}.md");
                     let file_path = sessions_dir.join(&filename);
@@ -313,8 +336,10 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
                     if !file_path.exists() {
                         let mins = (dur / 60).max(1);
                         let url_md = url.map(|u| format!("\n- URL: [{u}]({u})")).unwrap_or_default();
+                        let esc_title = escape_yaml_string(&format!("{app}: {title}"));
+                        let esc_start = escape_yaml_string(&start);
                         let content = format!(
-                            "---\ntitle: \"{app}: {title}\"\ntype: session\nactivity_id: {id}\ndate: \"{date_part}\"\ntimestamp: \"{start}\"\nduration: \"{mins}m\"\n---\n\n# Session: {app} — {title}\n\n## ⏱️ Activity Breakdown\n- **Application**: {app}\n- **Duration**: {mins} minutes\n- **Window**: {title}{url_md}\n\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
+                            "---\ntitle: \"{esc_title}\"\ntype: session\nactivity_id: {id}\ndate: \"{date_part}\"\ntimestamp: \"{esc_start}\"\nduration: \"{mins}m\"\n---\n\n# Session: {app} — {title}\n\n## ⏱️ Activity Breakdown\n- **Application**: {app}\n- **Duration**: {mins} minutes\n- **Window**: {title}{url_md}\n\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
                         );
                         let _ = std::fs::write(&file_path, content);
                         count += 1;
@@ -349,28 +374,171 @@ fn sanitize_relative_path(rel_path: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-/// Resolves a relative path safely within the vault root, preventing traversal and symlink escapes.
-fn resolve_safe_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
-    let safe_rel = sanitize_relative_path(rel_path)?;
-    let target = vault_root.join(&safe_rel);
+/// Escapes backslashes, double quotes, and line breaks for YAML double-quoted scalar values.
+fn escape_yaml_string(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ")
+}
 
-    // If target exists, verify canonical path stays inside canonical vault root
-    if target.exists() {
-        if let (Ok(can_target), Ok(can_root)) = (target.canonicalize(), vault_root.canonicalize()) {
+/// Sanitizes a project name into a filesystem-safe slug while preserving non-ASCII letters,
+/// avoiding Windows reserved names, capping length, and falling back to a stable hash if empty.
+pub fn sanitize_project_slug(name: &str) -> String {
+    let raw: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = raw.trim_matches('-');
+    let mut slug: String = trimmed.chars().take(80).collect();
+    slug = slug.trim_matches('-').to_string();
+
+    if slug.is_empty() {
+        // Deterministic 32-bit FNV-1a hash so empty/punctuation-only names remain valid & consistent
+        let mut hash: u32 = 0x811c9dc5;
+        for b in name.as_bytes() {
+            hash ^= *b as u32;
+            hash = hash.wrapping_mul(0x01000193);
+        }
+        return format!("project-{hash:08x}");
+    }
+
+    let upper = slug.to_ascii_uppercase();
+    let is_win_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_win_reserved {
+        slug = format!("proj-{slug}");
+    }
+    slug
+}
+
+/// Resolves a relative path safely within the vault root, preventing traversal and symlink escapes.
+/// Rejects broken symlinks (`symlink_metadata`) and any symlinked ancestor escaping `vault_root`.
+fn ensure_safe_vault_target(
+    vault_root: &Path,
+    rel_path: &str,
+    create_parents: bool,
+) -> Result<PathBuf, String> {
+    let safe_rel = sanitize_relative_path(rel_path)?;
+    let can_root = vault_root
+        .canonicalize()
+        .map_err(|e| format!("Vault root is not accessible: {e}"))?;
+
+    let components: Vec<_> = safe_rel.components().collect();
+    let (parent_comps, leaf_comp) = components.split_at(components.len() - 1);
+
+    let mut cur = can_root.clone();
+    for comp in parent_comps {
+        cur.push(comp.as_os_str());
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("Symlink traversal outside vault sandbox detected".to_string());
+                }
+                let can_cur = cur
+                    .canonicalize()
+                    .map_err(|e| format!("Failed to verify vault directory: {e}"))?;
+                if !can_cur.starts_with(&can_root) {
+                    return Err("Symlink traversal outside vault sandbox detected".to_string());
+                }
+                cur = can_cur;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if create_parents {
+                    match std::fs::create_dir(&cur) {
+                        Ok(()) => {}
+                        Err(ce) if ce.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(ce) => return Err(format!("Failed to create vault directory: {ce}")),
+                    }
+                    let meta = std::fs::symlink_metadata(&cur)
+                        .map_err(|me| format!("Failed to verify created directory: {me}"))?;
+                    if meta.file_type().is_symlink() {
+                        return Err("Symlink traversal outside vault sandbox detected".to_string());
+                    }
+                    let can_cur = cur
+                        .canonicalize()
+                        .map_err(|ce| format!("Failed to verify created directory: {ce}"))?;
+                    if !can_cur.starts_with(&can_root) {
+                        return Err("Symlink traversal outside vault sandbox detected".to_string());
+                    }
+                    cur = can_cur;
+                }
+            }
+            Err(e) => return Err(format!("Failed to inspect vault path: {e}")),
+        }
+    }
+
+    let target = cur.join(leaf_comp[0].as_os_str());
+    match std::fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("Symlink traversal outside vault sandbox detected".to_string());
+            }
+            let can_target = target
+                .canonicalize()
+                .map_err(|e| format!("Failed to canonicalize vault target: {e}"))?;
             if !can_target.starts_with(&can_root) {
                 return Err("Symlink traversal outside vault sandbox detected".to_string());
             }
+            Ok(can_target)
         }
-    } else if let Some(parent) = target.parent() {
-        if parent.exists() {
-            if let (Ok(can_parent), Ok(can_root)) = (parent.canonicalize(), vault_root.canonicalize()) {
-                if !can_parent.starts_with(&can_root) {
-                    return Err("Symlink traversal outside vault sandbox detected".to_string());
-                }
-            }
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(e) => Err(format!("Failed to inspect vault target: {e}")),
     }
-    Ok(target)
+}
+
+fn resolve_safe_vault_path(vault_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    ensure_safe_vault_target(vault_root, rel_path, false)
+}
+
+pub fn set_vault_directory_impl(db: &DbState, path: &str) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        let _ = db.set_setting(DEFAULT_VAULT_SETTING_KEY, "");
+        let def = get_default_vault_path();
+        let _ = ensure_vault_initialized(&def);
+        return Ok(def.to_string_lossy().to_string());
+    }
+
+    let p = PathBuf::from(trimmed);
+    if !p.is_absolute() {
+        return Err("Vault directory path must be an absolute path.".to_string());
+    }
+    ensure_vault_initialized(&p)?;
+    db.set_setting(DEFAULT_VAULT_SETTING_KEY, trimmed)
+        .map_err(|e| e.to_string())?;
+
+    Ok(p.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -382,70 +550,34 @@ pub fn get_vault_directory(db: State<'_, Arc<DbState>>) -> Result<String, String
 
 #[tauri::command]
 pub fn set_vault_directory(db: State<'_, Arc<DbState>>, path: String) -> Result<String, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        let _ = db.set_setting(DEFAULT_VAULT_SETTING_KEY, "");
-        let def = get_default_vault_path();
-        let _ = ensure_vault_initialized(&def);
-        return Ok(def.to_string_lossy().to_string());
-    }
-
-    let p = PathBuf::from(trimmed);
-    ensure_vault_initialized(&p)?;
-    db.set_setting(DEFAULT_VAULT_SETTING_KEY, trimmed)
-        .map_err(|e| e.to_string())?;
-
-    Ok(p.to_string_lossy().to_string())
+    set_vault_directory_impl(&db, &path)
 }
 
 #[tauri::command]
-pub fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String> {
-    let vault_path = resolve_vault_path(&db);
-    ensure_vault_initialized(&vault_path)?;
-    let p_count = sync_projects_to_vault(&db, &vault_path)?;
-    let s_count = sync_recent_sessions_to_vault(&db, &vault_path)?;
-    Ok(p_count + s_count)
+pub async fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String> {
+    let db_arc = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_path = resolve_vault_path(&db_arc);
+        ensure_vault_initialized(&vault_path)?;
+        let p_count = sync_projects_to_vault(&db_arc, &vault_path)?;
+        let s_count = sync_recent_sessions_to_vault(&db_arc, &vault_path)?;
+        Ok(p_count + s_count)
+    })
+    .await
+    .map_err(|e| format!("Vault sync task failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, String> {
-    let vault_path = resolve_vault_path(&db);
-    ensure_vault_initialized(&vault_path)?;
+pub async fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, String> {
+    let db_arc = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_path = resolve_vault_path(&db_arc);
+        ensure_vault_initialized(&vault_path)?;
 
-    // Automatically sync projects and sessions from database if not already on disk
-    let _ = sync_projects_to_vault(&db, &vault_path);
-    let _ = sync_recent_sessions_to_vault(&db, &vault_path);
+        let mut files = Vec::new();
 
-    let mut files = Vec::new();
-
-    // Check root files (index.md, log.md, etc.)
-    if let Ok(entries) = std::fs::read_dir(&vault_path) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
-                if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                    let meta = entry.metadata().ok();
-                    let updated_at = meta.as_ref().and_then(|m| m.modified().ok())
-                        .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string())
-                        .unwrap_or_default();
-                    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-
-                    files.push(VaultFileItem {
-                        name: file_name.to_string(),
-                        relative_path: file_name.to_string(),
-                        category: "root".to_string(),
-                        updated_at,
-                        size,
-                    });
-                }
-            }
-        }
-    }
-
-    // Check categories: projects, topics, sessions, periodic
-    for category in &["projects", "topics", "sessions", "periodic"] {
-        let cat_dir = vault_path.join(category);
-        if let Ok(entries) = std::fs::read_dir(&cat_dir) {
+        // Check root files (index.md, log.md, etc.)
+        if let Ok(entries) = std::fs::read_dir(&vault_path) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
@@ -458,8 +590,8 @@ pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, S
 
                         files.push(VaultFileItem {
                             name: file_name.to_string(),
-                            relative_path: format!("{category}/{file_name}"),
-                            category: category.to_string(),
+                            relative_path: file_name.to_string(),
+                            category: "root".to_string(),
                             updated_at,
                             size,
                         });
@@ -467,23 +599,52 @@ pub fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, S
                 }
             }
         }
-    }
 
-    // Sort: root files first, then newest updated
-    files.sort_by(|a, b| {
-        if a.category == "root" && b.category != "root" {
-            std::cmp::Ordering::Less
-        } else if a.category != "root" && b.category == "root" {
-            std::cmp::Ordering::Greater
-        } else {
-            b.updated_at.cmp(&a.updated_at)
+        // Check categories: projects, topics, sessions, periodic
+        for category in &["projects", "topics", "sessions", "periodic"] {
+            let cat_dir = vault_path.join(category);
+            if let Ok(entries) = std::fs::read_dir(&cat_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
+                        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+                            let meta = entry.metadata().ok();
+                            let updated_at = meta.as_ref().and_then(|m| m.modified().ok())
+                                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string())
+                                .unwrap_or_default();
+                            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+                            files.push(VaultFileItem {
+                                name: file_name.to_string(),
+                                relative_path: format!("{category}/{file_name}"),
+                                category: category.to_string(),
+                                updated_at,
+                                size,
+                            });
+                        }
+                    }
+                }
+            }
         }
-    });
 
-    Ok(VaultStructure {
-        vault_path: vault_path.to_string_lossy().to_string(),
-        files,
+        // Sort: root files first, then newest updated
+        files.sort_by(|a, b| {
+            if a.category == "root" && b.category != "root" {
+                std::cmp::Ordering::Less
+            } else if a.category != "root" && b.category == "root" {
+                std::cmp::Ordering::Greater
+            } else {
+                b.updated_at.cmp(&a.updated_at)
+            }
+        });
+
+        Ok(VaultStructure {
+            vault_path: vault_path.to_string_lossy().to_string(),
+            files,
+        })
     })
+    .await
+    .map_err(|e| format!("Vault list task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -505,11 +666,7 @@ pub fn write_vault_file(
     content: String,
 ) -> Result<(), String> {
     let vault_path = resolve_vault_path(&db);
-    let full_path = resolve_safe_vault_path(&vault_path, &relative_path)?;
-
-    if let Some(parent) = full_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let full_path = ensure_safe_vault_target(&vault_path, &relative_path, true)?;
 
     std::fs::write(&full_path, content).map_err(|e| format!("Failed to write file: {e}"))
 }
@@ -534,23 +691,32 @@ pub fn compile_session_markdown(
 
     // 1. YAML Frontmatter
     md.push_str("---\n");
-    md.push_str(&format!("title: \"{}\"\n", payload.title.replace('"', "\\\"")));
+    md.push_str(&format!("title: \"{}\"\n", escape_yaml_string(&payload.title)));
     md.push_str(&format!("date: \"{date_str}\"\n"));
-    md.push_str(&format!("start_time: \"{}\"\n", payload.start_time));
+    md.push_str(&format!("start_time: \"{}\"\n", escape_yaml_string(&payload.start_time)));
     md.push_str(&format!("duration: \"{dur_formatted}\"\n"));
-    md.push_str(&format!("app: \"{}\"\n", payload.app_name));
-    md.push_str(&format!("category: \"{}\"\n", payload.category));
+    md.push_str(&format!("app: \"{}\"\n", escape_yaml_string(&payload.app_name)));
+    md.push_str(&format!("category: \"{}\"\n", escape_yaml_string(&payload.category)));
     md.push_str("type: session\n");
     md.push_str("---\n\n");
 
     // 2. Title & Overview
-    md.push_str(&format!("# Session: {}\n\n", payload.title));
+    md.push_str(&format!("# {}\n\n", payload.title));
     md.push_str(&format!("- **App / Context**: {}\n", payload.app_name));
     md.push_str(&format!("- **Duration**: {}\n", dur_formatted));
     md.push_str(&format!("- **Category**: {}\n", payload.category));
     md.push_str(&format!("- **Started**: {}\n\n", payload.start_time));
 
-    // 3. AI Reflection / Summary
+    // 3. User Reflection Notes (if recorded)
+    if let Some(user_notes) = &payload.notes {
+        if !user_notes.trim().is_empty() {
+            md.push_str("## 💭 Personal Reflections\n\n");
+            md.push_str(user_notes.trim());
+            md.push_str("\n\n");
+        }
+    }
+
+    // 4. AI Reflection / Summary
     md.push_str("## 🧠 Reflection & Synthesis\n\n");
     if let Some(summary) = &payload.ai_summary {
         if !summary.trim().is_empty() {
@@ -563,8 +729,8 @@ pub fn compile_session_markdown(
         md.push_str("*No AI reflection recorded yet for this session. Use the \"Enrich with AI\" button to synthesize key takeaways.*\n\n");
     }
 
-    // 4. Chronological Breakdown
-    md.push_str("## ⏱️ Activity Breakdown\n\n");
+    // 5. Chronological Breakdown
+    md.push_str("## ⏱️ Timeline Journey\n\n");
     if payload.activities.is_empty() && payload.sub_events.is_empty() {
         md.push_str("*Single continuous session block.*\n\n");
     } else {
@@ -575,10 +741,17 @@ pub fn compile_session_markdown(
                 if let Some(url) = &act.url {
                     if !url.is_empty() {
                         md.push_str(&format!("- **{}** ({}): [{}]({})\n", act.app_name, d_str, act.title, url));
-                        continue;
+                    } else {
+                        md.push_str(&format!("- **{}** ({}): {}\n", act.app_name, d_str, act.title));
+                    }
+                } else {
+                    md.push_str(&format!("- **{}** ({}): {}\n", act.app_name, d_str, act.title));
+                }
+                if let Some(n) = &act.notes {
+                    if !n.trim().is_empty() {
+                        md.push_str(&format!("  > 💭 *Reflection: \"{}\"*\n", n.trim()));
                     }
                 }
-                md.push_str(&format!("- **{}** ({}): {}\n", act.app_name, d_str, act.title));
             }
             md.push_str("\n");
         }
@@ -630,11 +803,7 @@ pub fn save_session_to_vault(
     };
 
     let safe_rel = sanitize_relative_path(&clean_name)?;
-    let full_path = resolve_safe_vault_path(&vault_path, &clean_name)?;
-
-    if let Some(parent) = full_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let full_path = ensure_safe_vault_target(&vault_path, &clean_name, true)?;
 
     std::fs::write(&full_path, &content).map_err(|e| format!("Failed to save session note: {e}"))?;
 
@@ -659,15 +828,15 @@ pub async fn enrich_session_note(
     session_title: String,
     activities_summary: String,
 ) -> Result<String, String> {
-    use crate::inference::get_inference_provider;
+    use crate::inference::{get_inference_provider, InferenceOrigin};
     let provider = get_inference_provider(state.inner().clone());
     let prompt = format!(
-        "You are an expert engineering productivity synthesist. Analyze this work session: '{}'.\n\
-        Activities breakdown:\n{}\n\n\
-        Write a concise, 2-3 sentence technical synthesis of what was accomplished, what topics were researched, and any key takeaways. Be direct, factual, and insightful. Do not include conversational filler.",
+        "You are an observant biographer of human focus and craft. Analyze this chapter of work: '{}'.\n\
+        Timeline Journey:\n{}\n\n\
+        Write a concise, 2-3 sentence reflection that captures the true essence of what was created, the depth of focus, and the intellectual ground covered. Speak with dignity, warmth, and literary clarity. Do not write a robotic changelog, bullet points, or corporate filler.",
         session_title, activities_summary
     );
-    provider.prompt(&prompt).await.map_err(|e| e.to_string())
+    provider.prompt(&prompt, InferenceOrigin::Explicit).await.map_err(|e| e.to_string())
 }
 
 /// Format duration seconds into a human-friendly short string like "5h 24m" or "45m".
@@ -804,10 +973,10 @@ pub fn matches_period_range(file_stem: &str, start_date: &str, end_date: &str) -
     false
 }
 
-/// Helper to extract human-readable session labels from session note files.
+/// Helper to extract human-readable, deduplicated session labels from session note files.
 pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(String, String)> {
     let sessions_dir = vault_path.join("sessions");
-    let mut sessions = Vec::new();
+    let mut candidates: Vec<(String, String, i64, u8, i64)> = Vec::new(); // (stem, label, dur_secs, priority, ts_secs)
 
     if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
         for entry in entries.flatten() {
@@ -815,9 +984,16 @@ pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(Strin
             if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                     if matches_period_range(stem, date_str, date_str) {
-                        let (label, dur_secs) = parse_session_file_label(&path, stem);
+                        let (label, dur_secs, ts_secs) = parse_session_file_label(&path, stem);
                         if dur_secs >= 120 || dur_secs == 0 {
-                            sessions.push((stem.to_string(), label));
+                            let priority = if stem.contains("_act_") {
+                                1
+                            } else if stem.contains("_session_") {
+                                2
+                            } else {
+                                3
+                            };
+                            candidates.push((stem.to_string(), label, dur_secs, priority, ts_secs));
                         }
                     }
                 }
@@ -825,15 +1001,50 @@ pub fn get_curated_day_sessions(vault_path: &Path, date_str: &str) -> Vec<(Strin
         }
     }
 
-    sessions.sort_by(|a, b| a.0.cmp(&b.0));
-    sessions
+    // Sort highest priority first so richer flow/AI notes win over raw _act_ stubs
+    candidates.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+
+    let mut kept: Vec<(String, String, i64, i64)> = Vec::new(); // (stem, label, dur_secs, ts_secs)
+    for (stem, label, dur_secs, _prio, ts_secs) in candidates {
+        let norm_label = label
+            .split(" – ")
+            .nth(1)
+            .unwrap_or(&label)
+            .split(" (")
+            .next()
+            .unwrap_or(&label)
+            .trim()
+            .to_lowercase();
+        let is_dup = kept.iter().any(|(_, k_label, k_dur, k_ts)| {
+            let k_norm = k_label
+                .split(" – ")
+                .nth(1)
+                .unwrap_or(k_label)
+                .split(" (")
+                .next()
+                .unwrap_or(k_label)
+                .trim()
+                .to_lowercase();
+            let same_title = !norm_label.is_empty() && norm_label == k_norm;
+            let same_window = ts_secs > 0 && *k_ts > 0 && (ts_secs - *k_ts).abs() <= 120;
+            (same_title && (same_window || dur_secs == *k_dur))
+                || (same_window && dur_secs > 0 && dur_secs == *k_dur)
+        });
+        if !is_dup {
+            kept.push((stem, label, dur_secs, ts_secs));
+        }
+    }
+
+    kept.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
+    kept.into_iter().map(|(stem, label, _, _)| (stem, label)).collect()
 }
 
-fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64) {
+fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64, i64) {
     let mut title = String::new();
     let mut time_str = String::new();
     let mut dur_str = String::new();
     let mut dur_secs: i64 = 0;
+    let mut ts_secs: i64 = 0;
 
     if let Ok(content) = std::fs::read_to_string(path) {
         for line in content.lines().take(20) {
@@ -843,6 +1054,7 @@ fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64) {
             } else if trimmed.starts_with("timestamp:") {
                 let raw_ts = trimmed.trim_start_matches("timestamp:").trim().trim_matches('"');
                 if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw_ts) {
+                    ts_secs = dt.timestamp();
                     time_str = dt.with_timezone(&chrono::Local).format("%I:%M %p").to_string();
                 } else if raw_ts.len() >= 16 {
                     time_str = raw_ts[11..16].to_string();
@@ -887,7 +1099,483 @@ fn parse_session_file_label(path: &Path, stem: &str) -> (String, i64) {
         String::new()
     };
 
-    (format!("{time_prefix}{title}{dur_suffix}"), dur_secs)
+    (format!("{time_prefix}{title}{dur_suffix}"), dur_secs, ts_secs)
+}
+
+/// Extracts existing lines under `## 💭 Personal Reflections` from a periodic markdown note so manual edits survive recompiles.
+fn extract_existing_personal_reflections(path: &Path) -> Vec<String> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut in_section = false;
+    let mut lines = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## ") {
+            if trimmed.contains("Personal Reflections") {
+                in_section = true;
+                continue;
+            } else if in_section {
+                break;
+            }
+        }
+        if in_section && !trimmed.is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    lines
+}
+
+/// Core implementation for periodic note compilation, testable without Tauri `State`.
+pub async fn compile_period_note_impl(
+    db: &Arc<DbState>,
+    period_type: &str,
+    date_key: &str,
+    skip_ai: Option<bool>,
+) -> Result<String, String> {
+    struct PeriodPrep {
+        vault_path: PathBuf,
+        start_date: String,
+        end_date: String,
+        period_title: String,
+        filename: String,
+        total_duration: i64,
+        dur_display: String,
+        sorted_apps: Vec<(String, i64)>,
+        sorted_projs: Vec<(String, i64)>,
+        breadcrumbs: String,
+        breakdown_section: String,
+        extra_fm_key: &'static str,
+        extra_fm_val: String,
+        deterministic_summary: String,
+        prompt: Option<String>,
+    }
+
+    let db_prep = db.clone();
+    let period_type_owned = period_type.to_string();
+    let date_key_owned = date_key.to_string();
+    let prep = tauri::async_runtime::spawn_blocking(move || -> Result<PeriodPrep, String> {
+        let vault_path = resolve_vault_path(&db_prep);
+        ensure_vault_initialized(&vault_path)?;
+
+        let periodic_dir = vault_path.join("periodic");
+        let _ = std::fs::create_dir_all(&periodic_dir);
+
+        let (start_date, end_date, period_title, filename) =
+            parse_period_bounds(&period_type_owned, &date_key_owned);
+
+        let (total_duration, app_breakdown, project_breakdown) = {
+            let conn = db_prep.conn.lock().map_err(|e| e.to_string())?;
+
+            let mut act_stmt = conn
+                .prepare(
+                    "SELECT app_name, window_title, duration, start_time, url 
+                     FROM activity_logs 
+                     WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2 
+                     ORDER BY start_time ASC",
+                )
+                .map_err(|e| e.to_string())?;
+
+            let rows = act_stmt
+                .query_map([&start_date, &end_date], |row| {
+                    let app: String = row.get(0)?;
+                    let title: String = row.get(1)?;
+                    let dur: i64 = row.get(2)?;
+                    let start: String = row.get(3)?;
+                    let url: Option<String> = row.get(4)?;
+                    Ok((app, title, dur, start, url))
+                })
+                .map_err(|e| e.to_string())?;
+
+            let mut total_dur: i64 = 0;
+            let mut app_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+            let mut deterministic_proj_map: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+
+            for item in rows.flatten() {
+                let (app, title, dur, _start, url) = item;
+                total_dur += dur;
+                *app_map.entry(app).or_insert(0) += dur;
+                if let Some(proj) = crate::db::extract_project_from_activity(&title, url.as_deref())
+                {
+                    *deterministic_proj_map.entry(proj).or_insert(0) += dur;
+                }
+            }
+
+            let mut proj_map: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            if let Ok(mut p_stmt) = conn.prepare(
+                "SELECT p.name, SUM(a.duration) 
+                 FROM projects p 
+                 JOIN node_projects np ON p.id = np.project_id 
+                 JOIN session_activities sa ON np.node_id = sa.node_id 
+                 JOIN activity_logs a ON sa.raw_id = a.id 
+                 WHERE sa.source = 'os' AND date(a.start_time, 'localtime') >= ?1 AND date(a.start_time, 'localtime') <= ?2 
+                 GROUP BY p.name",
+            ) {
+                if let Ok(p_rows) = p_stmt.query_map([&start_date, &end_date], |r| {
+                    let p_name: String = r.get(0)?;
+                    let p_dur: i64 = r.get(1)?;
+                    Ok((p_name, p_dur))
+                }) {
+                    for item in p_rows.flatten() {
+                        let (p_name, p_dur) = item;
+                        proj_map.insert(p_name, p_dur);
+                    }
+                }
+            }
+            if proj_map.is_empty() {
+                proj_map = deterministic_proj_map;
+            }
+
+            (total_dur, app_map, proj_map)
+        };
+
+        let dur_display = format_duration_short(total_duration);
+        let mut sorted_apps: Vec<(String, i64)> = app_breakdown.into_iter().collect();
+        sorted_apps.sort_by(|a, b| b.1.cmp(&a.1));
+
+        let mut sorted_projs: Vec<(String, i64)> = project_breakdown.into_iter().collect();
+        sorted_projs.sort_by(|a, b| b.1.cmp(&a.1));
+
+        let (breadcrumbs, breakdown_section, extra_fm_key, extra_fm_val) =
+            match period_type_owned.as_str() {
+                "month" => {
+                    let (year, month) = if start_date.len() >= 7 && start_date.contains('-') {
+                        let parts: Vec<&str> = start_date.split('-').collect();
+                        (
+                            parts[0].parse::<i32>().unwrap_or(2026),
+                            parts[1].parse::<u32>().unwrap_or(11),
+                        )
+                    } else {
+                        (2026, 11)
+                    };
+                    let weeks = get_weeks_for_month(year, month);
+                    let mut lines = Vec::new();
+                    if let Ok(conn) = db_prep.conn.lock() {
+                        for (w_file, w_label, w_start, w_end) in &weeks {
+                            let dur: i64 = conn
+                                .query_row(
+                                    "SELECT COALESCE(SUM(duration), 0) FROM activity_logs WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2",
+                                    rusqlite::params![w_start, w_end],
+                                    |r| r.get(0),
+                                )
+                                .unwrap_or(0);
+
+                            let top_proj: Option<String> = conn
+                                .query_row(
+                                    "SELECT p.name FROM projects p 
+                                     JOIN node_projects np ON p.id = np.project_id 
+                                     JOIN session_activities sa ON np.node_id = sa.node_id 
+                                     JOIN activity_logs a ON sa.raw_id = a.id 
+                                     WHERE sa.source = 'os' AND date(a.start_time, 'localtime') >= ?1 AND date(a.start_time, 'localtime') <= ?2 
+                                     GROUP BY p.name ORDER BY SUM(a.duration) DESC LIMIT 1",
+                                    rusqlite::params![w_start, w_end],
+                                    |r| r.get(0),
+                                )
+                                .ok();
+
+                            let time_str = format_duration_short(dur);
+                            let clean_proj = top_proj
+                                .as_ref()
+                                .map(|p| sanitize_project_slug(p))
+                                .unwrap_or_default();
+                            let proj_badge = top_proj
+                                .map(|p| format!(" • 🚀 [[projects/{clean_proj}|{p}]]"))
+                                .unwrap_or_default();
+                            lines.push(format!("- [[{w_file}|{w_label}]] — **{time_str}**{proj_badge}"));
+                        }
+                    }
+                    let weeks_count = weeks.len();
+                    let bc = "> [[index|🏠 Knowledge Vault Index]] > **Monthly Review**\n\n".to_string();
+                    let section = format!("## 📅 Weekly Reviews in this Month\n{}\n", lines.join("\n"));
+                    (bc, section, "weeks_count", weeks_count.to_string())
+                }
+                "week" => {
+                    let days = get_days_for_week(&start_date);
+                    let mut lines = Vec::new();
+                    let mut active_days_count = 0;
+                    if let Ok(conn) = db_prep.conn.lock() {
+                        for (d_str, d_pretty, d_file) in &days {
+                            let dur: i64 = conn
+                                .query_row(
+                                    "SELECT COALESCE(SUM(duration), 0) FROM activity_logs WHERE date(start_time, 'localtime') = ?1",
+                                    rusqlite::params![d_str],
+                                    |r| r.get(0),
+                                )
+                                .unwrap_or(0);
+
+                            let top_proj: Option<String> = conn
+                                .query_row(
+                                    "SELECT p.name FROM projects p 
+                                     JOIN node_projects np ON p.id = np.project_id 
+                                     JOIN session_activities sa ON np.node_id = sa.node_id 
+                                     JOIN activity_logs a ON sa.raw_id = a.id 
+                                     WHERE sa.source = 'os' AND date(a.start_time, 'localtime') = ?1 
+                                     GROUP BY p.name ORDER BY SUM(a.duration) DESC LIMIT 1",
+                                    rusqlite::params![d_str],
+                                    |r| r.get(0),
+                                )
+                                .ok();
+
+                            if dur > 0 {
+                                active_days_count += 1;
+                                let time_str = format_duration_short(dur);
+                                let clean_proj = top_proj
+                                    .as_ref()
+                                    .map(|p| sanitize_project_slug(p))
+                                    .unwrap_or_default();
+                                let proj_badge = top_proj
+                                    .map(|p| format!(" • 🚀 [[projects/{clean_proj}|{p}]]"))
+                                    .unwrap_or_default();
+                                lines.push(format!("- [[{d_file}|{d_pretty}]] — **{time_str}**{proj_badge}"));
+                            } else {
+                                lines.push(format!("- **{d_pretty}** — *(Offline / Rest)*"));
+                            }
+                        }
+                    }
+                    let parent_month = if start_date.len() >= 7 { &start_date[0..7] } else { "2026-11" };
+                    let bc = format!(
+                        "> [[index|🏠 Knowledge Vault]] > [[periodic/monthly_{parent_month}|🗓️ Month Review]] > **Week Review**\n\n"
+                    );
+                    let section = format!("## ☀️ Daily Reviews in this Week\n{}\n", lines.join("\n"));
+                    (bc, section, "active_days", active_days_count.to_string())
+                }
+                _ => {
+                    let sessions = get_curated_day_sessions(&vault_path, &start_date);
+                    let lines: Vec<String> = if sessions.is_empty() {
+                        vec!["- *(No major work sessions recorded today)*".to_string()]
+                    } else {
+                        sessions
+                            .iter()
+                            .map(|(stem, label)| format!("- [[sessions/{stem}|{label}]]"))
+                            .collect()
+                    };
+                    let sessions_count = sessions.len();
+
+                    let d = chrono::NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
+                        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+                    let iso_week = d.iso_week();
+                    let bc = format!(
+                        "> [[index|🏠 Knowledge Vault]] > [[periodic/weekly_{}-W{:02}|📅 Week {:02} Review]] > **Day Review**\n\n",
+                        iso_week.year(),
+                        iso_week.week(),
+                        iso_week.week()
+                    );
+                    let section = format!("## ⏱️ Major Work Sessions\n{}\n", lines.join("\n"));
+                    (bc, section, "sessions_count", sessions_count.to_string())
+                }
+            };
+
+        let top_apps_summary = sorted_apps
+            .iter()
+            .take(3)
+            .map(|(app, dur)| format!("{} ({})", app, format_duration_short(*dur)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let projects_summary = if sorted_projs.is_empty() {
+            "General tasks and tooling".to_string()
+        } else {
+            sorted_projs
+                .iter()
+                .take(3)
+                .map(|(p, dur)| format!("{} ({})", p, format_duration_short(*dur)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        let deterministic_summary = format!(
+            "Recorded {} of active work across {} from {} to {}.",
+            dur_display,
+            if top_apps_summary.is_empty() {
+                "applications"
+            } else {
+                &top_apps_summary
+            },
+            start_date,
+            end_date
+        );
+
+        let should_skip_ai = skip_ai.unwrap_or(false)
+            || db_prep.get_ai_provider_mode() == crate::db::AiProviderMode::Off;
+
+        let prompt = if should_skip_ai {
+            None
+        } else {
+            Some(format!(
+                "You are an executive productivity intelligence assistant. Summarize this work review: '{}' ({} to {}).\n\
+                Total active work time: {}.\n\
+                Top applications used: {}.\n\
+                Active projects: {}.\n\n\
+                Write a concise, high-impact 2-3 sentence executive review highlighting accomplishments, technical focus areas, and momentum. Do not use conversational filler.",
+                period_title,
+                start_date,
+                end_date,
+                dur_display,
+                if top_apps_summary.is_empty() {
+                    "None recorded"
+                } else {
+                    &top_apps_summary
+                },
+                projects_summary
+            ))
+        };
+
+        Ok(PeriodPrep {
+            vault_path,
+            start_date,
+            end_date,
+            period_title,
+            filename,
+            total_duration,
+            dur_display,
+            sorted_apps,
+            sorted_projs,
+            breadcrumbs,
+            breakdown_section,
+            extra_fm_key,
+            extra_fm_val,
+            deterministic_summary,
+            prompt,
+        })
+    })
+    .await
+    .map_err(|e| format!("Period note prep task failed: {e}"))??;
+
+    let ai_summary = match prep.prompt {
+        None => prep.deterministic_summary,
+        Some(prompt) => {
+            let provider = crate::inference::get_inference_provider(db.clone());
+            provider
+                .prompt(&prompt, crate::inference::InferenceOrigin::Explicit)
+                .await
+                .unwrap_or(prep.deterministic_summary)
+        }
+    };
+
+    let db_write = db.clone();
+    let period_type_write = period_type.to_string();
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let mut distribution_table = String::from("| Tool / Project | Duration | Share |\n|---|---|---|\n");
+        if prep.sorted_projs.is_empty() && prep.sorted_apps.is_empty() {
+            distribution_table.push_str("| *(No activity recorded in this period)* | 0m | 0% |\n");
+        } else {
+            for (proj, dur) in &prep.sorted_projs {
+                let pct = if prep.total_duration > 0 {
+                    (*dur as f64 / prep.total_duration as f64 * 100.0).round() as i64
+                } else {
+                    0
+                };
+                let clean_slug = sanitize_project_slug(proj);
+                let time_str = format_duration_short(*dur);
+                distribution_table.push_str(&format!(
+                    "| [[projects/{clean_slug}\\|{proj}]] | {time_str} | {pct}% |\n"
+                ));
+            }
+            for (app, dur) in prep.sorted_apps.iter().take(5) {
+                let pct = if prep.total_duration > 0 {
+                    (*dur as f64 / prep.total_duration as f64 * 100.0).round() as i64
+                } else {
+                    0
+                };
+                let time_str = format_duration_short(*dur);
+                distribution_table.push_str(&format!("| {app} | {time_str} | {pct}% |\n"));
+            }
+        }
+
+        let full_path = ensure_safe_vault_target(&prep.vault_path, &prep.filename, true)?;
+
+        let mut reflection_lines: Vec<String> = Vec::new();
+        let db_journals = db_write
+            .get_journal_entries_for_range(&prep.start_date, &prep.end_date)
+            .unwrap_or_default();
+        for j in db_journals {
+            let trimmed = j.notes.trim();
+            if !trimmed.is_empty() {
+                let entry_line = format!("- {trimmed}");
+                if !reflection_lines.contains(&entry_line) {
+                    reflection_lines.push(entry_line);
+                }
+            }
+        }
+        for existing_line in extract_existing_personal_reflections(&full_path) {
+            let normalized = existing_line.trim().to_string();
+            if !normalized.is_empty() && !reflection_lines.iter().any(|l| l.trim() == normalized) {
+                reflection_lines.push(existing_line);
+            }
+        }
+        let reflections_section = if reflection_lines.is_empty() {
+            String::new()
+        } else {
+            format!("\n## 💭 Personal Reflections\n{}\n", reflection_lines.join("\n"))
+        };
+
+        let top_proj_name = escape_yaml_string(
+            prep.sorted_projs
+                .first()
+                .map(|(p, _)| p.as_str())
+                .unwrap_or("General"),
+        );
+        let esc_period_title = escape_yaml_string(&prep.period_title);
+
+        let content = format!(
+            "---\ntitle: \"{esc_period_title}\"\ntype: periodic\nperiod: {period_type_write}\nstart_date: \"{}\"\nend_date: \"{}\"\nactive_duration: \"{}\"\ntotal_seconds: {}\ntop_project: \"{top_proj_name}\"\n{}: {}\n---\n\n{}# {}\n\n## 🧠 Executive Synthesis\n{ai_summary}\n{reflections_section}\n## 📊 Distribution & Projects\n{distribution_table}\n{}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n",
+            prep.start_date,
+            prep.end_date,
+            prep.dur_display,
+            prep.total_duration,
+            prep.extra_fm_key,
+            prep.extra_fm_val,
+            prep.breadcrumbs,
+            prep.period_title,
+            prep.breakdown_section
+        );
+
+        std::fs::write(&full_path, &content)
+            .map_err(|e| format!("Failed to save periodic note: {e}"))?;
+
+        let index_file = prep.vault_path.join("index.md");
+        if index_file.exists() {
+            if let Ok(mut idx_content) = std::fs::read_to_string(&index_file) {
+                let stem = Path::new(&prep.filename)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("note");
+                let link = format!("[[periodic/{stem}]]");
+                if !idx_content.contains(&link) {
+                    if let Some(pos) = idx_content.find("### 📅 Periodic Notes") {
+                        if let Some(nl) = idx_content[pos..].find('\n') {
+                            let insert_pos = pos + nl + 1;
+                            idx_content.insert_str(
+                                insert_pos,
+                                &format!("- {link} — {}\n", prep.period_title),
+                            );
+                            let _ = std::fs::write(&index_file, idx_content);
+                        }
+                    }
+                }
+            }
+        }
+
+        let log_file = prep.vault_path.join("log.md");
+        if log_file.exists() {
+            if let Ok(mut log_text) = std::fs::read_to_string(&log_file) {
+                let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+                let log_entry = format!(
+                    "\n## [{}] Periodic | {}\n- Compiled to: [[{}]]\n",
+                    now,
+                    prep.period_title,
+                    prep.filename.trim_end_matches(".md")
+                );
+                log_text.push_str(&log_entry);
+                let _ = std::fs::write(&log_file, log_text);
+            }
+        }
+
+        Ok(prep.filename)
+    })
+    .await
+    .map_err(|e| format!("Period note write task failed: {e}"))?
 }
 
 /// Compiles a periodic review note (day, week, or month), saves it to periodic/, and returns its relative path.
@@ -896,264 +1584,9 @@ pub async fn compile_period_note(
     db: State<'_, Arc<DbState>>,
     period_type: String,
     date_key: String,
+    skip_ai: Option<bool>,
 ) -> Result<String, String> {
-    let vault_path = resolve_vault_path(&db);
-    ensure_vault_initialized(&vault_path)?;
-
-    let periodic_dir = vault_path.join("periodic");
-    let _ = std::fs::create_dir_all(&periodic_dir);
-
-    let (start_date, end_date, period_title, filename) = parse_period_bounds(&period_type, &date_key);
-
-    let (total_duration, app_breakdown, project_breakdown) = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-
-        // 1. Fetch activities in date range
-        let mut act_stmt = conn
-            .prepare(
-                "SELECT app_name, window_title, duration, start_time 
-                 FROM activity_logs 
-                 WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2 
-                 ORDER BY start_time ASC",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let rows = act_stmt
-            .query_map([&start_date, &end_date], |row| {
-                let app: String = row.get(0)?;
-                let title: String = row.get(1)?;
-                let dur: i64 = row.get(2)?;
-                let start: String = row.get(3)?;
-                Ok((app, title, dur, start))
-            })
-            .map_err(|e| e.to_string())?;
-
-        let mut total_dur: i64 = 0;
-        let mut app_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-
-        for item in rows.flatten() {
-            let (app, _title, dur, _start) = item;
-            total_dur += dur;
-            *app_map.entry(app).or_insert(0) += dur;
-        }
-
-        // 2. Fetch projects in date range
-        let mut proj_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        if let Ok(mut p_stmt) = conn.prepare(
-            "SELECT p.name, SUM(a.duration) 
-             FROM projects p 
-             JOIN node_projects np ON p.id = np.project_id 
-             JOIN session_activities sa ON np.node_id = sa.node_id 
-             JOIN activity_logs a ON sa.raw_id = a.id 
-             WHERE sa.source = 'os' AND date(a.start_time, 'localtime') >= ?1 AND date(a.start_time, 'localtime') <= ?2 
-             GROUP BY p.name",
-        ) {
-            if let Ok(p_rows) = p_stmt.query_map([&start_date, &end_date], |r| {
-                let p_name: String = r.get(0)?;
-                let p_dur: i64 = r.get(1)?;
-                Ok((p_name, p_dur))
-            }) {
-                for item in p_rows.flatten() {
-                    let (p_name, p_dur) = item;
-                    proj_map.insert(p_name, p_dur);
-                }
-            }
-        }
-
-        (total_dur, app_map, proj_map)
-    };
-
-    let dur_display = format_duration_short(total_duration);
-
-    let mut sorted_apps: Vec<(String, i64)> = app_breakdown.into_iter().collect();
-    sorted_apps.sort_by(|a, b| b.1.cmp(&a.1));
-
-    let mut sorted_projs: Vec<(String, i64)> = project_breakdown.into_iter().collect();
-    sorted_projs.sort_by(|a, b| b.1.cmp(&a.1));
-
-    // Determine 3-tier hierarchy content (Monthly -> Weeks, Weekly -> Days, Daily -> Sessions)
-    let (breadcrumbs, breakdown_section, extra_fm_key, extra_fm_val) = match period_type.as_str() {
-        "month" => {
-            let (year, month) = if start_date.len() >= 7 && start_date.contains('-') {
-                let parts: Vec<&str> = start_date.split('-').collect();
-                (parts[0].parse::<i32>().unwrap_or(2026), parts[1].parse::<u32>().unwrap_or(11))
-            } else {
-                (2026, 11)
-            };
-            let weeks = get_weeks_for_month(year, month);
-            let mut lines = Vec::new();
-            if let Ok(conn) = db.conn.lock() {
-                for (w_file, w_label, w_start, w_end) in &weeks {
-                    let dur: i64 = conn.query_row(
-                        "SELECT COALESCE(SUM(duration), 0) FROM activity_logs WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2",
-                        rusqlite::params![w_start, w_end],
-                        |r| r.get(0),
-                    ).unwrap_or(0);
-
-                    let top_proj: Option<String> = conn.query_row(
-                        "SELECT p.name FROM projects p 
-                         JOIN node_projects np ON p.id = np.project_id 
-                         JOIN session_activities sa ON np.node_id = sa.node_id 
-                         JOIN activity_logs a ON sa.raw_id = a.id 
-                         WHERE sa.source = 'os' AND date(a.start_time, 'localtime') >= ?1 AND date(a.start_time, 'localtime') <= ?2 
-                         GROUP BY p.name ORDER BY SUM(a.duration) DESC LIMIT 1",
-                        rusqlite::params![w_start, w_end],
-                        |r| r.get(0),
-                    ).ok();
-
-                    let time_str = format_duration_short(dur);
-                    let clean_proj = top_proj.as_ref().map(|p| p.trim().to_lowercase().replace(' ', "-")).unwrap_or_default();
-                    let proj_badge = top_proj.map(|p| format!(" • 🚀 [[projects/{clean_proj}|{p}]]")).unwrap_or_default();
-                    lines.push(format!("- [[{w_file}|{w_label}]] — **{time_str}**{proj_badge}"));
-                }
-            }
-            let weeks_count = weeks.len();
-            let bc = "> [[index|🏠 Knowledge Vault Index]] > **Monthly Review**\n\n".to_string();
-            let section = format!("## 📅 Weekly Reviews in this Month\n{}\n", lines.join("\n"));
-            (bc, section, "weeks_count", weeks_count.to_string())
-        }
-        "week" => {
-            let days = get_days_for_week(&start_date);
-            let mut lines = Vec::new();
-            let mut active_days_count = 0;
-            if let Ok(conn) = db.conn.lock() {
-                for (d_str, d_pretty, d_file) in &days {
-                    let dur: i64 = conn.query_row(
-                        "SELECT COALESCE(SUM(duration), 0) FROM activity_logs WHERE date(start_time, 'localtime') = ?1",
-                        rusqlite::params![d_str],
-                        |r| r.get(0),
-                    ).unwrap_or(0);
-
-                    let top_proj: Option<String> = conn.query_row(
-                        "SELECT p.name FROM projects p 
-                         JOIN node_projects np ON p.id = np.project_id 
-                         JOIN session_activities sa ON np.node_id = sa.node_id 
-                         JOIN activity_logs a ON sa.raw_id = a.id 
-                         WHERE sa.source = 'os' AND date(a.start_time, 'localtime') = ?1 
-                         GROUP BY p.name ORDER BY SUM(a.duration) DESC LIMIT 1",
-                        rusqlite::params![d_str],
-                        |r| r.get(0),
-                    ).ok();
-
-                    if dur > 0 {
-                        active_days_count += 1;
-                        let time_str = format_duration_short(dur);
-                        let clean_proj = top_proj.as_ref().map(|p| p.trim().to_lowercase().replace(' ', "-")).unwrap_or_default();
-                        let proj_badge = top_proj.map(|p| format!(" • 🚀 [[projects/{clean_proj}|{p}]]")).unwrap_or_default();
-                        lines.push(format!("- [[{d_file}|{d_pretty}]] — **{time_str}**{proj_badge}"));
-                    } else {
-                        lines.push(format!("- **{d_pretty}** — *(Offline / Rest)*"));
-                    }
-                }
-            }
-            let parent_month = if start_date.len() >= 7 { &start_date[0..7] } else { "2026-11" };
-            let bc = format!("> [[index|🏠 Knowledge Vault]] > [[periodic/monthly_{parent_month}|🗓️ Month Review]] > **Week Review**\n\n");
-            let section = format!("## ☀️ Daily Reviews in this Week\n{}\n", lines.join("\n"));
-            (bc, section, "active_days", active_days_count.to_string())
-        }
-        _ => { // "day"
-            let sessions = get_curated_day_sessions(&vault_path, &start_date);
-            let lines: Vec<String> = if sessions.is_empty() {
-                vec!["- *(No major work sessions recorded today)*".to_string()]
-            } else {
-                sessions.iter().map(|(stem, label)| format!("- [[sessions/{stem}|{label}]]")).collect()
-            };
-            let sessions_count = sessions.len();
-
-            let d = chrono::NaiveDate::parse_from_str(&start_date, "%Y-%m-%d").unwrap_or_else(|_| chrono::Local::now().date_naive());
-            let iso_week = d.iso_week();
-            let bc = format!("> [[index|🏠 Knowledge Vault]] > [[periodic/weekly_{}-W{:02}|📅 Week {:02} Review]] > **Day Review**\n\n", iso_week.year(), iso_week.week(), iso_week.week());
-            let section = format!("## ⏱️ Major Work Sessions\n{}\n", lines.join("\n"));
-            (bc, section, "sessions_count", sessions_count.to_string())
-        }
-    };
-
-    // AI executive synthesis tailored by review level
-    let top_apps_summary = sorted_apps.iter().take(3).map(|(app, dur)| format!("{} ({})", app, format_duration_short(*dur))).collect::<Vec<_>>().join(", ");
-    let projects_summary = if sorted_projs.is_empty() {
-        "General tasks and tooling".to_string()
-    } else {
-        sorted_projs.iter().take(3).map(|(p, dur)| format!("{} ({})", p, format_duration_short(*dur))).collect::<Vec<_>>().join(", ")
-    };
-
-    let prompt = format!(
-        "You are an executive productivity intelligence assistant. Summarize this work review: '{}' ({} to {}).\n\
-        Total active work time: {}.\n\
-        Top applications used: {}.\n\
-        Active projects: {}.\n\n\
-        Write a concise, high-impact 2-3 sentence executive review highlighting accomplishments, technical focus areas, and momentum. Do not use conversational filler.",
-        period_title, start_date, end_date, dur_display,
-        if top_apps_summary.is_empty() { "None recorded" } else { &top_apps_summary },
-        projects_summary
-    );
-
-    let provider = crate::inference::get_inference_provider(db.inner().clone());
-    let ai_summary = provider.prompt(&prompt).await.unwrap_or_else(|_| {
-        format!(
-            "Recorded {} of active work across {} from {} to {}.",
-            dur_display,
-            if top_apps_summary.is_empty() { "applications" } else { &top_apps_summary },
-            start_date, end_date
-        )
-    });
-
-    // Build Distribution Table
-    let mut distribution_table = String::from("| Tool / Project | Duration | Share |\n|---|---|---|\n");
-    if sorted_projs.is_empty() && sorted_apps.is_empty() {
-        distribution_table.push_str("| *(No activity recorded in this period)* | 0m | 0% |\n");
-    } else {
-        for (proj, dur) in &sorted_projs {
-            let pct = if total_duration > 0 { (*dur as f64 / total_duration as f64 * 100.0).round() as i64 } else { 0 };
-            let clean_slug = proj.trim().to_lowercase().replace(' ', "-");
-            let time_str = format_duration_short(*dur);
-            distribution_table.push_str(&format!("| [[projects/{clean_slug}\\|{proj}]] | {time_str} | {pct}% |\n"));
-        }
-        for (app, dur) in sorted_apps.iter().take(5) {
-            let pct = if total_duration > 0 { (*dur as f64 / total_duration as f64 * 100.0).round() as i64 } else { 0 };
-            let time_str = format_duration_short(*dur);
-            distribution_table.push_str(&format!("| {app} | {time_str} | {pct}% |\n"));
-        }
-    }
-
-    let top_proj_name = sorted_projs.first().map(|(p, _)| p.as_str()).unwrap_or("General");
-
-    let content = format!(
-        "---\ntitle: \"{period_title}\"\ntype: periodic\nperiod: {period_type}\nstart_date: \"{start_date}\"\nend_date: \"{end_date}\"\nactive_duration: \"{dur_display}\"\ntotal_seconds: {total_duration}\ntop_project: \"{top_proj_name}\"\n{extra_fm_key}: {extra_fm_val}\n---\n\n{breadcrumbs}# {period_title}\n\n## 🧠 Executive Synthesis\n{ai_summary}\n\n## 📊 Distribution & Projects\n{distribution_table}\n{breakdown_section}\n## 🔗 Connected Notes\n- [[index]] — Knowledge Vault Index\n- [[log]] — Master Activity Log\n"
-    );
-
-    let full_path = vault_path.join(&filename);
-    std::fs::write(&full_path, &content).map_err(|e| format!("Failed to save periodic note: {e}"))?;
-
-    // Update index.md with link under Periodic Notes
-    let index_file = vault_path.join("index.md");
-    if index_file.exists() {
-        if let Ok(mut idx_content) = std::fs::read_to_string(&index_file) {
-            let stem = Path::new(&filename).file_stem().and_then(|s| s.to_str()).unwrap_or("note");
-            let link = format!("[[periodic/{stem}]]");
-            if !idx_content.contains(&link) {
-                if let Some(pos) = idx_content.find("### 📅 Periodic Notes") {
-                    if let Some(nl) = idx_content[pos..].find('\n') {
-                        let insert_pos = pos + nl + 1;
-                        idx_content.insert_str(insert_pos, &format!("- {link} — {period_title}\n"));
-                        let _ = std::fs::write(&index_file, idx_content);
-                    }
-                }
-            }
-        }
-    }
-
-    // Append to log.md
-    let log_file = vault_path.join("log.md");
-    if log_file.exists() {
-        if let Ok(mut log_text) = std::fs::read_to_string(&log_file) {
-            let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-            let log_entry = format!("\n## [{}] Periodic | {}\n- Compiled to: [[{}]]\n", now, period_title, filename.trim_end_matches(".md"));
-            log_text.push_str(&log_entry);
-            let _ = std::fs::write(&log_file, log_text);
-        }
-    }
-
-    Ok(filename)
+    compile_period_note_impl(db.inner(), &period_type, &date_key, skip_ai).await
 }
 
 /// Moves a vault note to .trash/ and cleanly removes references to it from index.md and log.md.
@@ -1324,16 +1757,19 @@ mod tests {
                     app_name: "Antigravity IDE".to_string(),
                     duration: 1800,
                     url: None,
+                    notes: None,
                 },
                 ActivitySummary {
                     title: "Web Store Package Info".to_string(),
                     app_name: "Google-chrome".to_string(),
                     duration: 1800,
                     url: Some("https://chrome.google.com/webstore".to_string()),
+                    notes: None,
                 },
             ],
             sub_events: vec![],
             ai_summary: Some("Refactored native host communication.".to_string()),
+            notes: None,
         };
 
         let md = compile_session_markdown(payload).unwrap();
@@ -1341,7 +1777,7 @@ mod tests {
         assert!(md.contains("duration: \"60m\""));
         assert!(md.contains("## 🧠 Reflection & Synthesis"));
         assert!(md.contains("Refactored native host communication."));
-        assert!(md.contains("## ⏱️ Activity Breakdown"));
+        assert!(md.contains("## ⏱️ Timeline Journey"));
         assert!(md.contains("[Web Store Package Info](https://chrome.google.com/webstore)"));
     }
 
@@ -1430,6 +1866,247 @@ mod tests {
         assert_eq!(days[0].0, "2026-11-16");
         assert_eq!(days[6].0, "2026-11-22");
         assert_eq!(days[0].2, "periodic/daily_2026-11-16");
+    }
+
+    #[tokio::test]
+    async fn test_compile_period_note_skip_ai_and_preserves_reflections() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicU64::new(0));
+        let hits_c = hits.clone();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"choices":[{"message":{"content":"Explicit AI Executive Synthesis"}}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_compile_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let _ = std::fs::create_dir_all(&vault_dir);
+        let db_path = temp_dir.join("vault.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "vault_key_123").unwrap());
+        db.set_setting(DEFAULT_VAULT_SETTING_KEY, vault_dir.to_str().unwrap())
+            .unwrap();
+        db.set_setting("ai_provider", "cloud").unwrap();
+        db.set_setting("cloud_disclosure_accepted", "true").unwrap();
+        db.set_setting("cloud_api_key", "test-key").unwrap();
+        db.set_setting("cloud_base_url", &format!("http://127.0.0.1:{}/v1", addr.port()))
+            .unwrap();
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let now_rfc3339 = chrono::Local::now().to_rfc3339();
+        db.insert_journal_entry(&now_rfc3339, "Shipped Phase 3 safeguards cleanly.")
+            .unwrap();
+
+        // 1. Save reflection flow: skip_ai=Some(true) must make 0 HTTP hits across day/week/month
+        let day_rel = compile_period_note_impl(&db, "day", &today, Some(true))
+            .await
+            .unwrap();
+        let _week_rel = compile_period_note_impl(&db, "week", &today, Some(true))
+            .await
+            .unwrap();
+        let _month_rel = compile_period_note_impl(&db, "month", &today, Some(true))
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "skip_ai=true must make 0 HTTP hits");
+
+        let day_md = std::fs::read_to_string(vault_dir.join(&day_rel)).unwrap();
+        assert!(day_md.contains("Shipped Phase 3 safeguards cleanly."));
+
+        // Also simulate manual edit directly in Personal Reflections section
+        let edited = day_md.replace(
+            "- Shipped Phase 3 safeguards cleanly.",
+            "- Shipped Phase 3 safeguards cleanly.\n- Hand-edited vault note",
+        );
+        std::fs::write(vault_dir.join(&day_rel), edited).unwrap();
+
+        // 2. Later explicit Compile Day Note (skip_ai=None) makes 1 HTTP hit AND preserves reflection text
+        let day_rel_2 = compile_period_note_impl(&db, "day", &today, None)
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let day_md_2 = std::fs::read_to_string(vault_dir.join(&day_rel_2)).unwrap();
+        assert!(day_md_2.contains("Explicit AI Executive Synthesis"));
+        assert!(day_md_2.contains("Shipped Phase 3 safeguards cleanly."));
+        assert!(day_md_2.contains("Hand-edited vault note"));
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_vault_dedup_local_date_and_top_project_fallback() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_truth_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let sessions_dir = vault_dir.join("sessions");
+        let _ = std::fs::create_dir_all(&sessions_dir);
+        let db_path = temp_dir.join("truth.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "truth_key_123").unwrap());
+        db.set_setting(DEFAULT_VAULT_SETTING_KEY, vault_dir.to_str().unwrap())
+            .unwrap();
+        db.set_setting("ai_provider", "off").unwrap();
+
+        let today_dt = chrono::Local::now();
+        let today = today_dt.format("%Y-%m-%d").to_string();
+        let today_compact = today_dt.format("%Y%m%d").to_string();
+        let ts = today_dt.to_rfc3339();
+
+        assert_eq!(local_date_compact(&ts), today_compact);
+
+        db.insert_activity_log(&crate::db::ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE - vault.rs".into(),
+            start_time: ts.clone(),
+            duration: 1200,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        // Write duplicate _act_ and flow notes at the same timestamp
+        std::fs::write(
+            sessions_dir.join(format!("{today_compact}_act_1_antigravity-ide.md")),
+            format!("---\ntitle: \"Antigravity IDE: lifemirror-desktop - vault.rs\"\ntimestamp: \"{ts}\"\nduration: \"20m\"\nduration_seconds: 1200\n---\n"),
+        ).unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{today_compact}_0900_lifemirror-desktop-flow.md")),
+            format!("---\ntitle: \"Lifemirror-desktop Flow\"\ntimestamp: \"{ts}\"\nduration: \"20m\"\nduration_seconds: 1200\n---\n"),
+        ).unwrap();
+
+        let curated = get_curated_day_sessions(&vault_dir, &today);
+        assert_eq!(curated.len(), 1);
+        assert!(curated[0].0.contains("lifemirror-desktop-flow"));
+
+        let day_rel = compile_period_note_impl(&db, "day", &today, Some(true))
+            .await
+            .unwrap();
+        let day_md = std::fs::read_to_string(vault_dir.join(day_rel)).unwrap();
+        assert!(day_md.contains("top_project: \"lifemirror-desktop\""));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_sync_projects_slug_traversal_unicode_collisions_and_reserved() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_slug_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        ensure_vault_initialized(&vault_dir).unwrap();
+        let db_path = temp_dir.join("slugs.db");
+        let db = DbState::new_with_key(&db_path, "slug_test_key_123").unwrap();
+
+        {
+            let conn = db.conn.lock().unwrap();
+            let long_name = "a".repeat(120);
+            for (name, desc) in [
+                ("../../evil_escape", "Traversal attempt"),
+                ("प्रोजेक्ट", "Unicode Hindi name"),
+                ("a/b", "Slash collision 1"),
+                ("a-b", "Slash collision 2"),
+                ("CON", "Windows reserved"),
+                ("///", "Empty after punctuation strip"),
+                (&long_name, "Length cap check"),
+            ] {
+                conn.execute(
+                    "INSERT INTO projects (name, description, created_at) VALUES (?1, ?2, '2026-12-11T00:00:00Z')",
+                    rusqlite::params![name, desc],
+                )
+                .unwrap();
+            }
+        }
+
+        let count = sync_projects_to_vault(&db, &vault_dir).unwrap();
+        // All 7 distinct projects must produce distinct files inside projects/, none skipped or escaped
+        assert!(!temp_dir.join("evil_escape.md").exists(), "Must never escape projects/ dir");
+        assert!(!vault_dir.join("evil_escape.md").exists(), "Must never escape projects/ dir");
+        assert_eq!(count, 7, "All 7 projects including Unicode and punctuation-only must sync");
+
+        let proj_files: Vec<_> = std::fs::read_dir(vault_dir.join("projects"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(proj_files.len(), 7, "Collisions like a/b and a-b must not overwrite each other");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_resolve_safe_vault_path_blocks_broken_and_nested_symlinks() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_symlink_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let outside_dir = temp_dir.join("outside");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        ensure_vault_initialized(&vault_dir).unwrap();
+
+        // 1. Broken symlink inside vault/sessions pointing outside
+        let broken_link = vault_dir.join("sessions").join("broken.md");
+        std::os::unix::fs::symlink(outside_dir.join("pwned.md"), &broken_link).unwrap();
+        assert!(
+            resolve_safe_vault_path(&vault_dir, "sessions/broken.md").is_err(),
+            "Broken symlink pointing outside vault must be rejected"
+        );
+
+        // 2. Directory symlink inside vault pointing outside, with non-existent nested child
+        let sym_dir = vault_dir.join("symdir");
+        std::os::unix::fs::symlink(&outside_dir, &sym_dir).unwrap();
+        assert!(
+            resolve_safe_vault_path(&vault_dir, "symdir/new_sub/note.md").is_err(),
+            "Nested missing path under symlinked dir pointing outside must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_set_vault_directory_rejects_relative_path_and_yaml_escape() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_vault_rel_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("rel.db");
+        let db = DbState::new_with_key(&db_path, "rel_key_123").unwrap();
+
+        assert!(set_vault_directory_impl(&db, "relative/vault").is_err());
+        // Previously stored relative setting must fall back safely without crashing
+        db.set_setting(DEFAULT_VAULT_SETTING_KEY, "relative/legacy").unwrap();
+        let resolved = resolve_vault_path(&db);
+        assert!(resolved.is_absolute());
+
+        let escaped = escape_yaml_string("foo\\bar \"baz\"\r\nline2");
+        assert_eq!(escaped, "foo\\\\bar \\\"baz\\\"  line2");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
 

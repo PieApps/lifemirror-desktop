@@ -74,6 +74,14 @@ export interface ProductivityMetrics {
   communicationBlocksList: FocusSessionData[];
   distractionEventsList: DistractionDetail[];
   switchEventsList: SwitchEventData[];
+
+  /** Living Mirror Horizon & Coaching Metrics */
+  buildSecs: number;
+  lookupSecs: number;
+  driftSecs: number;
+  activeProjectName: string | null;
+  intentAlignmentPct: number | null;
+  recentSwitchCount25m: number;
 }
 
 export interface AppDuration {
@@ -136,6 +144,12 @@ export function computeMetrics(
     communicationBlocksList: [],
     distractionEventsList: [],
     switchEventsList: [],
+    buildSecs: 0,
+    lookupSecs: 0,
+    driftSecs: 0,
+    activeProjectName: null,
+    intentAlignmentPct: null,
+    recentSwitchCount25m: 0,
   };
 
   if (activities.length === 0) return empty;
@@ -354,6 +368,81 @@ export function computeMetrics(
     ).toISOString();
   })();
 
+  // ── Horizon Split (Build / Lookup / Drift), Active Project & Intent Alignment ──
+  const projectDurations: Record<string, number> = {};
+  let buildSecs = 0;
+  let lookupSecs = 0;
+  let driftSecs = totalDistractionTime;
+
+  const isWorkCategory = (cat: string) => cat === "development" || cat === "other";
+  const isMediaTitle = (title: string, url?: string) =>
+    /youtube|netflix|twitch|inoreader|reddit|x\.com|twitter/i.test(`${title} ${url || ""}`);
+
+  for (let i = 0; i < sorted.length; i++) {
+    const node = sorted[i];
+    const dur = node.duration;
+    const cat = mapAppToCategory(node.app_name, node.window_title, node.url || "");
+    const proj = extractProjectFromActivity(node.window_title, node.url);
+    if (proj) {
+      projectDurations[proj] = (projectDurations[proj] || 0) + dur;
+    }
+
+    if (isWorkCategory(cat)) {
+      buildSecs += dur;
+    } else if (cat === "entertainment") {
+      driftSecs += dur;
+    } else if (cat === "browser") {
+      const prevCat = i > 0 ? mapAppToCategory(sorted[i - 1].app_name, sorted[i - 1].window_title, sorted[i - 1].url || "") : "";
+      const nextCat = i + 1 < sorted.length ? mapAppToCategory(sorted[i + 1].app_name, sorted[i + 1].window_title, sorted[i + 1].url || "") : "";
+      const anchored = isWorkCategory(prevCat) || isWorkCategory(nextCat);
+      if (isMediaTitle(node.window_title, node.url) && dur >= 600) {
+        driftSecs += dur;
+      } else if (anchored && dur < 300) {
+        lookupSecs += dur;
+      } else if (dur >= 900 && !anchored) {
+        driftSecs += dur;
+      } else {
+        lookupSecs += dur;
+      }
+    } else {
+      // Communication counts toward non-drift lookup/coordination
+      lookupSecs += dur;
+    }
+  }
+
+  const activeProjectName =
+    Object.entries(projectDurations).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+
+  // Trailing 25-minute switch velocity anchored to the latest activity timestamp
+  const latestMs = lastActivityTime ? new Date(lastActivityTime).getTime() : Date.now();
+  const windowStartMs = latestMs - 25 * 60 * 1000;
+  let recentSwitchCount25m = 0;
+  for (const sw of switchEventsList) {
+    if (new Date(sw.timestamp).getTime() >= windowStartMs) {
+      recentSwitchCount25m++;
+    }
+  }
+
+  // Real Intention Alignment %
+  const cleanIntention = (activeIntention || "").trim();
+  let intentAlignmentPct: number | null = null;
+  if (cleanIntention && cleanIntention !== "false") {
+    const tokens = cleanIntention
+      .toLowerCase()
+      .split(/[^a-z0-9_-]+/)
+      .filter((t) => t.length >= 3 && !["the", "and", "for", "with", "work", "deep", "mode"].includes(t));
+    let alignedSecs = 0;
+    for (const node of sorted) {
+      const cat = mapAppToCategory(node.app_name, node.window_title, node.url || "");
+      const haystack = `${node.app_name} ${node.window_title} ${node.url || ""}`.toLowerCase();
+      const keywordHit = tokens.some((tok) => haystack.includes(tok));
+      if (keywordHit || (cat === "development" && !isMediaTitle(node.window_title, node.url))) {
+        alignedSecs += node.duration;
+      }
+    }
+    intentAlignmentPct = totalActiveTime > 0 ? Math.round((alignedSecs / totalActiveTime) * 100) : 0;
+  }
+
   // ── Score Calculation ─────────────────────────────────
   // 40% Focus Ratio
   const focusTime = deepWorkTime + browsingTime + communicationTime; // non-entertainment work
@@ -371,8 +460,8 @@ export function computeMetrics(
   const distractionRatio = totalActiveTime > 0 ? effectiveDistractionTime / totalActiveTime : 0;
   const distractionScore = Math.max(0, 1 - distractionRatio) * 20;
 
-  // 10% Intent Completion (placeholder — defaults to full credit)
-  const intentScore = activeIntention ? 7 : 10; // slight bonus for setting an intention
+  // 10% Intent Completion
+  const intentScore = intentAlignmentPct !== null ? (intentAlignmentPct / 100) * 10 : 10;
 
   const rawScore = focusScore + switchScore + distractionScore + intentScore;
   const score = Math.round(Math.min(100, Math.max(0, rawScore)));
@@ -398,5 +487,27 @@ export function computeMetrics(
     communicationBlocksList: communicationBlocksList.sort((a, b) => b.duration - a.duration),
     distractionEventsList: distractionEventsList.sort((a, b) => b.duration - a.duration),
     switchEventsList: switchEventsList.reverse(), // most recent first
+    buildSecs,
+    lookupSecs,
+    driftSecs,
+    activeProjectName,
+    intentAlignmentPct,
+    recentSwitchCount25m,
   };
+}
+
+/** Deterministic project extraction from IDE window titles, git URLs, and workspace paths. */
+export function extractProjectFromActivity(windowTitle: string, url?: string): string | null {
+  const raw = windowTitle || "";
+  const ideMatch =
+    raw.match(/[-–—]\s*([a-zA-Z0-9_.-]+)\s*[-–—]\s*(?:Visual Studio Code|VS Code|Cursor|Antigravity(?:\s+IDE)?|VSCodium)/i) ||
+    raw.match(/^([a-zA-Z0-9_.-]+)\s*[-–—]\s*(?:Visual Studio Code|VS Code|Cursor|Antigravity(?:\s+IDE)?)/i);
+  if (ideMatch?.[1] && !/^(src|components|hooks|utils|assets|pages|tests|app|dist|target|documents)$/i.test(ideMatch[1])) {
+    return ideMatch[1];
+  }
+  if (url) {
+    const gitMatch = url.match(/(?:github|gitlab)\.com\/[^/]+\/([a-zA-Z0-9_.-]+)/i);
+    if (gitMatch?.[1]) return gitMatch[1];
+  }
+  return null;
 }

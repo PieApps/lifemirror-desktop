@@ -59,6 +59,93 @@ pub struct JournalEntry {
     pub notes: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct MirrorInsightsData {
+    pub days_analyzed: i64,
+    pub active_days: usize,
+    pub golden_window_start: Option<usize>,
+    pub golden_window_end: Option<usize>,
+    pub golden_window_pct: i64,
+    pub top_project: Option<String>,
+    pub code_first_days: usize,
+    pub code_first_avg_deep_secs: i64,
+    pub media_first_days: usize,
+    pub media_first_avg_deep_secs: i64,
+    pub late_night_days: usize,
+    pub after_late_morning_deep_secs: i64,
+    pub early_night_days: usize,
+    pub after_early_morning_deep_secs: i64,
+    pub best_streak_secs: i64,
+    pub best_streak_app: Option<String>,
+    pub best_streak_date: Option<String>,
+    pub bridge_domains: Vec<String>,
+    pub bridge_avg_secs: i64,
+    pub bridge_return_pct: i64,
+    pub trigger_target: Option<String>,
+    pub trigger_fragmentation_pct: i64,
+    pub tipping_domain: Option<String>,
+    pub tipping_safe_mins: i64,
+    pub tipping_break_pct: i64,
+    pub tipping_away_avg_secs: i64,
+}
+
+/// Deterministically extracts a workspace/project name from IDE titles or repo URLs.
+pub fn extract_project_from_activity(window_title: &str, url: Option<&str>) -> Option<String> {
+    let title = window_title.trim();
+    if !title.is_empty() {
+        let lower = title.to_lowercase();
+        let is_ide = lower.contains("antigravity")
+            || lower.contains("visual studio code")
+            || lower.contains("vs code")
+            || lower.contains("cursor")
+            || lower.contains("vscodium");
+        if is_ide {
+            let parts: Vec<&str> = title
+                .split(" - ")
+                .map(|p| p.trim())
+                .filter(|p| !p.is_empty())
+                .collect();
+            for part in &parts {
+                let p_low = part.to_lowercase();
+                if p_low.contains("antigravity")
+                    || p_low.contains("visual studio code")
+                    || p_low.contains("vs code")
+                    || p_low == "cursor"
+                    || p_low == "vscodium"
+                {
+                    continue;
+                }
+                // Skip obvious file names with extensions when a cleaner folder/repo token exists
+                let candidate = part.trim_end_matches('●').trim();
+                let is_generic = matches!(
+                    candidate.to_lowercase().as_str(),
+                    "src" | "components" | "hooks" | "utils" | "assets" | "pages" | "tests" | "app" | "dist" | "target" | "documents"
+                );
+                if !is_generic && !candidate.contains('.') && candidate.len() >= 2 && candidate.len() <= 48 {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(u) = url {
+        for host in ["github.com/", "gitlab.com/"] {
+            if let Some(idx) = u.to_lowercase().find(host) {
+                let after = &u[idx + host.len()..];
+                let segs: Vec<&str> = after.split('/').filter(|s| !s.is_empty()).collect();
+                if segs.len() >= 2 {
+                    let repo = segs[1].split(['?', '#']).next().unwrap_or(segs[1]);
+                    if !repo.is_empty() {
+                        return Some(repo.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DailySummary {
     pub date: String,
@@ -1151,13 +1238,59 @@ impl DbState {
                 confidence REAL NOT NULL DEFAULT 1.0,
                 embedding_id INTEGER,
                 status TEXT NOT NULL DEFAULT 'raw',
-                timestamp TEXT NOT NULL
+                timestamp TEXT NOT NULL,
+                embed_attempts INTEGER NOT NULL DEFAULT 0,
+                next_retry_at INTEGER NULL,
+                last_error TEXT NULL
             );",
             [],
         )?;
+
+        // Idempotent migration for existing databases (checks PRAGMA table_info first; SQLCipher-safe)
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(memory_nodes);")?;
+            let existing_cols: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .collect();
+            if !existing_cols.iter().any(|c| c == "embed_attempts") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN embed_attempts INTEGER NOT NULL DEFAULT 0;",
+                    [],
+                )?;
+            }
+            if !existing_cols.iter().any(|c| c == "next_retry_at") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN next_retry_at INTEGER NULL;",
+                    [],
+                )?;
+            }
+            if !existing_cols.iter().any(|c| c == "last_error") {
+                conn.execute(
+                    "ALTER TABLE memory_nodes ADD COLUMN last_error TEXT NULL;",
+                    [],
+                )?;
+            }
+        }
         
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_memory_nodes_timestamp ON memory_nodes (timestamp);",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_nodes_status_retry ON memory_nodes (status, next_retry_at);",
+            [],
+        )?;
+
+        // One-time idempotent repair for poisoned placeholder summaries from earlier versions
+        conn.execute(
+            "UPDATE memory_nodes
+             SET summary = NULL,
+                 status = 'processed',
+                 embed_attempts = 0,
+                 next_retry_at = NULL,
+                 last_error = NULL
+             WHERE summary = 'Could not generate summary.';",
             [],
         )?;
 
@@ -1303,6 +1436,20 @@ impl DbState {
             |row| row.get(0),
         );
         Ok(val.unwrap_or_else(|_| "false".to_string()))
+    }
+
+    /// Returns `Some(trimmed)` if the setting exists and is not empty, `"false"`, or `"disabled"`.
+    pub fn get_setting_opt(&self, key: &str) -> Option<String> {
+        let raw = self.get_setting(key).ok()?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("disabled")
+        {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
     }
 
     pub fn get_ai_provider_mode(&self) -> AiProviderMode {
@@ -1494,6 +1641,29 @@ impl DbState {
         Ok(entries)
     }
 
+    pub fn get_journal_entries_for_range(&self, start_date: &str, end_date: &str) -> Result<Vec<JournalEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, timestamp, notes
+             FROM journal_entries
+             WHERE date(timestamp, 'localtime') >= ?1 AND date(timestamp, 'localtime') <= ?2
+             ORDER BY timestamp ASC",
+        )?;
+        let entry_iter = stmt.query_map(params![start_date, end_date], |row| {
+            Ok(JournalEntry {
+                id: Some(row.get(0)?),
+                timestamp: row.get(1)?,
+                notes: row.get(2)?,
+            })
+        })?;
+
+        let mut entries = Vec::new();
+        for entry in entry_iter {
+            entries.push(entry?);
+        }
+        Ok(entries)
+    }
+
     pub fn get_journal_entries_for_day(&self, date: &str) -> Result<Vec<JournalEntry>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -1550,7 +1720,7 @@ impl DbState {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE memory_nodes 
-             SET embedding_id = ?1, status = ?2 
+             SET embedding_id = ?1, status = ?2, embed_attempts = 0, next_retry_at = NULL, last_error = NULL
              WHERE id = ?3"
         )?;
         stmt.execute(params![embedding_id, status, node_id])?;
@@ -1700,6 +1870,8 @@ impl DbState {
         Ok(events)
     }
 
+    pub const MAX_STAGE_ATTEMPTS: i64 = 6;
+
     pub fn get_nodes_by_status(&self, status: &str, limit: i64) -> Result<Vec<MemoryNode>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -1731,6 +1903,129 @@ impl DbState {
             nodes.push(n?);
         }
         Ok(nodes)
+    }
+
+    /// Batch selection for background AI stages (entity, summary, embed).
+    /// Excludes nodes in backoff (`next_retry_at > now_ts`) or past `max_attempts`,
+    /// and orders never-failed nodes (`embed_attempts = 0`) ahead of previously failing ones.
+    pub fn get_nodes_for_stage(
+        &self,
+        status: &str,
+        limit: i64,
+        now_ts: i64,
+        max_attempts: i64,
+    ) -> Result<Vec<MemoryNode>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp
+             FROM memory_nodes
+             WHERE status = ?1
+               AND embed_attempts < ?2
+               AND (next_retry_at IS NULL OR next_retry_at <= ?3)
+             ORDER BY embed_attempts ASC, timestamp DESC
+             LIMIT ?4"
+        )?;
+
+        let iter = stmt.query_map(params![status, max_attempts, now_ts, limit], |row| {
+            Ok(MemoryNode {
+                id: Some(row.get(0)?),
+                title: row.get(1)?,
+                summary: row.get(2)?,
+                node_type: row.get(3)?,
+                importance_score: row.get(4)?,
+                confidence: row.get(5)?,
+                embedding_id: row.get(6)?,
+                status: row.get(7)?,
+                timestamp: row.get(8)?,
+                activities: None,
+                sub_events: None,
+            })
+        })?;
+
+        let mut nodes = Vec::new();
+        for n in iter {
+            nodes.push(n?);
+        }
+        Ok(nodes)
+    }
+
+    /// Atomically records a stage failure in a single UPDATE statement.
+    /// Exponential backoff: min(60 * 2^attempts, 6h) + jitter.
+    /// Connection/offline errors (`increment_attempts = false`) apply backoff without burning the cap.
+    /// When entity stage hits cap (`failed_status == "processed"`), resets attempts and advances to
+    /// `'processed'` so summarization & embedding are never blocked.
+    pub fn record_node_stage_failure(
+        &self,
+        node_id: i64,
+        failed_status: &str,
+        err_msg: &str,
+        increment_attempts: bool,
+        now_ts: i64,
+        jitter_secs: i64,
+        max_attempts: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let inc_flag: i64 = if increment_attempts { 1 } else { 0 };
+        let safe_jitter = jitter_secs.max(0);
+        conn.execute(
+            "UPDATE memory_nodes
+             SET
+                 embed_attempts = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 AND ?5 = 'processed' THEN 0
+                     WHEN ?1 = 1 THEN embed_attempts + 1
+                     ELSE embed_attempts
+                 END,
+                 next_retry_at = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 THEN NULL
+                     WHEN ?1 = 1 THEN ?3 + MIN(60 * (1 << MIN(embed_attempts + 1, 10)), 21600) + ?4
+                     ELSE ?3 + 60 + ?4
+                 END,
+                 status = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 THEN ?5
+                     ELSE status
+                 END,
+                 last_error = CASE
+                     WHEN ?1 = 1 AND (embed_attempts + 1) >= ?2 AND ?5 = 'processed' THEN NULL
+                     ELSE ?6
+                 END
+             WHERE id = ?7",
+            params![inc_flag, max_attempts, now_ts, safe_jitter, failed_status, err_msg, node_id],
+        )?;
+        Ok(())
+    }
+
+    /// Resets failure/backoff state for all failed or backed-off memory nodes (recovery path
+    /// when provider/model settings change or user triggers an explicit retry).
+    pub fn reset_failed_memory_nodes(&self) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.execute(
+            "UPDATE memory_nodes
+             SET embed_attempts = 0,
+                 next_retry_at = NULL,
+                 last_error = NULL,
+                 status = CASE status
+                     WHEN 'entity_failed' THEN 'raw'
+                     WHEN 'summary_failed' THEN 'processed'
+                     WHEN 'embed_failed' THEN 'summarized'
+                     ELSE status
+                 END
+             WHERE embed_attempts > 0
+                OR next_retry_at IS NOT NULL
+                OR last_error IS NOT NULL
+                OR status IN ('entity_failed', 'summary_failed', 'embed_failed')",
+            [],
+        )?;
+        Ok(updated)
+    }
+
+    pub fn has_embedded_nodes(&self) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_nodes WHERE embedding_id IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
     }
 
     pub fn run_daily_rollup(&self) -> Result<()> {
@@ -1818,6 +2113,528 @@ impl DbState {
             metrics.push(r?);
         }
         Ok(metrics)
+    }
+
+    /// Computes deterministic 14-day behavioral insights for the Living Mirror (100% local SQL).
+    pub fn get_mirror_insights(&self, days: i64) -> Result<MirrorInsightsData> {
+        let lookback = days.clamp(3, 60);
+        let today = chrono::Local::now().date_naive();
+        let start_date = (today - chrono::Duration::days(lookback - 1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let end_date = today.format("%Y-%m-%d").to_string();
+
+        struct RowData {
+            app: String,
+            title: String,
+            local_dt: chrono::DateTime<chrono::Local>,
+            duration: i64,
+            source: String,
+            url: Option<String>,
+            domain_tag: Option<String>,
+        }
+
+        let parsed_rows: Vec<RowData> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT app_name, window_title, start_time, duration, source, url, domain_tag
+                 FROM activity_logs
+                 WHERE date(start_time, 'localtime') >= ?1 AND date(start_time, 'localtime') <= ?2
+                 ORDER BY start_time ASC;",
+            )?;
+
+            let rows_iter = stmt.query_map(params![&start_date, &end_date], |row| {
+                let app: String = row.get(0)?;
+                let title: String = row.get(1)?;
+                let start_time: String = row.get(2)?;
+                let duration: i64 = row.get(3)?;
+                let source: String = row.get(4)?;
+                let url: Option<String> = row.get(5)?;
+                let domain_tag: Option<String> = row.get(6)?;
+                Ok((app, title, start_time, duration, source, url, domain_tag))
+            })?;
+
+            let mut out = Vec::new();
+            for item in rows_iter.flatten() {
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&item.2) {
+                    out.push(RowData {
+                        app: item.0,
+                        title: item.1,
+                        local_dt: dt.with_timezone(&chrono::Local),
+                        duration: item.3.max(0),
+                        source: item.4,
+                        url: item.5,
+                        domain_tag: item.6,
+                    });
+                }
+            }
+            out
+        };
+
+        if parsed_rows.is_empty() {
+            return Ok(MirrorInsightsData {
+                days_analyzed: lookback,
+                ..Default::default()
+            });
+        }
+
+        use chrono::Timelike;
+        use std::collections::HashMap;
+
+        let is_deep_craft = |r: &RowData| -> bool {
+            let app_l = r.app.to_lowercase();
+            let title_l = r.title.to_lowercase();
+            if r.source == "Editor"
+                || app_l.contains("code")
+                || app_l.contains("cursor")
+                || app_l.contains("antigravity")
+                || app_l.contains("terminal")
+                || app_l.contains("alacritty")
+                || app_l.contains("kitty")
+                || app_l.contains("wezterm")
+                || app_l.contains("obsidian")
+                || app_l.contains("figma")
+            {
+                return true;
+            }
+            if app_l.contains("lifemirror") && !title_l.is_empty() {
+                return true;
+            }
+            false
+        };
+
+        let is_media_feed = |r: &RowData| -> bool {
+            let hay = format!(
+                "{} {} {}",
+                r.app.to_lowercase(),
+                r.title.to_lowercase(),
+                r.url.as_deref().unwrap_or("").to_lowercase()
+            );
+            hay.contains("youtube")
+                || hay.contains("inoreader")
+                || hay.contains("reddit")
+                || hay.contains("netflix")
+                || hay.contains("twitch")
+                || hay.contains("x.com")
+                || hay.contains("twitter")
+        };
+
+        let mut hourly_focus = [0i64; 24];
+        let mut total_focus_secs: i64 = 0;
+        let mut project_totals: HashMap<String, i64> = HashMap::new();
+
+        struct DayStats {
+            first_meaningful_kind: Option<&'static str>, // "code" | "media"
+            deep_secs: i64,
+            morning_deep_secs: i64,
+            had_late_night: bool,
+        }
+        let mut days_map: HashMap<chrono::NaiveDate, DayStats> = HashMap::new();
+
+        let mut best_streak_secs: i64 = 0;
+        let mut best_streak_app: Option<String> = None;
+        let mut best_streak_date: Option<String> = None;
+
+        let mut cur_streak_app = String::new();
+        let mut cur_streak_secs: i64 = 0;
+        let mut cur_streak_date = String::new();
+
+        for r in &parsed_rows {
+            let date_key = r.local_dt.date_naive();
+            let date_str = date_key.format("%Y-%m-%d").to_string();
+            let hour = r.local_dt.hour() as usize;
+
+            if let Some(proj) = extract_project_from_activity(&r.title, r.url.as_deref()) {
+                *project_totals.entry(proj).or_insert(0) += r.duration;
+            }
+
+            let deep = is_deep_craft(r);
+            let media = is_media_feed(r);
+
+            if deep {
+                hourly_focus[hour] += r.duration;
+                total_focus_secs += r.duration;
+
+                if r.app == cur_streak_app && date_str == cur_streak_date {
+                    cur_streak_secs += r.duration;
+                } else {
+                    cur_streak_app = r.app.clone();
+                    cur_streak_secs = r.duration;
+                    cur_streak_date = date_str.clone();
+                }
+                if cur_streak_secs > best_streak_secs {
+                    best_streak_secs = cur_streak_secs;
+                    best_streak_app = Some(cur_streak_app.clone());
+                    best_streak_date = Some(cur_streak_date.clone());
+                }
+            } else {
+                cur_streak_app.clear();
+                cur_streak_secs = 0;
+            }
+
+            let entry = days_map.entry(date_key).or_insert(DayStats {
+                first_meaningful_kind: None,
+                deep_secs: 0,
+                morning_deep_secs: 0,
+                had_late_night: false,
+            });
+
+            if deep {
+                entry.deep_secs += r.duration;
+                if (6..12).contains(&hour) {
+                    entry.morning_deep_secs += r.duration;
+                }
+            }
+            if hour >= 23 && r.duration >= 120 {
+                entry.had_late_night = true;
+            }
+
+            // First meaningful morning/day gatekeeper event (6 AM..14 PM, >= 120s)
+            if entry.first_meaningful_kind.is_none()
+                && (5..14).contains(&hour)
+                && r.duration >= 120
+                && !r.app.to_lowercase().contains("lifemirror")
+            {
+                if deep {
+                    entry.first_meaningful_kind = Some("code");
+                } else if media {
+                    entry.first_meaningful_kind = Some("media");
+                }
+            }
+        }
+
+        // Fallback to overall hourly total if zero pure deep craft rows exist
+        if total_focus_secs == 0 {
+            for r in &parsed_rows {
+                let hour = r.local_dt.hour() as usize;
+                hourly_focus[hour] += r.duration;
+                total_focus_secs += r.duration;
+            }
+        }
+
+        // 3-hour rolling Golden Window
+        let mut best_start = 9usize;
+        let mut best_sum = 0i64;
+        for h in 0..=21 {
+            let sum = hourly_focus[h] + hourly_focus[h + 1] + hourly_focus[h + 2];
+            if sum > best_sum {
+                best_sum = sum;
+                best_start = h;
+            }
+        }
+        let golden_window_pct = if total_focus_secs > 0 {
+            ((best_sum as f64 / total_focus_secs as f64) * 100.0).round() as i64
+        } else {
+            0
+        };
+
+        let mut code_first_days = 0usize;
+        let mut code_first_total = 0i64;
+        let mut media_first_days = 0usize;
+        let mut media_first_total = 0i64;
+
+        for stats in days_map.values() {
+            match stats.first_meaningful_kind {
+                Some("code") => {
+                    code_first_days += 1;
+                    code_first_total += stats.deep_secs;
+                }
+                Some("media") => {
+                    media_first_days += 1;
+                    media_first_total += stats.deep_secs;
+                }
+                _ => {}
+            }
+        }
+
+        // Next-day morning recovery correlation
+        let mut late_night_days = 0usize;
+        let mut after_late_total = 0i64;
+        let mut early_night_days = 0usize;
+        let mut after_early_total = 0i64;
+        for (date_key, stats) in &days_map {
+            let next_day = *date_key + chrono::Duration::days(1);
+            if let Some(next_stats) = days_map.get(&next_day) {
+                if stats.had_late_night {
+                    late_night_days += 1;
+                    after_late_total += next_stats.morning_deep_secs;
+                } else {
+                    early_night_days += 1;
+                    after_early_total += next_stats.morning_deep_secs;
+                }
+            }
+        }
+
+        let top_project = project_totals
+            .into_iter()
+            .max_by_key(|(_, dur)| *dur)
+            .map(|(name, _)| name);
+
+        // ── Behavioral Gravity: Bridges, Tipping Points, & Streak Triggers ──
+        use std::collections::HashSet;
+        let resolve_safe_host = |r: &RowData| -> Option<String> {
+            let raw = r
+                .domain_tag
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string())
+                .or_else(|| r.url.as_deref().map(extract_domain))?;
+            let host = raw.trim().trim_start_matches("www.").to_lowercase();
+            if host.is_empty()
+                || matches!(
+                    host.as_str(),
+                    "localhost" | "127.0.0.1" | "newtab" | "chrome" | "brave" | "about" | "extensions"
+                )
+                || self.is_domain_excluded(&host)
+            {
+                return None;
+            }
+            Some(host)
+        };
+
+        struct BridgeAcc {
+            visits: usize,
+            returned: usize,
+            total_secs: i64,
+            days: HashSet<chrono::NaiveDate>,
+        }
+        struct TipVisit {
+            duration: i64,
+            broke_craft: bool,
+            away_secs: i64,
+            day: chrono::NaiveDate,
+        }
+        struct TriggerAcc {
+            visits: usize,
+            fragmented: usize,
+            days: HashSet<chrono::NaiveDate>,
+        }
+
+        let mut bridge_map: HashMap<String, BridgeAcc> = HashMap::new();
+        let mut tip_map: HashMap<String, Vec<TipVisit>> = HashMap::new();
+        let mut trigger_map: HashMap<String, TriggerAcc> = HashMap::new();
+
+        for i in 0..parsed_rows.len() {
+            let r = &parsed_rows[i];
+            if is_deep_craft(r) || r.app.to_lowercase().contains("lifemirror") {
+                continue;
+            }
+
+            // Must follow a deep craft activity within 5 minutes
+            if i == 0 || !is_deep_craft(&parsed_rows[i - 1]) {
+                continue;
+            }
+            let prev_end = parsed_rows[i - 1].local_dt.timestamp() + parsed_rows[i - 1].duration;
+            let r_start = r.local_dt.timestamp();
+            if r_start - prev_end > 300 {
+                continue;
+            }
+
+            let r_end = r_start + r.duration;
+            let date_key = r.local_dt.date_naive();
+            let hour = r.local_dt.hour();
+            let is_daytime = (5..20).contains(&hour);
+            let safe_host = if r.source == "Browser" {
+                resolve_safe_host(r)
+            } else {
+                None
+            };
+
+            // 1. Craft Bridges (short non-media lookups < 5m that bounce back to craft)
+            if let Some(ref host) = safe_host {
+                if !is_media_feed(r) && r.duration < 300 {
+                    let returned_to_craft = parsed_rows[i + 1..]
+                        .iter()
+                        .take_while(|nxt| nxt.local_dt.timestamp() - r_end <= 300)
+                        .any(|nxt| is_deep_craft(nxt));
+                    let entry = bridge_map.entry(host.clone()).or_insert(BridgeAcc {
+                        visits: 0,
+                        returned: 0,
+                        total_secs: 0,
+                        days: HashSet::new(),
+                    });
+                    entry.visits += 1;
+                    if returned_to_craft {
+                        entry.returned += 1;
+                    }
+                    entry.total_secs += r.duration;
+                    entry.days.insert(date_key);
+                }
+            }
+
+            // 2. Daytime Tipping Points & Streak Triggers (05:00 - 20:00 local time)
+            if !is_daytime {
+                continue;
+            }
+
+            if let Some(ref host) = safe_host {
+                let next_craft = parsed_rows[i + 1..]
+                    .iter()
+                    .find(|nxt| nxt.local_dt.date_naive() == date_key && is_deep_craft(nxt));
+                let broke_craft = match next_craft {
+                    Some(nc) => nc.local_dt.timestamp() - r_end > 900,
+                    None => true,
+                };
+                let away_secs = match next_craft {
+                    Some(nc) => (nc.local_dt.timestamp() - r_start).max(r.duration),
+                    None => r.duration,
+                };
+                tip_map.entry(host.clone()).or_default().push(TipVisit {
+                    duration: r.duration,
+                    broke_craft,
+                    away_secs,
+                    day: date_key,
+                });
+            }
+
+            if r.duration >= 30 {
+                let trigger_name = if r.source == "Browser" {
+                    safe_host.clone()
+                } else {
+                    Some(r.app.clone())
+                };
+                if let Some(target) = trigger_name {
+                    // Count switches within the next 15 minutes (900s)
+                    let mut switches = 0usize;
+                    let mut prev_key = target.clone();
+                    for nxt in &parsed_rows[i + 1..] {
+                        if nxt.local_dt.timestamp() - r_start > 900 {
+                            break;
+                        }
+                        let nxt_key = if nxt.source == "Browser" {
+                            resolve_safe_host(nxt).unwrap_or_else(|| nxt.app.clone())
+                        } else {
+                            nxt.app.clone()
+                        };
+                        if nxt_key != prev_key {
+                            switches += 1;
+                            prev_key = nxt_key;
+                        }
+                    }
+                    let entry = trigger_map.entry(target).or_insert(TriggerAcc {
+                        visits: 0,
+                        fragmented: 0,
+                        days: HashSet::new(),
+                    });
+                    entry.visits += 1;
+                    if switches >= 4 {
+                        entry.fragmented += 1;
+                    }
+                    entry.days.insert(date_key);
+                }
+            }
+        }
+
+        // Select top qualified Craft Bridges (>=3 visits, >=2 days, >=70% return)
+        let mut qualified_bridges: Vec<(String, BridgeAcc)> = bridge_map
+            .into_iter()
+            .filter(|(_, acc)| {
+                acc.visits >= 3
+                    && acc.days.len() >= 2
+                    && (acc.returned * 100 / acc.visits) >= 70
+            })
+            .collect();
+        qualified_bridges.sort_by(|a, b| b.1.visits.cmp(&a.1.visits));
+        qualified_bridges.truncate(2);
+
+        let bridge_domains: Vec<String> = qualified_bridges.iter().map(|(d, _)| d.clone()).collect();
+        let (bridge_avg_secs, bridge_return_pct) = if !qualified_bridges.is_empty() {
+            let tot_v: usize = qualified_bridges.iter().map(|(_, a)| a.visits).sum();
+            let tot_ret: usize = qualified_bridges.iter().map(|(_, a)| a.returned).sum();
+            let tot_s: i64 = qualified_bridges.iter().map(|(_, a)| a.total_secs).sum();
+            (tot_s / tot_v as i64, ((tot_ret * 100) / tot_v) as i64)
+        } else {
+            (0, 0)
+        };
+
+        // Select best qualified Tipping Point (>=3 visits, >=2 days, clean threshold split)
+        let mut best_tip: Option<(String, i64, i64, i64, usize)> = None; // (host, mins, break_pct, away_avg, score)
+        for (host, visits) in &tip_map {
+            let distinct_days: HashSet<chrono::NaiveDate> = visits.iter().map(|v| v.day).collect();
+            if visits.len() < 3 || distinct_days.len() < 2 {
+                continue;
+            }
+            for thresh_mins in [5i64, 8, 10, 12] {
+                let thresh_secs = thresh_mins * 60;
+                let short: Vec<&TipVisit> = visits.iter().filter(|v| v.duration <= thresh_secs).collect();
+                let over: Vec<&TipVisit> = visits.iter().filter(|v| v.duration > thresh_secs).collect();
+                if short.is_empty() || over.is_empty() {
+                    continue;
+                }
+                let short_return_pct =
+                    (short.iter().filter(|v| !v.broke_craft).count() * 100) / short.len();
+                let over_break_pct =
+                    (over.iter().filter(|v| v.broke_craft).count() * 100) / over.len();
+                if short_return_pct >= 60 && over_break_pct >= 60 {
+                    let away_avg = over.iter().map(|v| v.away_secs).sum::<i64>() / over.len() as i64;
+                    let score = short_return_pct + over_break_pct + visits.len() * 5;
+                    if best_tip.as_ref().map(|b| score > b.4).unwrap_or(true) {
+                        best_tip = Some((
+                            host.clone(),
+                            thresh_mins,
+                            over_break_pct as i64,
+                            away_avg,
+                            score,
+                        ));
+                    }
+                }
+            }
+        }
+        let (tipping_domain, tipping_safe_mins, tipping_break_pct, tipping_away_avg_secs) =
+            match best_tip {
+                Some((d, m, p, a, _)) => (Some(d), m, p, a),
+                None => (None, 0, 0, 0),
+            };
+
+        // Select top qualified Streak Trigger (distinct from tipping_domain to avoid repetition)
+        let mut qualified_triggers: Vec<(String, i64, usize)> = trigger_map
+            .into_iter()
+            .filter(|(name, acc)| {
+                acc.visits >= 3
+                    && acc.days.len() >= 2
+                    && tipping_domain.as_deref() != Some(name.as_str())
+                    && (acc.fragmented * 100 / acc.visits) >= 60
+            })
+            .map(|(name, acc)| {
+                let pct = ((acc.fragmented * 100) / acc.visits) as i64;
+                (name, pct, acc.visits)
+            })
+            .collect();
+        qualified_triggers.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+        let (trigger_target, trigger_fragmentation_pct) = qualified_triggers
+            .into_iter()
+            .next()
+            .map(|(n, p, _)| (Some(n), p))
+            .unwrap_or((None, 0));
+
+        Ok(MirrorInsightsData {
+            days_analyzed: lookback,
+            active_days: days_map.len(),
+            golden_window_start: if total_focus_secs > 0 { Some(best_start) } else { None },
+            golden_window_end: if total_focus_secs > 0 { Some((best_start + 3) % 24) } else { None },
+            golden_window_pct,
+            top_project,
+            code_first_days,
+            code_first_avg_deep_secs: if code_first_days > 0 { code_first_total / code_first_days as i64 } else { 0 },
+            media_first_days,
+            media_first_avg_deep_secs: if media_first_days > 0 { media_first_total / media_first_days as i64 } else { 0 },
+            late_night_days,
+            after_late_morning_deep_secs: if late_night_days > 0 { after_late_total / late_night_days as i64 } else { 0 },
+            early_night_days,
+            after_early_morning_deep_secs: if early_night_days > 0 { after_early_total / early_night_days as i64 } else { 0 },
+            best_streak_secs,
+            best_streak_app,
+            best_streak_date,
+            bridge_domains,
+            bridge_avg_secs,
+            bridge_return_pct,
+            trigger_target,
+            trigger_fragmentation_pct,
+            tipping_domain,
+            tipping_safe_mins,
+            tipping_break_pct,
+            tipping_away_avg_secs,
+        })
     }
 
     pub fn get_raw_activities_for_day(&self, date: &str) -> Result<Vec<ActivityLog>> {
@@ -2319,12 +3136,38 @@ impl DbState {
         Ok(events)
     }
 
+    fn escape_like_pattern(input: &str) -> String {
+        let mut escaped = String::with_capacity(input.len());
+        for ch in input.chars() {
+            match ch {
+                '\\' | '%' | '_' => {
+                    escaped.push('\\');
+                    escaped.push(ch);
+                }
+                _ => escaped.push(ch),
+            }
+        }
+        escaped
+    }
+
     pub fn get_sub_session_events_cursor(
         &self,
         date: Option<&str>,
         profile_id: Option<&str>,
         cursor: Option<&str>,
         limit: usize,
+    ) -> Result<(Vec<SubSessionEvent>, Option<String>)> {
+        self.get_sub_session_events_cursor_filtered(date, profile_id, cursor, limit, None, None)
+    }
+
+    pub fn get_sub_session_events_cursor_filtered(
+        &self,
+        date: Option<&str>,
+        profile_id: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+        query: Option<&str>,
+        tag: Option<&str>,
     ) -> Result<(Vec<SubSessionEvent>, Option<String>)> {
         let conn = self.conn.lock().unwrap();
         let limit = limit.clamp(1, 100);
@@ -2350,6 +3193,30 @@ impl DbState {
             if !pid.is_empty() {
                 sql.push_str(" AND profile_id = ?");
                 params.push(Box::new(pid.to_string()));
+            }
+        }
+
+        if let Some(t) = tag {
+            let trimmed_tag = t.trim();
+            if !trimmed_tag.is_empty() && trimmed_tag != "all" {
+                sql.push_str(" AND context_tag = ?");
+                params.push(Box::new(trimmed_tag.to_string()));
+            }
+        }
+
+        if let Some(q) = query {
+            for token in q.to_lowercase().split_whitespace() {
+                let pattern = format!("%{}%", Self::escape_like_pattern(token));
+                sql.push_str(
+                    " AND (LOWER(COALESCE(title, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(primary_uri, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(metadata, '')) LIKE ? ESCAPE '\\' \
+                     OR LOWER(COALESCE(context_tag, '')) LIKE ? ESCAPE '\\')"
+                );
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern.clone()));
+                params.push(Box::new(pattern));
             }
         }
 
@@ -3729,6 +4596,97 @@ mod tests {
     }
 
     #[test]
+    fn test_sub_session_events_search_and_tag_filtering() {
+        let temp_dir = std::env::temp_dir().join(format!("lifemirror_test_search_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("test.db");
+
+        let key_store = MockKeyStore::new();
+        let db = DbState::init_or_migrate(&db_path, &key_store).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "Fix search issue #42".to_string(),
+            primary_uri: Some("https://github.com/pieapps/lifemirror/issues/42".to_string()),
+            icon_url: None,
+            context_tag: Some("💻 Development".to_string()),
+            metadata: Some("Investigating sidepanel query bug".to_string()),
+            timestamp: "2026-12-08T10:01:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "SQLite LIKE % and _ escaping".to_string(),
+            primary_uri: Some("https://sqlite.org/lang_expr.html".to_string()),
+            icon_url: None,
+            context_tag: Some("📚 Research & Docs".to_string()),
+            metadata: Some("Wildcard docs 100% tested".to_string()),
+            timestamp: "2026-12-08T10:02:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Google Chrome".to_string()),
+            title: "Rust PR review".to_string(),
+            primary_uri: Some("https://github.com/pieapps/lifemirror/pulls".to_string()),
+            icon_url: None,
+            context_tag: Some("💻 Development".to_string()),
+            metadata: Some("Reviewing backend changes".to_string()),
+            timestamp: "2026-12-08T10:03:00Z".to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+        }).unwrap();
+
+        // Multi-token AND match spanning URI + description
+        let (hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("github sidepanel"), None
+        ).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Fix search issue #42");
+
+        // Wildcard characters % and _ must be treated literally
+        let (pct_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("100%"), None
+        ).unwrap();
+        assert_eq!(pct_hits.len(), 1);
+        assert_eq!(pct_hits[0].title, "SQLite LIKE % and _ escaping");
+
+        let (underscore_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, Some("lang_expr"), None
+        ).unwrap();
+        assert_eq!(underscore_hits.len(), 1);
+
+        // Tag filter + query + cursor pagination
+        let (dev_page1, cur1) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 1, Some("github"), Some("💻 Development")
+        ).unwrap();
+        assert_eq!(dev_page1.len(), 1);
+        assert_eq!(dev_page1[0].title, "Rust PR review");
+        assert!(cur1.is_some());
+
+        let (dev_page2, cur2) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), cur1.as_deref(), 1, Some("github"), Some("💻 Development")
+        ).unwrap();
+        assert_eq!(dev_page2.len(), 1);
+        assert_eq!(dev_page2[0].title, "Fix search issue #42");
+        assert!(cur2.is_none());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
     fn test_ai_provider_and_processing_modes() {
         use std::str::FromStr;
 
@@ -3770,6 +4728,563 @@ mod tests {
 
         db.set_setting("ai_processing_mode", "continuous").unwrap();
         assert_eq!(db.get_ai_processing_mode(), AiProcessingMode::Continuous);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_memory_nodes_migration_idempotent_on_populated_db() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_mig_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("mig.db");
+        let key = "mig_test_key_123456";
+
+        // Pre-populate an older DB without embed_attempts / next_retry_at / last_error
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "key", key).unwrap();
+            conn.execute(
+                "CREATE TABLE memory_nodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    summary TEXT,
+                    node_type TEXT NOT NULL,
+                    importance_score REAL NOT NULL DEFAULT 0.0,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    embedding_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'raw',
+                    timestamp TEXT NOT NULL
+                );",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp)
+                 VALUES ('Legacy Session', 'Old work', 'session', 'summarized', '2026-11-01T10:00:00Z');",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Run migration twice cleanly
+        let db1 = DbState::new_with_key(&db_path, key).unwrap();
+        drop(db1);
+        let db2 = DbState::new_with_key(&db_path, key).unwrap();
+
+        let conn = db2.conn.lock().unwrap();
+        let mut stmt = conn.prepare("PRAGMA table_info(memory_nodes);").unwrap();
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(cols.contains(&"embed_attempts".to_string()));
+        assert!(cols.contains(&"next_retry_at".to_string()));
+        assert!(cols.contains(&"last_error".to_string()));
+
+        let (attempts, next_retry, title): (i64, Option<i64>, String) = conn
+            .query_row(
+                "SELECT embed_attempts, next_retry_at, title FROM memory_nodes WHERE id = 1;",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Legacy Session");
+        assert_eq!(attempts, 0);
+        assert_eq!(next_retry, None);
+
+        let idx_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_memory_nodes_status_retry';",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx_count, 1);
+
+        drop(stmt);
+        drop(conn);
+        drop(db2);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage_retry_backoff_cap_and_ordering() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_backoff_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("backoff.db");
+        let db = DbState::new_with_key(&db_path, "backoff_key_123").unwrap();
+
+        let n_failing = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Failing Node".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T09:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        let n_fresh_old = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Fresh Old".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T08:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        let n_fresh_new = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Fresh New".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T10:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        // Failure #1 at t=1000 -> 60 * 2^1 = 120s -> next_retry_at = 1120
+        db.record_node_stage_failure(n_failing, "embed_failed", "bad payload", true, 1000, 0, 6)
+            .unwrap();
+
+        // At t=1050: failing node is in backoff; only fresh nodes returned (newest first)
+        let batch = db.get_nodes_for_stage("summarized", 10, 1050, 6).unwrap();
+        let ids: Vec<i64> = batch.iter().filter_map(|n| n.id).collect();
+        assert_eq!(ids, vec![n_fresh_new, n_fresh_old]);
+
+        // At t=1120: failing node is eligible again, but ordered AFTER never-failed nodes
+        let batch = db.get_nodes_for_stage("summarized", 10, 1120, 6).unwrap();
+        let ids: Vec<i64> = batch.iter().filter_map(|n| n.id).collect();
+        assert_eq!(ids, vec![n_fresh_new, n_fresh_old, n_failing]);
+
+        // Failures #2..#5: 240s, 480s, 960s, 1920s
+        let mut t = 1120;
+        for expected_delay in [240, 480, 960, 1920] {
+            db.record_node_stage_failure(n_failing, "embed_failed", "bad payload", true, t, 0, 6)
+                .unwrap();
+            let next_retry: Option<i64> = db
+                .conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT next_retry_at FROM memory_nodes WHERE id = ?1",
+                    params![n_failing],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(next_retry, Some(t + expected_delay));
+            t += expected_delay;
+        }
+
+        // Failure #6 hits MAX_ATTEMPTS=6 -> flips status to embed_failed and excludes from queue
+        db.record_node_stage_failure(n_failing, "embed_failed", "http_400:rejected", true, t, 0, 6)
+            .unwrap();
+        let (status, attempts, next_retry): (String, i64, Option<i64>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at FROM memory_nodes WHERE id = ?1",
+                params![n_failing],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "embed_failed");
+        assert_eq!(attempts, 6);
+        assert_eq!(next_retry, None);
+
+        let batch = db.get_nodes_for_stage("summarized", 10, t + 99999, 6).unwrap();
+        assert!(!batch.iter().any(|n| n.id == Some(n_failing)));
+
+        // Recovery path resets embed_failed -> summarized with 0 attempts
+        let reset_n = db.reset_failed_memory_nodes().unwrap();
+        assert_eq!(reset_n, 1);
+        let batch = db.get_nodes_for_stage("summarized", 10, t + 99999, 6).unwrap();
+        assert!(batch.iter().any(|n| n.id == Some(n_failing)));
+
+        // Entity-stage cap must NOT block the node: advances to 'processed' with 0 attempts
+        let n_entity = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Entity Cap Node".into(),
+                summary: None,
+                node_type: "session".into(),
+                importance_score: 0.0,
+                confidence: 1.0,
+                embedding_id: None,
+                status: "raw".into(),
+                timestamp: "2026-11-30T11:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+        let mut et = 2000;
+        for _ in 0..6 {
+            db.record_node_stage_failure(n_entity, "processed", "api_error", true, et, 0, 6)
+                .unwrap();
+            et += 4000;
+        }
+        let (e_status, e_attempts, e_next, e_err): (String, i64, Option<i64>, Option<String>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at, last_error FROM memory_nodes WHERE id = ?1",
+                params![n_entity],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(e_status, "processed", "Entity cap must advance node to processed");
+        assert_eq!(e_attempts, 0, "Advancing to processed must reset attempts for summary stage");
+        assert_eq!(e_next, None);
+        assert_eq!(e_err, None);
+        let processed_batch = db.get_nodes_for_stage("processed", 10, et, 6).unwrap();
+        assert!(processed_batch.iter().any(|n| n.id == Some(n_entity)));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_repair_placeholder_summaries_migration_idempotent() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_repair_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("repair.db");
+        let key = "repair_test_key_123";
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "key", key).unwrap();
+            conn.execute(
+                "CREATE TABLE memory_nodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    summary TEXT,
+                    node_type TEXT NOT NULL,
+                    importance_score REAL NOT NULL DEFAULT 0.0,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    embedding_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'raw',
+                    timestamp TEXT NOT NULL,
+                    embed_attempts INTEGER NOT NULL DEFAULT 0,
+                    next_retry_at INTEGER NULL,
+                    last_error TEXT NULL
+                );",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp, embed_attempts, next_retry_at, last_error)
+                 VALUES ('Poisoned', 'Could not generate summary.', 'session', 'summarized', '2026-11-29T10:00:00Z', 3, 99999, 'err');",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, status, timestamp)
+                 VALUES ('Healthy', 'Built feature X.', 'session', 'summarized', '2026-11-29T11:00:00Z');",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Run init_tables twice
+        let db1 = DbState::new_with_key(&db_path, key).unwrap();
+        drop(db1);
+        let db2 = DbState::new_with_key(&db_path, key).unwrap();
+
+        let conn = db2.conn.lock().unwrap();
+        let (p_sum, p_status, p_att, p_next, p_err): (Option<String>, String, i64, Option<i64>, Option<String>) = conn
+            .query_row(
+                "SELECT summary, status, embed_attempts, next_retry_at, last_error FROM memory_nodes WHERE title = 'Poisoned';",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(p_sum, None);
+        assert_eq!(p_status, "processed");
+        assert_eq!(p_att, 0);
+        assert_eq!(p_next, None);
+        assert_eq!(p_err, None);
+
+        let (h_sum, h_status): (Option<String>, String) = conn
+            .query_row(
+                "SELECT summary, status FROM memory_nodes WHERE title = 'Healthy';",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(h_sum.as_deref(), Some("Built feature X."));
+        assert_eq!(h_status, "summarized");
+
+        drop(conn);
+        drop(db2);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_offline_error_does_not_increment_cap() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_offline_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("offline.db");
+        let db = DbState::new_with_key(&db_path, "offline_key_123").unwrap();
+
+        let node_id = db
+            .insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Offline Node".into(),
+                summary: Some("s".into()),
+                node_type: "session".into(),
+                importance_score: 0.5,
+                confidence: 0.8,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-11-30T09:00:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+
+        // 10 offline errors must NEVER increment embed_attempts or flip to embed_failed
+        for i in 0..10 {
+            let now = 1000 + i * 100;
+            db.record_node_stage_failure(node_id, "embed_failed", "connection refused", false, now, 0, 6)
+                .unwrap();
+        }
+
+        let (status, attempts, next_retry): (String, i64, Option<i64>) = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT status, embed_attempts, next_retry_at FROM memory_nodes WHERE id = ?1",
+                params![node_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "summarized");
+        assert_eq!(attempts, 0);
+        assert_eq!(next_retry, Some(1000 + 9 * 100 + 60));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_extract_project_from_activity_and_mirror_insights() {
+        assert_eq!(
+            extract_project_from_activity("lifemirror-desktop - Antigravity IDE - sound.ts●", None),
+            Some("lifemirror-desktop".to_string())
+        );
+        assert_eq!(
+            extract_project_from_activity("Pull Request", Some("https://github.com/pieapps/lifemirror-desktop/pulls")),
+            Some("lifemirror-desktop".to_string())
+        );
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_mirror_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("mirror.db");
+        let db = DbState::new_with_key(&db_path, "mirror_key_123").unwrap();
+
+        let today = chrono::Local::now().date_naive();
+        let d_code = today - chrono::Duration::days(2);
+        let d_media = today - chrono::Duration::days(1);
+
+        let mk_ts = |d: chrono::NaiveDate, h: u32, m: u32| -> String {
+            use chrono::TimeZone;
+            let naive = d.and_hms_opt(h, m, 0).unwrap();
+            chrono::Local.from_local_datetime(&naive).unwrap().to_rfc3339()
+        };
+
+        // Day 1: Code-first morning (09:00 -> 3600s IDE, 23:15 -> 300s late night)
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE - db.rs".into(),
+            start_time: mk_ts(d_code, 9, 0),
+            duration: 3600,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Brave-browser".into(),
+            window_title: "Reading Docs".into(),
+            start_time: mk_ts(d_code, 23, 15),
+            duration: 300,
+            source: "Browser".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        // Day 2: Media-first morning (09:00 -> 1800s YouTube, 10:00 -> 600s IDE)
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Brave-browser".into(),
+            window_title: "YouTube".into(),
+            start_time: mk_ts(d_media, 9, 0),
+            duration: 1800,
+            source: "Browser".into(),
+            url: Some("https://www.youtube.com/watch?v=123".into()),
+            icon_url: None,
+            domain_tag: Some("youtube.com".into()),
+            notes: None,
+        }).unwrap();
+        db.insert_activity_log(&ActivityLog {
+            id: None,
+            app_name: "Antigravity IDE".into(),
+            window_title: "lifemirror-desktop - Antigravity IDE".into(),
+            start_time: mk_ts(d_media, 10, 0),
+            duration: 600,
+            source: "Editor".into(),
+            url: None,
+            icon_url: None,
+            domain_tag: None,
+            notes: None,
+        }).unwrap();
+
+        let insights = db.get_mirror_insights(14).unwrap();
+        assert_eq!(insights.active_days, 2);
+        assert_eq!(insights.top_project.as_deref(), Some("lifemirror-desktop"));
+        assert_eq!(insights.code_first_days, 1);
+        assert_eq!(insights.media_first_days, 1);
+        assert_eq!(insights.code_first_avg_deep_secs, 3600);
+        assert_eq!(insights.media_first_avg_deep_secs, 600);
+        assert_eq!(insights.late_night_days, 1);
+        assert_eq!(insights.after_late_morning_deep_secs, 600);
+        assert_eq!(insights.best_streak_secs, 3600);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_mirror_gravity_bridges_triggers_tipping_and_privacy() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_gravity_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("gravity.db");
+        let db = DbState::new_with_key(&db_path, "gravity_key_123").unwrap();
+
+        // Exclude private-health.example (without purging history) so we verify query-time filtering
+        db.add_excluded_domain("private-health.example", true, false).unwrap();
+
+        let today = chrono::Local::now().date_naive();
+        let d1 = today - chrono::Duration::days(2);
+        let d2 = today - chrono::Duration::days(1);
+
+        let mk_ts = |d: chrono::NaiveDate, h: u32, m: u32| -> String {
+            use chrono::TimeZone;
+            let naive = d.and_hms_opt(h, m, 0).unwrap();
+            chrono::Local.from_local_datetime(&naive).unwrap().to_rfc3339()
+        };
+
+        let ins = |d: chrono::NaiveDate, h: u32, m: u32, dur: i64, app: &str, title: &str, src: &str, url: Option<&str>, dom: Option<&str>| {
+            db.insert_activity_log(&ActivityLog {
+                id: None,
+                app_name: app.into(),
+                window_title: title.into(),
+                start_time: mk_ts(d, h, m),
+                duration: dur,
+                source: src.into(),
+                url: url.map(str::to_string),
+                icon_url: None,
+                domain_tag: dom.map(str::to_string),
+                notes: None,
+            }).unwrap();
+        };
+
+        // Day 1: github.com short bridge x2 + youtube.com short (4m, returns) + youtube.com long (15m, breaks)
+        ins(d1, 9, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 20, 120, "Google-chrome", "PR #1", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d1, 9, 23, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 34, 150, "Google-chrome", "PR #2", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d1, 9, 37, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 9, 48, 240, "Brave-browser", "Quick Rust Tip - YouTube", "Browser", Some("https://youtube.com/watch?v=1"), Some("youtube.com"));
+        ins(d1, 9, 53, 900, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Excluded domain should be ignored
+        ins(d1, 10, 10, 120, "Google-chrome", "Portal", "Browser", Some("https://private-health.example/records"), Some("private-health.example"));
+        ins(d1, 10, 13, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Thunderbird trigger followed by 4 quick switches within 15m
+        ins(d1, 10, 25, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d1, 10, 27, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d1, 10, 28, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d1, 10, 29, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d1, 10, 30, 45, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+
+        // Day 2: github.com bridge x1, youtube.com long (15m, breaks craft), Thunderbird trigger x2, plus after-hours 21:00 youtube
+        ins(d2, 9, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 20, 120, "Google-chrome", "PR #3", "Browser", Some("https://github.com/pieapps/lifemirror"), Some("github.com"));
+        ins(d2, 9, 23, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 35, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 37, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d2, 9, 38, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d2, 9, 39, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 40, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 9, 51, 60, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 53, 45, "Gnome-terminal", "Term", "Terminal", None, None);
+        ins(d2, 9, 54, 45, "Brave-browser", "Search", "Browser", Some("https://google.com"), Some("google.com"));
+        ins(d2, 9, 55, 45, "Thunderbird", "Inbox", "Communication", None, None);
+        ins(d2, 9, 56, 600, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        // Over-threshold youtube visit (15m, no craft return within 15m)
+        ins(d2, 10, 8, 900, "Brave-browser", "Long Podcast - YouTube", "Browser", Some("https://youtube.com/watch?v=2"), Some("youtube.com"));
+        // Excluded domain again
+        ins(d2, 10, 30, 120, "Google-chrome", "Portal", "Browser", Some("https://private-health.example/records"), Some("private-health.example"));
+        // After-hours youtube short visit at 21:00 should be ignored by daytime tipping logic
+        ins(d2, 21, 0, 1800, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d2, 21, 31, 900, "Brave-browser", "Evening Movie - YouTube", "Browser", Some("https://youtube.com/watch?v=3"), Some("youtube.com"));
+
+        // Add one more short youtube return on Day 2 morning before the long one? Wait: already have 1 short (4m on d1) + 1 long (15m on d2) = 2 daytime visits; add 1 more daytime long youtube on d1 afternoon so >=3 daytime visits!
+        ins(d1, 14, 0, 1200, "Antigravity IDE", "lifemirror-desktop - Antigravity IDE", "Editor", None, None);
+        ins(d1, 14, 21, 900, "Brave-browser", "Deep Dive - YouTube", "Browser", Some("https://youtube.com/watch?v=4"), Some("youtube.com"));
+
+        let insights = db.get_mirror_insights(14).unwrap();
+        assert!(insights.bridge_domains.contains(&"github.com".to_string()));
+        assert!(!insights.bridge_domains.contains(&"private-health.example".to_string()));
+        assert_eq!(insights.bridge_return_pct, 100);
+        assert_eq!(insights.tipping_domain.as_deref(), Some("youtube.com"));
+        assert_eq!(insights.tipping_safe_mins, 5);
+        assert_eq!(insights.tipping_break_pct, 100);
+        assert_eq!(insights.trigger_target.as_deref(), Some("Thunderbird"));
+        assert_eq!(insights.trigger_fragmentation_pct, 100);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

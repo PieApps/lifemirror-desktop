@@ -95,20 +95,33 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           // [text](url) with safe protocol verification
           const label = match[3];
           const href = match[4];
-          elements.push(
-            <a
-              key={`link-${match.index}`}
-              href={href}
-              onClick={(e) => {
-                e.preventDefault();
-                handleSafeOpenUrl(href);
-              }}
-              className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer"
-            >
-              <span>{label}</span>
-              <ExternalLink className="w-3 h-3 opacity-70" />
-            </a>
-          );
+          let isSafe = false;
+          try {
+            const parsed = new URL(href);
+            isSafe = parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {}
+          if (isSafe) {
+            elements.push(
+              <a
+                key={`link-${match.index}`}
+                href={href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleSafeOpenUrl(href);
+                }}
+                className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer"
+              >
+                <span>{label}</span>
+                <ExternalLink className="w-3 h-3 opacity-70" />
+              </a>
+            );
+          } else {
+            elements.push(
+              <span key={`link-${match.index}`} className="text-[var(--text-muted)]">
+                {label}
+              </span>
+            );
+          }
         } else if (match[5] !== undefined) {
           // `code`
           elements.push(
@@ -343,7 +356,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     <div className={`markdown-renderer space-y-1 ${className}`}>
       {/* Top Executive KPI Strip */}
       {hasKpis && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 p-3 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
+        <div className="grid grid-cols-2 @[520px]:grid-cols-4 gap-2 mb-4 p-3 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
           {frontmatter.active_duration && (
             <div className="flex flex-col p-2.5 rounded-xl bg-[var(--card-bg)] border border-[var(--border-color)]">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">

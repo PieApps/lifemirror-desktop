@@ -1,5 +1,5 @@
 use crate::db::{DbState, MemoryNode};
-use crate::inference::get_inference_provider;
+use crate::inference::{get_inference_provider, InferenceError, InferenceOrigin};
 use std::sync::Arc;
 use rusqlite::params;
 
@@ -14,10 +14,13 @@ impl EntityExtractor {
     }
 
     /// Processes a raw MemoryNode, extracts entities from its constituent events,
-    /// and links them in the database. Updates status to 'processed'.
-    pub async fn process_node(&self, mut node: MemoryNode) -> Result<MemoryNode, String> {
-        let node_id = node.id.ok_or("Node has no ID")?;
-        let events = self.db.get_session_events(node_id).map_err(|e| e.to_string())?;
+    /// and links them in the database. Updates status to 'processed' only if tag inference succeeds.
+    pub async fn process_node(&self, mut node: MemoryNode) -> Result<MemoryNode, InferenceError> {
+        let node_id = node.id.ok_or_else(|| InferenceError::Api("Node has no ID".into()))?;
+        let events = self
+            .db
+            .get_session_events(node_id)
+            .map_err(|e| InferenceError::Api(e.to_string()))?;
 
         let mut domains = Vec::new();
         let mut files = Vec::new();
@@ -76,7 +79,9 @@ impl EntityExtractor {
         let prompt = format!("Given the following user activity log, extract 3-5 comma-separated semantic tags (technologies, topics, or intent) that describe what the user is doing. ONLY output the comma-separated list, nothing else.\n\nLogs:\n{}", context_str);
         
         let provider = get_inference_provider(self.db.clone());
-        if let Ok(tags_resp) = provider.prompt(&prompt).await {
+        let tags_resp = provider.prompt(&prompt, InferenceOrigin::Background).await?;
+
+        {
             let conn = self.db.conn.lock().unwrap();
             let tags: Vec<&str> = tags_resp.split(',').map(|s| s.trim()).collect();
             for tag in tags {
@@ -87,11 +92,12 @@ impl EntityExtractor {
                     conn.execute("INSERT OR IGNORE INTO node_entities (node_id, entity_type, entity_id) VALUES (?1, 'technology', ?2)", params![node_id, id]).unwrap_or(0);
                 }
             }
-        }
 
-        {
-            let conn = self.db.conn.lock().unwrap();
-            conn.execute("UPDATE memory_nodes SET status = 'processed' WHERE id = ?1", params![node_id]).unwrap_or(0);
+            conn.execute(
+                "UPDATE memory_nodes SET status = 'processed', embed_attempts = 0, next_retry_at = NULL, last_error = NULL WHERE id = ?1",
+                params![node_id],
+            )
+            .unwrap_or(0);
         }
 
         node.status = "processed".to_string();

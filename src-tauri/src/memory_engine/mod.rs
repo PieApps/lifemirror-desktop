@@ -6,5 +6,4 @@ pub mod entity_extractor;
 pub mod project_classifier;
 pub mod embedding_engine;
 pub mod retriever;
-pub mod reflection_engine;
 pub mod resume_context;

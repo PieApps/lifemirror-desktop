@@ -414,12 +414,17 @@ fn add_journal(
     state: State<'_, Arc<DbState>>,
     notes: String,
     activity_id: Option<i64>,
+    activity_ids: Option<Vec<i64>>,
 ) -> Result<i64, String> {
     if notes.len() > 65536 {
         return Err("Journal note exceeds maximum length (64KB)".to_string());
     }
     let timestamp = chrono::Utc::now().to_rfc3339();
-    if let Some(id) = activity_id {
+    if let Some(ids) = activity_ids {
+        for id in ids {
+            let _ = state.update_activity_notes(id, &notes);
+        }
+    } else if let Some(id) = activity_id {
         let _ = state.update_activity_notes(id, &notes);
     }
     state
@@ -487,7 +492,8 @@ fn set_db_setting(
             .map_err(|e| format!("Invalid AI URL: {e}"))?;
     }
     if key == "cloud_base_url" && !value.trim().is_empty() {
-        crate::inference::validate_cloud_url(&value)
+        let allow_lan = state.get_setting("cloud_allow_lan").unwrap_or_default() == "true";
+        crate::inference::validate_cloud_url_with_options(&value, allow_lan)
             .map_err(|e| format!("Invalid Cloud URL: {e}"))?;
     }
     if key.len() > 128 {
@@ -496,7 +502,25 @@ fn set_db_setting(
     if value.len() > 65536 {
         return Err("Setting value exceeds maximum length (64KB)".to_string());
     }
-    state.set_setting(&key, &value).map_err(|e| e.to_string())
+    state.set_setting(&key, &value).map_err(|e| e.to_string())?;
+    if matches!(
+        key.as_str(),
+        "ai_provider"
+            | "cloud_provider"
+            | "cloud_model"
+            | "cloud_embed_model"
+            | "cloud_base_url"
+            | "cloud_allow_lan"
+            | "cloud_api_key"
+            | "ollama_url"
+            | "ollama_model"
+            | "ollama_embedding_model"
+    ) {
+        let _ = state.reset_failed_memory_nodes();
+        crate::memory_engine::queue::reset_stage_pauses();
+        crate::inference::cloud::reset_cloud_circuit_breaker();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -609,6 +633,48 @@ fn get_memory_nodes_for_day(
     Ok(frontend_nodes)
 }
 
+fn hydrate_frontend_nodes(db: &DbState, nodes: Vec<db::MemoryNode>) -> Vec<FrontendMemoryNode> {
+    let mut frontend_nodes = Vec::new();
+    for node in nodes {
+        let node_id = node.id.unwrap_or(0);
+        let activities = db.get_activities_for_node(node_id).unwrap_or_default();
+        let sub_events = db.get_sub_events_for_node(node_id).unwrap_or_default();
+        frontend_nodes.push(FrontendMemoryNode {
+            node,
+            activities,
+            sub_events,
+        });
+    }
+    frontend_nodes
+}
+
+async fn search_memory_nodes_impl(
+    db: &Arc<DbState>,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<FrontendMemoryNode>, String> {
+    let limit = limit.clamp(1, 100);
+    let can_semantic = db.get_ai_provider_mode() == AiProviderMode::Local
+        && query.trim().chars().count() >= 3
+        && db.has_embedded_nodes().unwrap_or(false);
+
+    if can_semantic {
+        use crate::inference::{get_inference_provider, InferenceOrigin};
+        use memory_engine::retriever::Retriever;
+        let provider = get_inference_provider(db.clone());
+        if let Ok((query_vector, _, _)) = provider.embed(query, InferenceOrigin::Background).await {
+            let retriever = Retriever::new(db.clone());
+            if let Ok(scored_nodes) = retriever.retrieve(&query_vector, limit as usize).await {
+                let nodes: Vec<db::MemoryNode> = scored_nodes.into_iter().map(|(n, _)| n).collect();
+                return Ok(hydrate_frontend_nodes(db, nodes));
+            }
+        }
+    }
+
+    let nodes = db.search_memory_nodes(query, limit).map_err(|e| e.to_string())?;
+    Ok(hydrate_frontend_nodes(db, nodes))
+}
+
 #[tauri::command]
 #[allow(dead_code)]
 async fn search_memory_nodes(
@@ -616,51 +682,7 @@ async fn search_memory_nodes(
     query: String,
     limit: i64,
 ) -> Result<Vec<FrontendMemoryNode>, String> {
-    let limit = limit.clamp(1, 100);
-    use crate::inference::get_inference_provider;
-    use memory_engine::retriever::Retriever;
-    let provider = get_inference_provider(state.inner().clone());
-    match provider.embed(&query).await {
-        Ok((query_vector, _, _)) => {
-            let retriever = Retriever::new(state.inner().clone());
-            match retriever.retrieve(&query_vector, limit as usize).await {
-                Ok(scored_nodes) => {
-                    let mut frontend_nodes = Vec::new();
-                    for (node, _score) in scored_nodes {
-                        let node_id = node.id.unwrap_or(0);
-                        let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                        let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-                    }
-                    Ok(frontend_nodes)
-                },
-                Err(e) => {
-                    println!("[search_memory_nodes] Semantic retrieval failed: {}. Falling back to SQL LIKE.", e);
-                    let nodes = state.search_memory_nodes(&query, limit).map_err(|e| e.to_string())?;
-                    let mut frontend_nodes = Vec::new();
-                    for node in nodes {
-                        let node_id = node.id.unwrap_or(0);
-                        let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                        let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-                    }
-                    Ok(frontend_nodes)
-                }
-            }
-        },
-        Err(e) => {
-            println!("[search_memory_nodes] Embedding failed: {}. Falling back to SQL LIKE.", e);
-            let nodes = state.search_memory_nodes(&query, limit).map_err(|e| e.to_string())?;
-            let mut frontend_nodes = Vec::new();
-            for node in nodes {
-                let node_id = node.id.unwrap_or(0);
-                let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-                let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-                frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-            }
-            Ok(frontend_nodes)
-        }
-    }
+    search_memory_nodes_impl(state.inner(), &query, limit).await
 }
 
 #[tauri::command]
@@ -690,6 +712,169 @@ fn add_distraction_rule(db: State<'_, Arc<DbState>>, rule_type: String, value: S
 #[tauri::command]
 fn delete_distraction_rule(db: State<'_, Arc<DbState>>, id: i64) -> Result<(), String> {
     db.delete_distraction_rule(id).map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct LocalMusicTrack {
+    pub name: String,
+    pub path: String,
+    pub extension: String,
+    pub size_mb: f64,
+}
+
+fn expand_home_tilde(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home_dir = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()));
+        if let Some(home) = home_dir {
+            return trimmed.replacen('~', &home, 1);
+        }
+    }
+    trimmed.to_string()
+}
+
+fn user_music_root() -> Option<std::path::PathBuf> {
+    let home_dir = std::env::var("HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()))?;
+    Some(std::path::Path::new(&home_dir).join("Music"))
+}
+
+#[tauri::command]
+fn get_default_music_dir() -> String {
+    user_music_root()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn validate_open_system_path_in_roots(
+    raw_path: &str,
+    approved_roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    let expanded = expand_home_tilde(raw_path);
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() {
+        return Err("Path cannot be empty".to_string());
+    }
+    if trimmed.starts_with('-') {
+        return Err("Invalid path prefix".to_string());
+    }
+
+    let candidate = std::path::PathBuf::from(trimmed);
+    let can_path = std::fs::canonicalize(&candidate)
+        .map_err(|e| format!("Path is not accessible: {e}"))?;
+
+    let in_approved_root = approved_roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|can_root| can_path.starts_with(&can_root))
+            .unwrap_or(false)
+    });
+    if !in_approved_root {
+        return Err("Access denied: path is outside approved vault and music directories".to_string());
+    }
+
+    if !can_path.is_dir() {
+        let allowed_exts = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "opus", "wma", "md"];
+        let ext_ok = can_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| allowed_exts.contains(&e.to_ascii_lowercase().as_str()))
+            .unwrap_or(false);
+        if !ext_ok {
+            return Err("Unsupported file type for system open".to_string());
+        }
+    }
+
+    Ok(can_path)
+}
+
+#[tauri::command]
+fn list_local_music_tracks(folder_path: Option<String>) -> Result<Vec<LocalMusicTrack>, String> {
+    let Some(music_root) = user_music_root() else {
+        return Ok(Vec::new());
+    };
+    let target = match folder_path {
+        Some(p) if !p.trim().is_empty() => expand_home_tilde(&p),
+        _ => music_root.to_string_lossy().to_string(),
+    };
+
+    let Ok(can_root) = std::fs::canonicalize(&music_root) else {
+        return Ok(Vec::new());
+    };
+    let Ok(can_target) = std::fs::canonicalize(&target) else {
+        return Ok(Vec::new());
+    };
+    if !can_target.starts_with(&can_root) || !can_target.is_dir() {
+        return Err("Music folder must be inside your Music directory".to_string());
+    }
+
+    let audio_exts = ["mp3", "flac", "wav", "m4a", "ogg", "aac", "opus", "wma"];
+    let mut tracks = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(&can_target) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(ext) = p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()) {
+                    if audio_exts.contains(&ext.as_str()) {
+                        let name = p.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Unknown Track")
+                            .to_string();
+                        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        let size_mb = (size_bytes as f64) / (1024.0 * 1024.0);
+                        tracks.push(LocalMusicTrack {
+                            name,
+                            path: p.to_string_lossy().to_string(),
+                            extension: ext,
+                            size_mb: (size_mb * 10.0).round() / 10.0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    tracks.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(tracks)
+}
+
+#[tauri::command]
+fn open_system_path(db: State<'_, Arc<DbState>>, path: String) -> Result<(), String> {
+    let mut approved_roots = vec![vault::resolve_vault_path(&db)];
+    if let Some(music_root) = user_music_root() {
+        approved_roots.push(music_root);
+    }
+    let can_path = validate_open_system_path_in_roots(&path, &approved_roots)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&can_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&can_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&can_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -770,6 +955,16 @@ fn get_hourly_heatmap(
 ) -> Result<Vec<HourlyMetric>, String> {
     state
         .get_hourly_heatmap_metrics(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_mirror_insights(
+    state: State<'_, Arc<DbState>>,
+    days: Option<i64>,
+) -> Result<db::MirrorInsightsData, String> {
+    state
+        .get_mirror_insights(days.unwrap_or(14))
         .map_err(|e| e.to_string())
 }
 
@@ -1024,58 +1219,7 @@ async fn test_cloud_connection(
     api_key: String,
     model: String,
 ) -> Result<bool, String> {
-    let clean_url = base_url.trim().trim_end_matches('/');
-    if clean_url.is_empty() {
-        return Err("Cloud base URL is empty.".to_string());
-    }
-    if api_key.trim().is_empty() {
-        return Err("API key is empty.".to_string());
-    }
-
-    // SSRF validation against private/internal networks and cloud metadata endpoints
-    let validated_url = crate::inference::validate_cloud_url(clean_url).map_err(|e| e.to_string())?;
-
-    let endpoint = if validated_url.ends_with("/chat/completions") {
-        validated_url
-    } else {
-        format!("{validated_url}/chat/completions")
-    };
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-
-    let payload = serde_json::json!({
-        "model": if model.trim().is_empty() { "gpt-4o-mini" } else { model.trim() },
-        "messages": [
-            { "role": "user", "content": "ping" }
-        ],
-        "max_tokens": 1
-    });
-
-    let res = client
-        .post(&endpoint)
-        .header("Authorization", format!("Bearer {}", api_key.trim()))
-        .header("Content-Type", "application/json")
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("Network connection failed: {e}"))?;
-
-    let status = res.status();
-    if status.is_success() {
-        Ok(true)
-    } else {
-        let err_text = res.text().await.unwrap_or_default();
-        if status.as_u16() == 401 {
-            Err("Authentication failed: Invalid API key.".to_string())
-        } else if status.as_u16() == 429 {
-            Err("Rate limit reached or quota exceeded on your cloud provider account.".to_string())
-        } else {
-            Err(format!("Provider returned HTTP {status}: {err_text}"))
-        }
-    }
+    crate::inference::cloud::CloudProvider::test_connection(&base_url, &api_key, &model).await
 }
 
 #[tauri::command]
@@ -1141,7 +1285,25 @@ fn clear_cloud_ai_key(
     state.set_setting("cloud_api_key", "").map_err(|e| e.to_string())?;
     state.set_setting("cloud_disclosure_accepted", "false").map_err(|e| e.to_string())?;
     state.set_setting("ai_provider", "off").map_err(|e| e.to_string())?;
+    let _ = state.reset_failed_memory_nodes();
+    crate::memory_engine::queue::reset_stage_pauses();
+    crate::inference::cloud::reset_cloud_circuit_breaker();
     Ok(())
+}
+
+#[tauri::command]
+fn retry_failed_memory_nodes(
+    state: tauri::State<'_, Arc<DbState>>,
+) -> Result<usize, String> {
+    let reset_count = state.reset_failed_memory_nodes().map_err(|e| e.to_string())?;
+    crate::memory_engine::queue::reset_stage_pauses();
+    crate::inference::cloud::reset_cloud_circuit_breaker();
+    Ok(reset_count)
+}
+
+#[tauri::command]
+fn get_cloud_request_stats() -> crate::inference::cloud::CloudRequestStats {
+    crate::inference::cloud::get_cloud_request_stats()
 }
 
 #[tauri::command]
@@ -1149,11 +1311,12 @@ async fn run_cloud_ai_completion(
     state: tauri::State<'_, Arc<DbState>>,
     prompt: String,
 ) -> Result<String, String> {
-    use crate::inference::InferenceProvider;
-    let provider = crate::inference::cloud::CloudProvider {
-        db: state.inner().clone(),
-    };
-    provider.prompt(&prompt).await.map_err(|e| e.to_string())
+    use crate::inference::{InferenceOrigin, InferenceProvider};
+    let provider = crate::inference::cloud::CloudProvider::new(state.inner().clone());
+    provider
+        .prompt(&prompt, InferenceOrigin::Explicit)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1337,13 +1500,33 @@ pub fn run() {
     let incognito_state_tracker = incognito_state.clone();
 
     // Build and run the Tauri app
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+    let single_instance_id = match env::AppEnvironment::detect(None) {
+        env::AppEnvironment::Production => "com.lifemirror.desktop",
+        env::AppEnvironment::Development => {
+            #[cfg(debug_assertions)]
+            if std::env::var("LIFEMIRROR_DATA_DIR").is_ok() {
+                "com.lifemirror.desktop.agent"
+            } else {
+                "com.lifemirror.desktop.dev"
             }
-        }))
+            #[cfg(not(debug_assertions))]
+            "com.lifemirror.desktop.dev"
+        }
+        env::AppEnvironment::Testing => "com.lifemirror.desktop.test",
+    };
+
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_single_instance::Builder::new()
+                .dbus_id(single_instance_id)
+                .callback(|app, _args, _cwd| {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(db_arc.clone())
@@ -1358,7 +1541,7 @@ pub fn run() {
             let app_handle = app.handle().clone();
             let db_for_setup = db_arc_setup.clone();
             tauri::async_runtime::spawn(async move {
-                if db_for_setup.get_ai_provider_mode() == AiProviderMode::Off {
+                if db_for_setup.get_ai_provider_mode() != AiProviderMode::Local {
                     return;
                 }
                 if db_for_setup.get_ai_processing_mode() != AiProcessingMode::Continuous {
@@ -1367,11 +1550,18 @@ pub fn run() {
                     return;
                 }
                 let provider = crate::inference::get_inference_provider(db_for_setup.clone());
-                match provider.check_health(crate::inference::ModelPurpose::Embedding).await {
+                match provider
+                    .check_health(
+                        crate::inference::ModelPurpose::Embedding,
+                        crate::inference::InferenceOrigin::Background,
+                    )
+                    .await
+                {
                     Ok(true) => {},
                     Ok(false) => {
-                        let mut model = db_for_setup.get_setting("ollama_embedding_model").unwrap_or_default();
-                        if model.is_empty() || model == "false" { model = "nomic-embed-text".to_string(); }
+                        let model = db_for_setup
+                            .get_setting_opt("ollama_embedding_model")
+                            .unwrap_or_else(|| "nomic-embed-text".to_string());
                         let _ = app_handle.emit("embedding-model-missing", serde_json::json!({
                             "model": model
                         }));
@@ -1454,6 +1644,7 @@ pub fn run() {
             get_weekly_summary,
             get_monthly_summary,
             get_hourly_heatmap,
+            get_mirror_insights,
             get_chat_history,
             add_chat_message,
             clear_chat_history,
@@ -1466,6 +1657,7 @@ pub fn run() {
             fix_autostart_registry_path,
             generate_resume_context,
             sync_day_memories,
+            retry_failed_memory_nodes,
             ai::generate_chat_suggestions,
             pull_ai_model,
             get_excluded_domains,
@@ -1477,6 +1669,7 @@ pub fn run() {
             test_cloud_connection,
             get_recent_preview_payload,
             clear_cloud_ai_key,
+            get_cloud_request_stats,
             run_cloud_ai_completion,
             vault::get_vault_directory,
             vault::set_vault_directory,
@@ -1490,8 +1683,127 @@ pub fn run() {
             vault::compile_period_note,
             vault::delete_vault_file,
             vault::clear_and_archive_vault,
-            get_app_environment
+            get_app_environment,
+            get_default_music_dir,
+            list_local_music_tracks,
+            open_system_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn test_search_memory_nodes_cloud_mode_uses_like_with_zero_http_hits() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicU64::new(0));
+        let hits_c = hits.clone();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                hits_c.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await;
+            }
+        });
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_search_cloud_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("search.db");
+        let db = Arc::new(DbState::new_with_key(&db_path, "search_key_123").unwrap());
+
+        db.set_setting("ai_provider", "cloud").unwrap();
+        db.set_setting("cloud_disclosure_accepted", "true").unwrap();
+        db.set_setting("cloud_api_key", "test-key").unwrap();
+        db.set_setting("cloud_base_url", &format!("http://127.0.0.1:{}/v1", addr.port()))
+            .unwrap();
+
+        db.insert_memory_node(&db::MemoryNode {
+            id: None,
+            title: "Rust Refactoring Session".into(),
+            summary: Some("Hardened Cloud AI pipeline".into()),
+            node_type: "session".into(),
+            importance_score: 0.8,
+            confidence: 0.9,
+            embedding_id: None,
+            status: "summarized".into(),
+            timestamp: "2026-11-30T09:00:00Z".into(),
+            activities: None,
+            sub_events: None,
+        })
+        .unwrap();
+
+        let results = search_memory_nodes_impl(&db, "Cloud AI", 10).await.unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].node.title, "Rust Refactoring Session");
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "Cloud search must make 0 HTTP requests");
+
+        // Single-character SQL LIKE query must also work with 0 HTTP hits
+        let single_char_results = search_memory_nodes_impl(&db, "R", 10).await.unwrap();
+        assert_eq!(single_char_results.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_open_system_path_validator_allowlist() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_open_path_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("vault");
+        let music_dir = temp_dir.join("Music");
+        let outside_dir = temp_dir.join("outside");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&music_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let track = music_dir.join("ambient.mp3");
+        let md = vault_dir.join("note.md");
+        let script = vault_dir.join("evil.sh");
+        let outside = outside_dir.join("secret.mp3");
+        std::fs::write(&track, b"mp3").unwrap();
+        std::fs::write(&md, b"# note").unwrap();
+        std::fs::write(&script, b"#!/bin/sh").unwrap();
+        std::fs::write(&outside, b"mp3").unwrap();
+
+        let roots = vec![vault_dir.clone(), music_dir.clone()];
+
+        // Allowed
+        assert!(validate_open_system_path_in_roots(music_dir.to_str().unwrap(), &roots).is_ok());
+        assert!(validate_open_system_path_in_roots(track.to_str().unwrap(), &roots).is_ok());
+        assert!(validate_open_system_path_in_roots(md.to_str().unwrap(), &roots).is_ok());
+
+        // Rejected: schemes, flags, outside dirs, traversal, disallowed extensions
+        assert!(validate_open_system_path_in_roots("https://evil.com", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("file:///etc/passwd", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("-rf", &roots).is_err());
+        assert!(validate_open_system_path_in_roots("", &roots).is_err());
+        assert!(validate_open_system_path_in_roots(outside.to_str().unwrap(), &roots).is_err());
+        assert!(validate_open_system_path_in_roots(script.to_str().unwrap(), &roots).is_err());
+        assert!(
+            validate_open_system_path_in_roots(
+                &format!("{}/../outside/secret.mp3", music_dir.display()),
+                &roots
+            )
+            .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

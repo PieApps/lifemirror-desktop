@@ -26,6 +26,7 @@ import {
   restoreMetaCache,
   loadExcludedEntries,
   getExcludedDomainsList,
+  previewLocalDomainPurge,
   addExcludedDomain,
   removeExcludedDomain,
   handleDesktopSyncExcludedDomains,
@@ -137,7 +138,11 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
 
 // ── Extension IPC & Action Dispatcher ───────────────────────────────────────
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (sender.id && sender.id !== chrome.runtime.id) {
+  if (!request || typeof request.action !== "string") {
+    return false;
+  }
+
+  if (sender.id !== chrome.runtime.id) {
     return false;
   }
 
@@ -230,17 +235,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   // Fetch today's aggregated analytics
   if (request.action === "get_today_analytics") {
     const todayKey = getTodayKey();
-    chrome.storage.local.get([todayKey]).then((res) => {
-      sendResponse(res[todayKey] || null);
-    });
+    chrome.storage.local.get([todayKey])
+      .then((res) => sendResponse(res[todayKey] || null))
+      .catch((err) => sendResponse({ error: err.message }));
     return true;
   }
 
   // 1-Click Easy Revise: User overrides category tag
   if (request.action === "update_tag") {
-    updateCategoryTag(request.domain, request.newCategory).then(() => {
-      sendResponse({ success: true });
-    });
+    updateCategoryTag(request.domain, request.newCategory)
+      .then(() => sendResponse({ success: true }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
@@ -248,18 +253,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "delete_single_session") {
     const { domain, title, url } = request;
     const { profileId } = getProfileIdentity();
-    deleteSingleSession(domain, title, url).then(() => {
-      forwardDeleteActivity(url, title, profileId);
-      sendResponse({ success: true });
-    });
+    deleteSingleSession(domain, title, url)
+      .then(() => {
+        forwardDeleteActivity(url, title, profileId);
+        sendResponse({ success: true });
+      })
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
   // User requests clearing local browser data
   if (request.action === "clear_local_data") {
-    clearLocalData().then(() => {
-      sendResponse({ success: true });
-    });
+    clearLocalData()
+      .then(() => sendResponse({ success: true }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
@@ -271,9 +278,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   // Profile Identity: Update friendly label
   if (request.action === "update_profile_label") {
-    updateProfileLabel(request.label).then((profileLabel) => {
-      sendResponse({ success: true, profileLabel });
-    });
+    updateProfileLabel(request.label)
+      .then((profileLabel) => sendResponse({ success: true, profileLabel }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
@@ -284,7 +291,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       profileId: request.profileId,
       cursor: request.cursor || null,
       limit: request.limit || 25,
-      date: request.date || null
+      date: request.date || null,
+      query: request.query || null,
+      tag: request.tag || null
     })
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ error: err.message, items: [], nextCursor: null }));
@@ -335,29 +344,42 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   // Domain Exclusion: Get list of active excluded domains
   if (request.action === "get_excluded_domains") {
-    sendResponse({ entries: getExcludedDomainsList() });
+    const entries = getExcludedDomainsList();
+    sendResponse({ excludedDomains: entries, entries });
+    return true;
+  }
+
+  // Domain Exclusion: Preview matching local sessions before excluding
+  if (request.action === "preview_domain_purge") {
+    previewLocalDomainPurge(request.domain, request.includeSubdomains !== false)
+      .then((preview) => sendResponse(preview))
+      .catch((err) => sendResponse({ error: err.message, matchingSessions: 0, matchingHosts: [] }));
     return true;
   }
 
   // Domain Exclusion: Add excluded domain
   if (request.action === "add_excluded_domain") {
-    addExcludedDomain(request.domain, request.includeSubdomains, request.purgeHistory).then(({ entry, purgedCount }) => {
-      forwardSyncExcludedDomains([entry]);
-      sendResponse({
-        success: true,
-        domain: entry.domain,
-        purgedSessions: purgedCount
-      });
-    });
+    addExcludedDomain(request.domain, request.includeSubdomains, request.purgeHistory)
+      .then(({ entry, purgedCount }) => {
+        forwardSyncExcludedDomains([entry]);
+        sendResponse({
+          success: true,
+          domain: entry.domain,
+          purgedSessions: purgedCount
+        });
+      })
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
   // Domain Exclusion: Remove excluded domain
   if (request.action === "remove_excluded_domain") {
-    removeExcludedDomain(request.domain).then((entry) => {
-      forwardSyncExcludedDomains([entry]);
-      sendResponse({ success: true, domain: entry.domain });
-    });
+    removeExcludedDomain(request.domain)
+      .then((entry) => {
+        forwardSyncExcludedDomains([entry]);
+        sendResponse({ success: true, domain: entry.domain });
+      })
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 });

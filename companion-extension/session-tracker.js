@@ -256,6 +256,50 @@ export async function purgeLocalDomainData(domain, includeSubdomains = true) {
   return purgedCount;
 }
 
+export async function previewLocalDomainPurge(domain, includeSubdomains = true) {
+  const cleanDomain = (domain || "").toLowerCase();
+  if (!cleanDomain) {
+    return { matchingSessions: 0, matchingHosts: [] };
+  }
+
+  let matchingSessions = 0;
+  const matchingHostsSet = new Set();
+
+  try {
+    const allDailyKeys = await getDailyKeys();
+    const data = await chrome.storage.local.get(allDailyKeys);
+
+    for (const key of allDailyKeys) {
+      const dayRecord = data[key];
+      if (!dayRecord) continue;
+
+      if (dayRecord.domains) {
+        for (const dom of Object.keys(dayRecord.domains)) {
+          if (globalThis.LifeMirrorDomainRules.hostMatches(dom, cleanDomain, includeSubdomains)) {
+            matchingHostsSet.add(dom);
+          }
+        }
+      }
+
+      if (Array.isArray(dayRecord.recentSessions)) {
+        for (const s of dayRecord.recentSessions) {
+          if (s && s.domain && globalThis.LifeMirrorDomainRules.hostMatches(s.domain, cleanDomain, includeSubdomains)) {
+            matchingSessions++;
+            matchingHostsSet.add(s.domain);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[LifeMirror] Preview domain purge error:", err);
+  }
+
+  return {
+    matchingSessions,
+    matchingHosts: Array.from(matchingHostsSet).slice(0, 10)
+  };
+}
+
 export async function handleDesktopSyncExcludedDomains(desktopEntries) {
   if (!Array.isArray(desktopEntries)) return;
   const prevExcluded = new Set(

@@ -284,22 +284,12 @@ Insights (exactly 3 lines):`;
   }, [selectedDate, isIncognito]);
 
   const handleSendChat = async (overrideText?: string) => {
-    const startMsg = `[DEBUG Chat Flow] Starting chat request with overrideText: ${overrideText}, chatInput: ${chatInput}`;
-    console.log(startMsg);
-    invoke("log_debug", { msg: startMsg }).catch(console.error);
-
     const textToSend = (overrideText || chatInput).trim();
     if (!textToSend || chatLoading) {
-      const skipMsg = "[DEBUG Chat Flow] Skipping request because text is empty or already loading.";
-      console.log(skipMsg);
-      invoke("log_debug", { msg: skipMsg }).catch(console.error);
       return;
     }
 
     if (!ollamaUrl || ollamaUrl === "false" || ollamaUrl === "disabled" || !ollamaModel || ollamaModel === "false" || ollamaModel === "disabled") {
-      const skipMsg2 = `[DEBUG Chat Flow] Skipping request because Ollama is disabled or incomplete. URL: ${ollamaUrl}, Model: ${ollamaModel}`;
-      console.log(skipMsg2);
-      invoke("log_debug", { msg: skipMsg2 }).catch(console.error);
       const errMsg = "Ollama is disabled or configuration is incomplete.";
       if (isIncognito) {
         setVolatileChatHistory(prev => [

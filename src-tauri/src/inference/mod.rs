@@ -1,4 +1,5 @@
 use crate::db::{AiProviderMode, DbState};
+use std::net::IpAddr;
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -6,6 +7,12 @@ pub mod ollama;
 pub mod cloud;
 use ollama::OllamaProvider;
 use cloud::CloudProvider;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InferenceOrigin {
+    Explicit,
+    Background,
+}
 
 #[derive(Error, Debug)]
 pub enum InferenceError {
@@ -17,10 +24,87 @@ pub enum InferenceError {
     Config(String),
     #[error("API error: {0}")]
     Api(String),
+    #[error("HTTP {status}: {message}")]
+    HttpStatus { status: u16, message: String },
     #[error("Model not found: {0}")]
     ModelNotFound(String),
+    #[error("Provider offline: {0}")]
+    Offline(String),
     #[error("AI model is deactivated")]
     Disabled,
+    #[error("Background AI requests are blocked in Cloud mode")]
+    BackgroundBlocked,
+    #[error("{0}")]
+    CircuitOpen(String),
+}
+
+impl InferenceError {
+    /// Returns true if the failure affects the whole provider/stage (offline, auth, missing model,
+    /// rate limit, server error, circuit open, or blocked background call) so batch callers should
+    /// abort remaining items in the current cycle.
+    pub fn is_provider_level(&self) -> bool {
+        match self {
+            Self::Offline(_)
+            | Self::ModelNotFound(_)
+            | Self::Config(_)
+            | Self::Disabled
+            | Self::BackgroundBlocked
+            | Self::CircuitOpen(_) => true,
+            Self::Network(e) => e.is_connect() || e.is_timeout(),
+            Self::HttpStatus { status, message } => {
+                if matches!(status, 401 | 403 | 404 | 429 | 500..=599) {
+                    return true;
+                }
+                if *status == 400 {
+                    let low = message.to_lowercase();
+                    // Generic payload/context-length 400s are node-specific; invalid-model 400s are systemic
+                    return low.contains("model") && (low.contains("invalid") || low.contains("not found") || low.contains("does not exist"));
+                }
+                false
+            }
+            Self::Json(_) | Self::Api(_) => false,
+        }
+    }
+
+    /// Transient offline/connection/rate-limit/server errors must NOT burn per-node retry cap.
+    pub fn counts_toward_cap(&self) -> bool {
+        match self {
+            Self::Network(_) | Self::Offline(_) | Self::CircuitOpen(_) | Self::BackgroundBlocked | Self::Disabled => false,
+            Self::HttpStatus { status, .. } if matches!(status, 429 | 500..=599) => false,
+            _ => true,
+        }
+    }
+
+    /// Returns a strictly redacted error category + HTTP status suitable for logs and DB `last_error`.
+    /// Never contains API keys, headers, prompt text, URLs, or response bodies.
+    pub fn redacted_category(&self) -> String {
+        match self {
+            Self::Network(e) => {
+                if e.is_timeout() {
+                    "network_timeout".to_string()
+                } else if e.is_connect() {
+                    "network_connect".to_string()
+                } else {
+                    "network_error".to_string()
+                }
+            }
+            Self::Json(_) => "json_parse_error".to_string(),
+            Self::Config(_) => "config_error".to_string(),
+            Self::Api(_) => "api_error".to_string(),
+            Self::HttpStatus { status, .. } => match status {
+                401 | 403 => format!("http_{status}:auth_failed"),
+                404 => "http_404:not_found".to_string(),
+                429 => "http_429:rate_limited".to_string(),
+                500..=599 => format!("http_{status}:server_error"),
+                _ => format!("http_{status}:rejected"),
+            },
+            Self::ModelNotFound(_) => "model_not_found".to_string(),
+            Self::Offline(_) => "provider_offline".to_string(),
+            Self::Disabled => "provider_disabled".to_string(),
+            Self::BackgroundBlocked => "background_blocked".to_string(),
+            Self::CircuitOpen(_) => "circuit_open".to_string(),
+        }
+    }
 }
 
 /// Defines the operational purpose for the inference provider.
@@ -33,14 +117,14 @@ pub enum ModelPurpose {
 
 #[async_trait::async_trait]
 pub trait InferenceProvider: Send + Sync {
-    /// Generate a text response based on a prompt
-    async fn prompt(&self, prompt: &str) -> Result<String, InferenceError>;
-    
-    /// Generate vector embeddings for a given text
-    async fn embed(&self, text: &str) -> Result<(Vec<f32>, String, String), InferenceError>;
-    
+    /// Generate a text response based on a prompt with explicit call origin
+    async fn prompt(&self, prompt: &str, origin: InferenceOrigin) -> Result<String, InferenceError>;
+
+    /// Generate vector embeddings for a given text with explicit call origin
+    async fn embed(&self, text: &str, origin: InferenceOrigin) -> Result<(Vec<f32>, String, String), InferenceError>;
+
     /// Verify that the provider is properly configured and the required models are available
-    async fn check_health(&self, purpose: ModelPurpose) -> Result<bool, InferenceError>;
+    async fn check_health(&self, purpose: ModelPurpose, origin: InferenceOrigin) -> Result<bool, InferenceError>;
 
     /// Fast circuit-breaker: checks if the local AI service is online and responding (sub-second timeout)
     async fn is_available(&self) -> bool;
@@ -55,15 +139,15 @@ pub struct DisabledProvider;
 
 #[async_trait::async_trait]
 impl InferenceProvider for DisabledProvider {
-    async fn prompt(&self, _prompt: &str) -> Result<String, InferenceError> {
+    async fn prompt(&self, _prompt: &str, _origin: InferenceOrigin) -> Result<String, InferenceError> {
         Err(InferenceError::Disabled)
     }
 
-    async fn embed(&self, _text: &str) -> Result<(Vec<f32>, String, String), InferenceError> {
+    async fn embed(&self, _text: &str, _origin: InferenceOrigin) -> Result<(Vec<f32>, String, String), InferenceError> {
         Err(InferenceError::Disabled)
     }
 
-    async fn check_health(&self, _purpose: ModelPurpose) -> Result<bool, InferenceError> {
+    async fn check_health(&self, _purpose: ModelPurpose, _origin: InferenceOrigin) -> Result<bool, InferenceError> {
         Ok(false)
     }
 
@@ -84,15 +168,83 @@ impl InferenceProvider for DisabledProvider {
 pub fn get_inference_provider(db: Arc<DbState>) -> Box<dyn InferenceProvider> {
     match db.get_ai_provider_mode() {
         AiProviderMode::Off => Box::new(DisabledProvider),
-        AiProviderMode::Cloud => Box::new(CloudProvider { db }),
+        AiProviderMode::Cloud => Box::new(CloudProvider::new(db)),
         AiProviderMode::Local => Box::new(OllamaProvider { db }),
     }
 }
 
-/// Validates that a cloud AI URL is a secure, valid endpoint.
+/// Returns true if `host` (case-insensitive, ignoring trailing dot) is a local loopback name.
+pub fn is_loopback_domain(domain: &str) -> bool {
+    let clean = domain.trim_end_matches('.');
+    clean.eq_ignore_ascii_case("localhost") || clean.to_ascii_lowercase().ends_with(".localhost")
+}
+
+/// Returns true if a domain name targets internal/link-local/metadata naming conventions.
+pub fn is_restricted_domain(domain: &str) -> bool {
+    let clean = domain.trim_end_matches('.').to_ascii_lowercase();
+    clean == "metadata"
+        || clean == "metadata.google.internal"
+        || clean == "instance-data"
+        || clean.ends_with(".local")
+        || clean.ends_with(".internal")
+        || clean.ends_with(".home.arpa")
+}
+
+/// Checks whether an IP address is disallowed for remote Cloud AI endpoints.
+/// Handles IPv4-mapped IPv6 (`::ffff:x.x.x.x`), CGNAT (`100.64.0.0/10`), link-local/metadata
+/// (`169.254.0.0/16`, `fe80::/10`), IPv6 ULA (`fc00::/7`), unspecified (`0.0.0.0`, `::`), and private LANs.
+pub fn is_forbidden_cloud_ip(ip: IpAddr, allow_loopback: bool, allow_lan: bool) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            let is_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
+            let is_this_net = oct[0] == 0;
+            if v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_link_local()
+                || is_cgnat
+                || is_this_net
+            {
+                return true;
+            }
+            if v4.is_loopback() {
+                return !allow_loopback;
+            }
+            if v4.is_private() {
+                return !allow_lan;
+            }
+            false
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_cloud_ip(IpAddr::V4(mapped_v4), allow_loopback, allow_lan);
+            }
+            let seg = v6.segments();
+            let is_link_local = (seg[0] & 0xffc0) == 0xfe80;
+            let is_unique_local = (seg[0] & 0xfe00) == 0xfc00;
+            if v6.is_unspecified() || v6.is_multicast() || is_link_local {
+                return true;
+            }
+            if v6.is_loopback() {
+                return !allow_loopback;
+            }
+            if is_unique_local {
+                return !allow_lan;
+            }
+            false
+        }
+    }
+}
+
+/// Validates that a cloud AI URL is a secure, valid endpoint (default-deny for private LANs).
 /// Enforces HTTPS for non-loopback addresses to protect API keys and activity data in transit.
-/// Defends against SSRF by rejecting cloud metadata endpoints (169.254.169.254) and internal subnets.
+/// Defends against SSRF by rejecting metadata endpoints, CGNAT, ULA/link-local IPv6, and internal subnets.
 pub fn validate_cloud_url(raw_url: &str) -> Result<String, InferenceError> {
+    validate_cloud_url_with_options(raw_url, false)
+}
+
+pub fn validate_cloud_url_with_options(raw_url: &str, allow_lan: bool) -> Result<String, InferenceError> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
         return Err(InferenceError::Config("Cloud URL cannot be empty.".into()));
@@ -118,7 +270,14 @@ pub fn validate_cloud_url(raw_url: &str) -> Result<String, InferenceError> {
     })?;
 
     let is_loopback = match host {
-        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost") || d.ends_with(".localhost"),
+        url::Host::Domain(d) => {
+            if d.ends_with('.') {
+                return Err(InferenceError::Config(
+                    "Security violation: Cloud AI URL host must not have a trailing dot.".into(),
+                ));
+            }
+            is_loopback_domain(d)
+        }
         url::Host::Ipv4(ip) => ip.is_loopback(),
         url::Host::Ipv6(ip) => ip.is_loopback(),
     };
@@ -132,36 +291,27 @@ pub fn validate_cloud_url(raw_url: &str) -> Result<String, InferenceError> {
 
     // Guard against SSRF to private/internal networks and cloud metadata services
     match host {
-        url::Host::Ipv4(ip) => {
-            let oct = ip.octets();
-            let is_metadata = oct[0] == 169 && oct[1] == 254; // Link-local / AWS/GCP metadata
-            let is_private = oct[0] == 10 
-                || (oct[0] == 172 && (16..=31).contains(&oct[1])) 
-                || (oct[0] == 192 && oct[1] == 168);
-            let is_unspecified = ip.is_unspecified() || ip.is_broadcast();
-
-            if is_metadata || is_unspecified {
+        url::Host::Domain(d) => {
+            if is_restricted_domain(d) {
                 return Err(InferenceError::Config(
-                    "Security violation: Cloud AI URL targets a restricted link-local or metadata address.".into(),
+                    "Security violation: Cloud AI URL targets a restricted local or metadata hostname.".into(),
                 ));
             }
-            if is_private && !is_loopback {
+        }
+        url::Host::Ipv4(ip) => {
+            if is_forbidden_cloud_ip(IpAddr::V4(ip), is_loopback, allow_lan) {
                 return Err(InferenceError::Config(
-                    "Security violation: Cloud AI URL cannot target an internal private subnet.".into(),
+                    "Security violation: Cloud AI URL targets a restricted private, CGNAT, or metadata IPv4 address.".into(),
                 ));
             }
         }
         url::Host::Ipv6(ip) => {
-            let seg = ip.segments();
-            let is_link_local = (seg[0] & 0xffc0) == 0xfe80;
-            let is_unique_local = (seg[0] & 0xfe00) == 0xfc00;
-            if (is_link_local || is_unique_local) && !ip.is_loopback() {
+            if is_forbidden_cloud_ip(IpAddr::V6(ip), is_loopback, allow_lan) {
                 return Err(InferenceError::Config(
-                    "Security violation: Cloud AI URL targets an internal IPv6 address.".into(),
+                    "Security violation: Cloud AI URL targets a restricted IPv6 address.".into(),
                 ));
             }
         }
-        _ => {}
     }
 
     Ok(trimmed.trim_end_matches('/').to_string())
@@ -266,5 +416,31 @@ mod tests {
         assert!(validate_cloud_url("ftp://api.openai.com").is_err());
         assert!(validate_cloud_url("https://admin:pass@api.openai.com").is_err());
         assert!(validate_cloud_url("not a url").is_err());
+    }
+
+    #[test]
+    fn test_validate_cloud_url_ssrf_ipv6_cgnat_and_metadata_matrix() {
+        let blocked = [
+            "https://[::]/v1",
+            "https://[::ffff:169.254.169.254]/latest/meta-data",
+            "https://[::ffff:127.0.0.1]/v1",
+            "https://[::ffff:10.0.0.1]/v1",
+            "https://[fc00::1]/v1",
+            "https://[fd12:3456::1]/v1",
+            "https://[fe80::1]/v1",
+            "https://100.64.0.1/v1",
+            "https://100.127.255.254/v1",
+            "https://metadata.google.internal/computeMetadata/v1",
+            "https://metadata.google.internal./computeMetadata/v1",
+            "https://my-nas.local/v1",
+            "https://proxy.internal/v1",
+            "http://api.openai.com./v1",
+        ];
+        for url in blocked {
+            assert!(
+                validate_cloud_url(url).is_err(),
+                "Expected SSRF/internal URL to be rejected: {url}"
+            );
+        }
     }
 }

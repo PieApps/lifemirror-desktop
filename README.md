@@ -1,8 +1,42 @@
-# 📋 LifeMirror Desktop
+# 🪞 LifeMirror Desktop (v1.5.0)
 
-LifeMirror Desktop is a privacy-first, local-focused productivity reflection utility. It captures continuous operating system activity logs and browser tab focus histories natively, records them securely in a local encrypted SQLCipher database, visualizes your day as a beautiful serpentine "S-Curve" timeline infographic, and automatically synthesizes your work into a 100% offline, Obsidian-compatible **Knowledge Vault & Autonomous LLM Wiki**.
+> **"A bicycle for your creative attention."**
 
-Additionally, LifeMirror interfaces with an intelligent reflection engine to compile daily mindfulness reflection cards and multi-tier periodic reviews. By default, it operates 100% offline using a locally running AI model (Ollama) so no analytical data ever leaves your computer, while also offering an optional, strictly-disclosed Bring-Your-Own-Key (BYOK) cloud mode for instant setup on lighter hardware.
+LifeMirror Desktop is a serene, privacy-first desktop companion for conscious craft. It captures continuous operating system window focus and browser tab activity natively, secures it in a 100% local encrypted SQLCipher database, visualizes your day as a living serpentine **"S-Curve" river timeline**, and automatically synthesizes your craft into a 100% offline, Obsidian-compatible **Knowledge Vault & Autonomous LLM Wiki**.
+
+Designed at the intersection of technology and the liberal arts, LifeMirror replaces punitive corporate surveillance trackers with a mindful, tactile instrument that honors human focus. Every millisecond of dwell time is recorded in pure Rust at <0.01% CPU with zero listening ports, zero background network telemetry, and full keyboard-first acoustic haptics.
+
+---
+
+## ✨ v1.5.0 Highlights
+
+* **🌊 Living S-Curve River Timeline & The Estuary of Time**:
+  Your day is visualized as an organic, flowing serpentine river. The active moment pulses with harmonic dual-wave concentric ripples (`animate-ping` / `animate-pulse`), a glowing emerald specular halo, and a live `FLOWING · {duration}` badge ticking in real time.
+* **🎹 Keyboard Instrument Haptics & Tactile Audio**:
+  Navigate your entire day without touching the mouse:
+  - `J` / `K` to glide down and up the river.
+  - `Space` to inspect session journeys.
+  - `Escape` to close drawers and modals.
+  - `⌘M` to toggle the tactile Web Audio synthesizer (warm woodblock ticks, golden hour closure chimes, celebration flourishes).
+  - `⌘D` to enter the distraction-free **Zen Sanctum** with ambient floating focus capsule.
+* **⚡ Universal ⌘K Celestial Spotlight**:
+  Global command palette accessible from anywhere—even inside Zen Mode. Jump between today's river, the Morning Prelude, Evening Epilogue, Sound toggle, and search historical chapters and memories with instant arrow navigation.
+* **🌅 The Morning Prelude & Daily Intention Lifeline**:
+  Start every morning with clarity. Set your daily intention using 1-click presets (`⚡ Deep Architecture Refactor`, `🎨 Design & Polish UI`, `🐛 Bug Triage & Hardening`, `📝 Writing & Strategy`) or custom goals. The intention anchors to the river header and floats inside the Zen Sanctum HUD.
+* **📸 "Proof of Craft" High-Resolution Flow Postcard Exporter**:
+  Export breathtaking 1200x675 (16:9 Retina) dark-mode visual artifacts of your day and week. Powered by a zero-dependency HTML5 Canvas 2D engine featuring ambient auroras, serpentine milestone paths, purity metrics, top craft chapters, and literary reflections. Includes 1-click clipboard copy and PNG download.
+* **🛡️ 1-Click Privacy Scalpel in Session Drawer**:
+  Surgical privacy enforcement without digging through settings. Click the `[ 🛡️ ]` button on any chapter or journey row to instantly add the domain to your SQLCipher exclusion list and physically purge raw logs.
+* **🌟 The Friday Afternoon Tapestry (Weekly Opus)**:
+  Clicking `✨ Synthesize Week` compiles your 7-day journey, reads the synthesis from your Obsidian vault, and inaugurates **The Weekly Opus Tapestry** modal with cinematic weekly reels and weekly flow postcards.
+* **✨ The Semantic Lens (`📖 Story` vs. `🌊 Stream`)**:
+  Toggle between curated, context-aware chapters of craft (`📖 Story`) with focus purity metrics, tool symphonies, and micro-detour tracking, or unbundle into granular ground-truth activities (`🌊 Stream`).
+* **🌱 Day 1 Zero-State Grace & Interactive Studio Demo River**:
+  On a fresh morning or upon first launch, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Chrome`) with full keyboard haptics and a non-destructive exit banner.
+* **📅 Fluid Native Date Picker & Calendar Ribbon**:
+  Seamless temporal navigation with native date picker integration, quick chevron stepping, and instant `Today` jump.
+* **🔒 Zero-Port Local Cryptography & SQLCipher Vault**:
+  100% offline AES-256 encrypted database with rolling backup retention, automated recovery trials, and physical disk-page erasure (`PRAGMA secure_delete = ON`).
 
 ---
 
@@ -178,7 +212,7 @@ LifeMirror features an abstracted `InferenceProvider` architecture that puts pri
    - **Online Service (Cloud)**: Enter your API key (Groq, OpenAI, or OpenRouter), inspect the live data payload preview, and confirm.
    - **Skip**: Continue tracking offline without AI.
 
-For cross-OS local setup and model management, see the [Ollama Configuration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/OLLAMA_SETUP.md) and [AI Integration Architecture](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md).
+For cross-OS local setup and model management, see the [Ollama Configuration Guide](docs/OLLAMA_SETUP.md) and [AI Integration Architecture](docs/AI_INTEGRATION.md).
 
 ---
 
@@ -236,11 +270,11 @@ Output: `src-tauri/target/release/bundle/dmg/lifemirror-desktop_x.x.x_x64.dmg`
 
 | Document | Description |
 |----------|-------------|
-| [User Guide](file:///var/www/pieapps/lifemirror-desktop/docs/USER.md) | Initial installation, Chrome extension setup, Knowledge Vault, and settings |
-| [Core Use Cases](file:///var/www/pieapps/lifemirror-desktop/docs/use_cases.md) | Autonomous semantic memory graph, Knowledge Vault, distraction defense, and workflow automation |
-| [AI Integration](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md) | Inference engine architecture, local & cloud provider specifications, and privacy boundaries |
-| [Ollama Setup](file:///var/www/pieapps/lifemirror-desktop/docs/OLLAMA_SETUP.md) | Model management and environment variable configuration |
-| [Database Schema](file:///var/www/pieapps/lifemirror-desktop/docs/database_schema.md) | SQLCipher encrypted tables, indexes, memory graph, and settings key-value definitions |
-| [Developer Docs](file:///var/www/pieapps/lifemirror-desktop/docs/DEVELOPER.md) | IPC commands, Knowledge Vault architecture, Wayland focus hooks, S-curve geometry, packaging |
-| [Development Environment](file:///var/www/pieapps/lifemirror-desktop/docs/development-environment.md) | Concurrent dev/prod isolation, database paths, and data management scripts |
-| [Workflow Guide](file:///var/www/pieapps/lifemirror-desktop/docs/WORKFLOW.md) | Step-by-step instructions for safely implementing future changes |
+| [User Guide](docs/USER.md) | Initial installation, Chrome extension setup, Knowledge Vault, and settings |
+| [Core Use Cases](docs/use_cases.md) | Autonomous semantic memory graph, Knowledge Vault, distraction defense, and workflow automation |
+| [AI Integration](docs/AI_INTEGRATION.md) | Inference engine architecture, local & cloud provider specifications, and privacy boundaries |
+| [Ollama Setup](docs/OLLAMA_SETUP.md) | Model management and environment variable configuration |
+| [Database Schema](docs/database_schema.md) | SQLCipher encrypted tables, indexes, memory graph, and settings key-value definitions |
+| [Developer Docs](docs/DEVELOPER.md) | IPC commands, Knowledge Vault architecture, Wayland focus hooks, S-curve geometry, packaging |
+| [Development Environment](docs/development-environment.md) | Concurrent dev/prod isolation, database paths, and data management scripts |
+| [Workflow Guide](docs/WORKFLOW.md) | Step-by-step instructions for safely implementing future changes |

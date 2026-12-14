@@ -50,7 +50,16 @@ impl ResumeBuilder {
 
         println!("[ResumeContext] Found {} recent sessions, {} recent files, {} recent journals", recent_sessions.len(), recent_files.len(), recent_journals.len());
 
-        let session_summaries: String = recent_sessions.iter().filter_map(|s| s.summary.clone()).collect::<Vec<_>>().join("\n\n");
+        let session_summaries: String = recent_sessions
+            .iter()
+            .filter_map(|s| {
+                s.summary
+                    .as_deref()
+                    .filter(|txt| !txt.trim().is_empty() && txt.trim() != "Could not generate summary.")
+                    .map(|txt| txt.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let file_paths: String = recent_files.iter().map(|f| f.file_path.clone()).collect::<Vec<_>>().join("\n");
         let journal_notes: String = recent_journals.iter().map(|j| format!("{}: {}", j.timestamp, j.notes)).collect::<Vec<_>>().join("\n");
 
@@ -93,7 +102,7 @@ Your output MUST be a single valid JSON object with no comments, no markdown, an
         );
 
         let provider = crate::inference::get_inference_provider(self.db.clone());
-        match provider.prompt(&prompt).await {
+        match provider.prompt(&prompt, crate::inference::InferenceOrigin::Explicit).await {
             Ok(response_text) => {
                 let clean_json = if let Some(start) = response_text.find('{') {
                     if let Some(end) = response_text.rfind('}') {

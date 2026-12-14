@@ -98,7 +98,15 @@ enum NativeHostMsg {
     Delete { url: Option<String>, title: Option<String>, profile_id: Option<String> },
     SyncExcludedDomains { entries: Vec<crate::db::ExclusionEntry> },
     GetExcludedDomains,
-    GetSubSessions { request_id: String, date: Option<String>, profile_id: Option<String>, cursor: Option<String>, limit: usize },
+    GetSubSessions {
+        request_id: String,
+        date: Option<String>,
+        profile_id: Option<String>,
+        cursor: Option<String>,
+        limit: usize,
+        query: Option<String>,
+        tag: Option<String>,
+    },
     GetTopSites { request_id: String, date: Option<String>, profile_id: Option<String>, limit: usize },
     GetAvailableProfiles { request_id: String, date: Option<String> },
     GetDesktopStatus { request_id: String },
@@ -205,11 +213,13 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
                 NativeHostMsg::Delete { url, title, profile_id } => {
                     let _ = db_clone.delete_sub_session_event_by_uri_or_title_scoped(url.as_deref(), title.as_deref(), profile_id.as_deref());
                 }
-                NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit } => {
+                NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit, query, tag } => {
                     let date_ref = date.as_deref();
                     let profile_ref = profile_id.as_deref();
                     let cursor_ref = cursor.as_deref();
-                    match db_clone.get_sub_session_events_cursor(date_ref, profile_ref, cursor_ref, limit) {
+                    let query_ref = query.as_deref();
+                    let tag_ref = tag.as_deref();
+                    match db_clone.get_sub_session_events_cursor_filtered(date_ref, profile_ref, cursor_ref, limit, query_ref, tag_ref) {
                         Ok((events, next_cursor)) => {
                             let resp = serde_json::json!({
                                 "event": "sub_sessions_response",
@@ -471,7 +481,9 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
                     let profile_id = payload.get("profileId").and_then(|v| v.as_str()).map(|s| s.to_string());
                     let cursor = payload.get("cursor").and_then(|v| v.as_str()).map(|s| s.to_string());
                     let limit = payload.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
-                    let _ = tx.send(NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit });
+                    let query = payload.get("query").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let tag = payload.get("tag").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let _ = tx.send(NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit, query, tag });
                 } else if event_type == "get_top_sites" {
                     let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let date = payload.get("date").and_then(|v| v.as_str()).map(|s| s.to_string());

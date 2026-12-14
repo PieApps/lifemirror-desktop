@@ -66,6 +66,30 @@ export function useLocalAI({
   const [volatileChatHistory, setVolatileChatHistory] = useState<ChatMessage[]>([]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const reflectionInFlightRef = useRef(false);
+  const chatInFlightRef = useRef(false);
+  const suggestionsInFlightRef = useRef(false);
+  const isIncognitoRef = useRef(isIncognito);
+
+  useEffect(() => {
+    isIncognitoRef.current = isIncognito;
+    if (isIncognito) {
+      abortControllerRef.current?.abort();
+    }
+  }, [isIncognito]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const debugLog = (msg: string) => {
+    if (import.meta.env.DEV && !isIncognitoRef.current) {
+      console.log(msg);
+      invoke("log_debug", { msg }).catch(() => {});
+    }
+  };
 
   // Load saved reflection on mount
   const loadReflection = async () => {
@@ -228,6 +252,8 @@ ${compileContextRollup()}`;
   // ─── Reflection ────────────────────────────────────────
 
   const generateAIReflection = async () => {
+    if (reflectionInFlightRef.current || aiLoading) return;
+
     if (aiMode === "off") {
       setAiReflection("AI is currently turned off. You can enable On-Device or Online AI in Settings.");
       return;
@@ -256,14 +282,17 @@ ${compileContextRollup()}`;
       return;
     }
 
+    reflectionInFlightRef.current = true;
     setAiLoading(true);
     setAiReflection("");
     
     try {
-      // Just-In-Time (JIT) memory indexing for on-demand mode
-      invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-        console.debug("JIT memory sync notice:", e);
-      });
+      // Just-In-Time (JIT) memory indexing only in Local mode (never in Cloud mode)
+      if (aiMode === "local") {
+        invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
+          console.debug("JIT memory sync notice:", e);
+        });
+      }
 
       const summaryText = safeActivities.slice(0, 10).map(node => 
         `- App: ${node.app_name}, Session Title: ${node.window_title}, Spent: ${formatDurationForAI(node.duration)}`
@@ -322,6 +351,7 @@ Insights (exactly 3 lines):`;
         setAiReflection(`Mindfulness engine failed: ${err.message || err}. Check that Ollama is running locally (${aiUrl}) and that you ran 'ollama pull ${aiModel}' first.`);
       }
     } finally {
+      reflectionInFlightRef.current = false;
       setAiLoading(false);
     }
   };
@@ -331,7 +361,10 @@ Insights (exactly 3 lines):`;
 
 
   const handleGenerateSuggestions = async () => {
-    if (!aiUrl || aiUrl === "false" || !aiModel || aiModel === "false") return;
+    if (suggestionsInFlightRef.current || loadingSuggestions) return;
+    if (aiMode === "off") return;
+    if (aiMode === "local" && (!aiUrl || aiUrl === "false" || !aiModel || aiModel === "false")) return;
+    suggestionsInFlightRef.current = true;
     setLoadingSuggestions(true);
     try {
       const suggestions = await invoke<string[]>("generate_chat_suggestions");
@@ -339,6 +372,7 @@ Insights (exactly 3 lines):`;
     } catch (e) {
       console.error("Failed to generate chat suggestions:", e);
     } finally {
+      suggestionsInFlightRef.current = false;
       setLoadingSuggestions(false);
     }
   };
@@ -358,22 +392,19 @@ Insights (exactly 3 lines):`;
   }, [selectedDate, isIncognito]);
 
   const handleSendChat = async (overrideText?: string) => {
-    const startMsg = `[DEBUG Chat Flow] Starting chat request with overrideText: ${overrideText}, chatInput: ${chatInput}`;
-    console.log(startMsg);
-    invoke("log_debug", { msg: startMsg }).catch(console.error);
+    debugLog("[DEBUG Chat Flow] Starting chat request");
 
     const textToSend = (overrideText || chatInput).trim();
-    if (!textToSend || chatLoading) {
-      const skipMsg = "[DEBUG Chat Flow] Skipping request because text is empty or already loading.";
-      console.log(skipMsg);
-      invoke("log_debug", { msg: skipMsg }).catch(console.error);
+    if (!textToSend || chatLoading || chatInFlightRef.current) {
+      debugLog("[DEBUG Chat Flow] Skipping request because text is empty or already loading.");
       return;
     }
 
-    if (!aiUrl || aiUrl === "false" || aiUrl === "disabled" || !aiModel || aiModel === "false" || aiModel === "disabled") {
-      const skipMsg2 = `[DEBUG Chat Flow] Skipping request because Local AI is disabled or incomplete. URL: ${aiUrl}, Model: ${aiModel}`;
-      console.log(skipMsg2);
-      invoke("log_debug", { msg: skipMsg2 }).catch(console.error);
+    if (
+      aiMode === "local" &&
+      (!aiUrl || aiUrl === "false" || aiUrl === "disabled" || !aiModel || aiModel === "false" || aiModel === "disabled")
+    ) {
+      debugLog("[DEBUG Chat Flow] Skipping request because Local AI is disabled or incomplete.");
       const errMsg = "AI engine is disabled or configuration is incomplete.";
       if (isIncognito) {
         setVolatileChatHistory(prev => [
@@ -391,15 +422,16 @@ Insights (exactly 3 lines):`;
       return;
     }
 
-    const prepMsg = `[DEBUG Chat Flow] Preparing to send request. URL: ${aiUrl}, Model: ${aiModel}`;
-    console.log(prepMsg);
-    invoke("log_debug", { msg: prepMsg }).catch(console.error);
+    debugLog(`[DEBUG Chat Flow] Preparing to send request. Mode: ${aiMode}`);
 
-    // On-Demand JIT memory sync: process pending sessions in background
-    invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-      console.debug("JIT chat sync notice:", e);
-    });
+    // On-Demand JIT memory sync only in Local mode (never in Cloud mode)
+    if (aiMode === "local") {
+      invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
+        console.debug("JIT chat sync notice:", e);
+      });
+    }
 
+    chatInFlightRef.current = true;
     setChatLoading(true);
     setChatInput("");
     abortControllerRef.current?.abort();
@@ -429,6 +461,7 @@ Insights (exactly 3 lines):`;
         currentHistory = history;
       } catch (err: any) {
         console.error(err);
+        chatInFlightRef.current = false;
         setChatLoading(false);
         return;
       }
@@ -451,17 +484,15 @@ Insights (exactly 3 lines):`;
           return next;
         });
       }
+      chatInFlightRef.current = false;
       setChatLoading(false);
       return;
     }
 
     try {
-      console.log("[DEBUG Chat Flow] Compiling messages for context...");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Compiling messages for context..." }).catch(console.error);
+      debugLog("[DEBUG Chat Flow] Compiling messages for context...");
       const systemContext = compileMessagesForAI(currentHistory);
-      const ctxMsg = `[DEBUG Chat Flow] Context generated with ${systemContext.length} messages.`;
-      console.log(ctxMsg);
-      invoke("log_debug", { msg: ctxMsg }).catch(console.error);
+      debugLog(`[DEBUG Chat Flow] Context generated with ${systemContext.length} messages.`);
 
       if (aiMode === "cloud") {
         try {
@@ -469,7 +500,7 @@ Insights (exactly 3 lines):`;
           const reply = await invoke<string>("run_cloud_ai_completion", { prompt: fullPrompt });
           const replyWithTag = `[Cloud: ${cloudModel || 'AI'}]\n\n${reply.trim()}`;
 
-          if (isIncognito) {
+          if (isIncognito || isIncognitoRef.current) {
             setVolatileChatHistory(prev => {
               const next = [...prev];
               if (next.length > 0) next[next.length - 1].content = replyWithTag;
@@ -500,14 +531,13 @@ Insights (exactly 3 lines):`;
             });
           }
         } finally {
+          chatInFlightRef.current = false;
           setChatLoading(false);
         }
         return;
       }
 
-      const fetchMsg = `[DEBUG Chat Flow] Executing fetch request to ${aiUrl}/api/chat`;
-      console.log(fetchMsg);
-      invoke("log_debug", { msg: fetchMsg }).catch(console.error);
+      debugLog("[DEBUG Chat Flow] Executing local fetch request");
       const response = await fetch(`${aiUrl}/api/chat`, {
         method: "POST",
         headers: {
@@ -524,9 +554,7 @@ Insights (exactly 3 lines):`;
         signal: abortControllerRef.current.signal,
       });
 
-      const resMsg = `[DEBUG Chat Flow] Fetch response received. Status: ${response.status} ${response.statusText}`;
-      console.log(resMsg);
-      invoke("log_debug", { msg: resMsg }).catch(console.error);
+      debugLog(`[DEBUG Chat Flow] Fetch response received. Status: ${response.status}`);
 
       if (!response.ok) {
         let errorMsg = `HTTP status ${response.status}`;
@@ -545,13 +573,11 @@ Insights (exactly 3 lines):`;
       }
 
       if (!response.body) {
-        console.error("[DEBUG Chat Flow] Response body is null.");
-        invoke("log_debug", { msg: "[DEBUG Chat Flow] Error: Response body is null." }).catch(console.error);
+        debugLog("[DEBUG Chat Flow] Error: Response body is null.");
         throw new Error("No response body received from AI server.");
       }
 
-      console.log("[DEBUG Chat Flow] Starting to read response stream.");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Starting to read response stream." }).catch(console.error);
+      debugLog("[DEBUG Chat Flow] Starting to read response stream.");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -561,15 +587,13 @@ Insights (exactly 3 lines):`;
       while (true) {
         const { value, done } = await reader.read();
         if (done) {
-          console.log("[DEBUG Chat Flow] Stream reading completed.");
-          invoke("log_debug", { msg: "[DEBUG Chat Flow] Stream reading completed." }).catch(console.error);
+          debugLog("[DEBUG Chat Flow] Stream reading completed.");
           break;
         }
 
         chunkCount++;
         if (chunkCount === 1) {
-          console.log("[DEBUG Chat Flow] First data chunk received from stream.");
-          invoke("log_debug", { msg: "[DEBUG Chat Flow] First data chunk received from stream." }).catch(console.error);
+          debugLog("[DEBUG Chat Flow] First data chunk received from stream.");
         }
 
         buffer += decoder.decode(value, { stream: true });
@@ -612,19 +636,16 @@ Insights (exactly 3 lines):`;
         }
       }
 
-      // Finalize non-incognito message in SQLite
-      if (!isIncognito) {
-        console.log("[DEBUG Chat Flow] Finalizing message to local database.");
-        invoke("log_debug", { msg: "[DEBUG Chat Flow] Finalizing message to local database." }).catch(console.error);
+      // Finalize non-incognito message in SQLite (re-check live ref in case Incognito activated mid-stream)
+      if (!isIncognito && !isIncognitoRef.current) {
+        debugLog("[DEBUG Chat Flow] Finalizing message to local database.");
         await invoke("add_chat_message", { date: selectedDate, role: "assistant", content: accumulatedResponse });
         const finalizedHistory = await invoke<ChatMessage[]>("get_chat_history", { date: selectedDate });
         setChatMessages(finalizedHistory);
       }
-      console.log("[DEBUG Chat Flow] Chat request finished successfully.");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Chat request finished successfully." }).catch(console.error);
+      debugLog("[DEBUG Chat Flow] Chat request finished successfully.");
     } catch (err: any) {
-      console.error("[DEBUG Chat Flow] Caught error during request:", err);
-      invoke("log_debug", { msg: `[DEBUG Chat Flow] Caught error during request: ${err.message || err}` }).catch(console.error);
+      debugLog(`[DEBUG Chat Flow] Caught error during request: ${err.message || err}`);
       if (err.name === "AbortError") {
         console.log("Chat stream request aborted.");
         return;
@@ -656,6 +677,7 @@ Insights (exactly 3 lines):`;
         });
       }
     } finally {
+      chatInFlightRef.current = false;
       setChatLoading(false);
       abortControllerRef.current = null;
 

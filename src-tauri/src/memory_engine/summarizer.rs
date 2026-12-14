@@ -1,5 +1,5 @@
 use crate::db::{DbState, MemoryNode};
-use crate::inference::get_inference_provider;
+use crate::inference::{get_inference_provider, InferenceError, InferenceOrigin};
 use std::sync::Arc;
 use rusqlite::params;
 
@@ -16,13 +16,22 @@ impl Summarizer {
 
     /// Takes a MemoryNode that has been processed by the entity extractor
     /// and uses the AI model to generate a cohesive summary of what the user was trying to achieve (intent)
-    /// and what was actually done (outcome).
-    pub async fn summarize_node(&self, mut node: MemoryNode) -> Result<MemoryNode, String> {
-        let node_id = node.id.ok_or("Node has no ID")?;
-        let events = self.db.get_session_events(node_id).map_err(|e| e.to_string())?;
+    /// and what was actually done (outcome). Propagates inference errors so failed summaries aren't poisoned.
+    pub async fn summarize_node(&self, mut node: MemoryNode) -> Result<MemoryNode, InferenceError> {
+        let node_id = node.id.ok_or_else(|| InferenceError::Api("Node has no ID".into()))?;
+        let events = self
+            .db
+            .get_session_events(node_id)
+            .map_err(|e| InferenceError::Api(e.to_string()))?;
         
         if events.is_empty() {
             node.status = "summarized".to_string();
+            let conn = self.db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE memory_nodes SET status = 'summarized', embed_attempts = 0, next_retry_at = NULL, last_error = NULL WHERE id = ?1",
+                params![node_id],
+            )
+            .unwrap_or(0);
             return Ok(node);
         }
 
@@ -44,44 +53,65 @@ impl Summarizer {
         
         // 2. Call LLM
         let provider = get_inference_provider(self.db.clone());
-        let (summary, importance, confidence) = match provider.prompt(&prompt).await {
-            Ok(resp) => {
-                let mut s = "Could not generate summary.".to_string();
-                let mut imp = 0.5;
-                let mut conf = 0.8;
-                for line in resp.lines() {
-                    if line.starts_with("Summary:") {
-                        s = line.trim_start_matches("Summary:").trim().to_string();
-                    } else if line.starts_with("Importance:") {
-                        if let Ok(v) = line.trim_start_matches("Importance:").trim().parse::<f64>() {
-                            imp = v;
-                        }
-                    } else if line.starts_with("Confidence:") {
-                        if let Ok(v) = line.trim_start_matches("Confidence:").trim().parse::<f64>() {
-                            conf = v;
-                        }
-                    }
-                }
-                (s, imp, conf)
-            },
-            Err(e) => {
-                println!("[Summarizer] Failed to generate summary: {}", e);
-                ("Could not generate summary.".to_string(), 0.0, 1.0)
-            }
-        };
+        let resp = provider.prompt(&prompt, InferenceOrigin::Background).await?;
 
-        // 3. Update node and DB
+        let (summary, importance, confidence) = parse_summary_response(&resp)?;
+
+        // 3. Update node and DB (resetting retry state on success)
         node.summary = Some(summary.clone());
         node.importance_score = importance;
         node.confidence = confidence;
         node.status = "summarized".to_string();
         
-        let conn = self.db.conn.lock().unwrap();
+        let conn = self.db.conn.lock().map_err(|e| InferenceError::Api(e.to_string()))?;
         conn.execute(
-            "UPDATE memory_nodes SET summary = ?1, importance_score = ?2, confidence = ?3, status = ?4 WHERE id = ?5",
+            "UPDATE memory_nodes SET summary = ?1, importance_score = ?2, confidence = ?3, status = ?4, embed_attempts = 0, next_retry_at = NULL, last_error = NULL WHERE id = ?5",
             params![summary, importance, confidence, "summarized", node_id]
         ).unwrap_or(0);
 
         Ok(node)
+    }
+}
+
+fn parse_summary_response(resp: &str) -> Result<(String, f64, f64), InferenceError> {
+    let mut summary: Option<String> = None;
+    let mut importance = 0.5;
+    let mut confidence = 0.8;
+    for line in resp.lines() {
+        if let Some(rest) = line.strip_prefix("Summary:") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                summary = Some(trimmed.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("Importance:") {
+            if let Ok(v) = rest.trim().parse::<f64>() {
+                importance = v;
+            }
+        } else if let Some(rest) = line.strip_prefix("Confidence:") {
+            if let Ok(v) = rest.trim().parse::<f64>() {
+                confidence = v;
+            }
+        }
+    }
+    let valid_summary = summary.ok_or_else(|| {
+        InferenceError::Api("LLM response missing non-empty 'Summary:' line.".into())
+    })?;
+    Ok((valid_summary, importance, confidence))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_summary_response_rejects_missing_prefix() {
+        assert!(parse_summary_response("Just a paragraph without prefix").is_err());
+        assert!(parse_summary_response("Summary:   \nImportance: 0.7").is_err());
+        let (s, imp, conf) =
+            parse_summary_response("Summary: Built security fixes.\nImportance: 0.9\nConfidence: 0.95")
+                .unwrap();
+        assert_eq!(s, "Built security fixes.");
+        assert_eq!(imp, 0.9);
+        assert_eq!(conf, 0.95);
     }
 }
