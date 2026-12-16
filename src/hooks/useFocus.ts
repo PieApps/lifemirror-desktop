@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../utils/logger";
+import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 export function useFocus() {
   const [activeIntention, setActiveIntention] = useState("");
@@ -35,7 +36,13 @@ export function useFocus() {
         setActiveIntention(intent);
       }
     } catch (e) {
-      logger.error("useFocus", "load_intention_failed");
+      if (isVaultBusyError(e)) {
+        setTimeout(loadIntention, 750);
+        return;
+      }
+      if (!isVaultBusyOrLockedError(e)) {
+        logger.error("useFocus", "load_intention_failed");
+      }
     }
   };
 

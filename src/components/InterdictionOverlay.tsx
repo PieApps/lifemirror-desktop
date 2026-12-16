@@ -3,11 +3,44 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { ShieldAlert, CheckCircle, Settings, X } from "lucide-react";
 import { logger } from "../utils/logger";
+import type { VaultStatus } from "../types/vault";
 
 export function InterdictionOverlay() {
   const [distractingTitle, setDistractingTitle] = useState("");
+  const [vaultUnlocked, setVaultUnlocked] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+    invoke<VaultStatus>("get_vault_status")
+      .then((status) => {
+        if (mounted) {
+          setVaultUnlocked(status.state === "unlocked");
+          if (status.state !== "unlocked") {
+            invoke("hide_overlay").catch(() => {});
+          }
+        }
+      })
+      .catch(() => {
+        if (mounted) setVaultUnlocked(false);
+      });
+
+    const unlistenStatus = listen<VaultStatus>("vault-status-changed", (event) => {
+      const unlocked = event.payload.state === "unlocked";
+      setVaultUnlocked(unlocked);
+      if (!unlocked) {
+        setDistractingTitle("");
+        invoke("hide_overlay").catch(() => {});
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unlistenStatus.then((fn) => fn());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!vaultUnlocked) return;
     // Listen for the distraction event from Rust
     const unlisten = listen<string>("distraction-detected", (event) => {
       setDistractingTitle(event.payload);
@@ -29,7 +62,11 @@ export function InterdictionOverlay() {
       unlisten.then(fn => fn());
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [vaultUnlocked]);
+
+  if (!vaultUnlocked) {
+    return null;
+  }
 
   const handleReturnToWork = async () => {
     try {

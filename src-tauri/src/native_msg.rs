@@ -1,11 +1,13 @@
-use std::io::{self, Read, Write};
-use serde::{Deserialize, Serialize};
-use crate::db::{extract_domain, DbState, OsKeyStore, SubSessionEvent, VaultError, VaultLock};
+use crate::db::{
+    extract_domain, is_rekey_pending_active, DbState, KeyStore, OsKeyStore, SubSessionEvent,
+    VaultError, VaultLock,
+};
 use chrono::Utc;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc;
-use std::thread;
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[allow(non_snake_case)]
@@ -38,6 +40,31 @@ pub fn format_native_error_response(error_code: &str, message: &str) -> Vec<u8> 
     out.extend_from_slice(&length.to_ne_bytes());
     out.extend_from_slice(&json_bytes);
     out
+}
+
+fn write_native_frame<W: Write>(writer: &Mutex<W>, json_bytes: &[u8]) {
+    let length = json_bytes.len() as u32;
+    if let Ok(mut out) = writer.lock() {
+        let _ = out.write_all(&length.to_ne_bytes());
+        let _ = out.write_all(json_bytes);
+        let _ = out.flush();
+    }
+}
+
+fn write_native_error<W: Write>(writer: &Mutex<W>, error_code: &str, message: &str) {
+    let resp = serde_json::json!({
+        "error": error_code,
+        "message": message,
+    });
+    if let Ok(json_bytes) = serde_json::to_vec(&resp) {
+        write_native_frame(writer, &json_bytes);
+    }
+}
+
+fn write_native_json<W: Write, T: Serialize>(writer: &Mutex<W>, payload: &T) {
+    if let Ok(json_bytes) = serde_json::to_vec(payload) {
+        write_native_frame(writer, &json_bytes);
+    }
 }
 
 pub fn send_native_error_response(error_code: &str, message: &str) {
@@ -92,11 +119,16 @@ fn detect_parent_browser() -> String {
     "Chrome".to_string()
 }
 
-// Check if the application was started in native host mode and process stdin events
 enum NativeHostMsg {
     Tab(TabPayload),
-    Delete { url: Option<String>, title: Option<String>, profile_id: Option<String> },
-    SyncExcludedDomains { entries: Vec<crate::db::ExclusionEntry> },
+    Delete {
+        url: Option<String>,
+        title: Option<String>,
+        profile_id: Option<String>,
+    },
+    SyncExcludedDomains {
+        entries: Vec<crate::db::ExclusionEntry>,
+    },
     GetExcludedDomains,
     GetSubSessions {
         request_id: String,
@@ -107,420 +139,700 @@ enum NativeHostMsg {
         query: Option<String>,
         tag: Option<String>,
     },
-    GetTopSites { request_id: String, date: Option<String>, profile_id: Option<String>, limit: usize },
-    GetAvailableProfiles { request_id: String, date: Option<String> },
-    GetDesktopStatus { request_id: String },
-    GetDesktopSummary { request_id: String, date: Option<String>, profile_id: Option<String> },
+    GetTopSites {
+        request_id: String,
+        date: Option<String>,
+        profile_id: Option<String>,
+        limit: usize,
+    },
+    GetAvailableProfiles {
+        request_id: String,
+        date: Option<String>,
+    },
+    GetDesktopStatus {
+        request_id: String,
+    },
+    GetDesktopSummary {
+        request_id: String,
+        date: Option<String>,
+        profile_id: Option<String>,
+    },
+}
+
+#[derive(Debug)]
+enum NativeOpenError {
+    RekeyInProgress,
+    VaultLocked,
+    VaultBusy,
+    VaultMissing,
+    NeedsUpgrade,
+    Database(String),
+}
+
+impl NativeOpenError {
+    fn from_vault_error(err: VaultError) -> Self {
+        match err {
+            VaultError::CannotUnlockDatabase => Self::VaultLocked,
+            VaultError::VaultBusy => Self::VaultBusy,
+            VaultError::VaultNotFound(_) => Self::VaultMissing,
+            VaultError::NeedsUpgrade => Self::NeedsUpgrade,
+            other => Self::Database(other.to_string()),
+        }
+    }
+
+    fn emit_to<W: Write>(&self, writer: &Mutex<W>) {
+        match self {
+            Self::RekeyInProgress => {
+                crate::logging::log_event("native-host", "rekey_pending_vault_locked");
+                write_native_error(writer, "vault_locked", "Vault rekey in progress.");
+            }
+            Self::VaultLocked => {
+                crate::logging::log_event("native-host", "vault_locked");
+                write_native_error(
+                    writer,
+                    "vault_locked",
+                    "LifeMirror vault is locked. Please open the desktop application.",
+                );
+            }
+            Self::VaultBusy => {
+                crate::logging::log_event("native-host", "vault_busy");
+                write_native_error(
+                    writer,
+                    "vault_busy",
+                    "LifeMirror vault is busy (migration or backup in progress). Please wait.",
+                );
+            }
+            Self::VaultMissing => {
+                crate::logging::log_event("native-host", "vault_missing");
+                write_native_error(
+                    writer,
+                    "vault_missing",
+                    "LifeMirror database not found. Please open the desktop application.",
+                );
+            }
+            Self::NeedsUpgrade => {
+                crate::logging::log_event("native-host", "vault_needs_upgrade");
+                write_native_error(
+                    writer,
+                    "vault_needs_upgrade",
+                    "LifeMirror database requires upgrade. Please open the desktop application.",
+                );
+            }
+            Self::Database(_) => {
+                crate::logging::log_category_err("native-host", "db_open_error");
+                write_native_error(writer, "vault_error", "Database error.");
+            }
+        }
+    }
+
+    fn is_fatal_lockout(&self) -> bool {
+        !matches!(self, Self::VaultBusy)
+    }
+}
+
+/// Manages a process-lifetime cached `Zeroizing<String>` key while opening short-lived
+/// per-request/batch `VaultLock::try_shared` + `DbState::open_existing_with_key` handles.
+/// Never creates, migrates, or rekeys the database, and re-reads the keyring ONLY on open failure.
+struct CachedNativeVault<'a, K: KeyStore> {
+    db_path: &'a Path,
+    key_store: &'a K,
+    cached_key: Option<Zeroizing<String>>,
+}
+
+impl<'a, K: KeyStore> CachedNativeVault<'a, K> {
+    fn new(db_path: &'a Path, key_store: &'a K) -> Self {
+        Self {
+            db_path,
+            key_store,
+            cached_key: None,
+        }
+    }
+
+    fn db_dir(&self) -> &Path {
+        self.db_path.parent().unwrap_or(self.db_path)
+    }
+
+    fn with_db<F, R>(&mut self, f: F) -> Result<R, NativeOpenError>
+    where
+        F: FnOnce(&DbState) -> R,
+    {
+        if !self.db_path.exists() {
+            return Err(NativeOpenError::VaultMissing);
+        }
+
+        let db_dir = self.db_dir();
+
+        // Check .rekey_pending (honoring stale PID/timestamp rule) before acquiring/opening
+        if is_rekey_pending_active(db_dir) {
+            return Err(NativeOpenError::RekeyInProgress);
+        }
+
+        // Acquire short-lived shared lock for this request/batch only
+        let _lock = VaultLock::try_shared(db_dir).map_err(|e| match e {
+            VaultError::VaultBusy => NativeOpenError::VaultBusy,
+            other => {
+                crate::logging::log_category_err("native-host", "lock_failed");
+                NativeOpenError::Database(other.to_string())
+            }
+        })?;
+
+        // 1. Fast path: use cached in-memory Zeroizing key without touching OS keyring
+        if let Some(ref key) = self.cached_key {
+            match DbState::open_existing_with_key(self.db_path, key) {
+                Ok(db) => {
+                    let result = f(&db);
+                    drop(db);
+                    drop(_lock);
+                    return Ok(result);
+                }
+                Err(VaultError::CannotUnlockDatabase) => {
+                    // Cached key is stale (e.g. GUI rekeyed); clear and fall through to keyring re-read
+                    self.cached_key = None;
+                }
+                Err(e) => return Err(NativeOpenError::from_vault_error(e)),
+            }
+        }
+
+        // 2. Cold start or stale cache recovery: re-read keyring / candidate keys
+        let fresh_key = DbState::resolve_existing_key(self.db_path, self.key_store)
+            .map_err(NativeOpenError::from_vault_error)?;
+        let db = DbState::open_existing_with_key(self.db_path, &fresh_key)
+            .map_err(NativeOpenError::from_vault_error)?;
+        self.cached_key = Some(fresh_key);
+        let result = f(&db);
+        drop(db);
+        drop(_lock);
+        Ok(result)
+    }
+}
+
+struct ConsumerState {
+    prev_event: Option<SubSessionEvent>,
+    prev_time: Option<chrono::DateTime<Utc>>,
+    prev_tracking_active: Option<bool>,
+    parent_browser: String,
+}
+
+fn process_native_message<W: Write>(
+    db: &DbState,
+    msg: NativeHostMsg,
+    state: &mut ConsumerState,
+    writer: &Mutex<W>,
+) {
+    let now = Utc::now();
+    let is_incognito = db
+        .get_setting("incognito")
+        .unwrap_or_else(|_| "false".to_string())
+        == "true";
+    let min_sub_session_duration = db
+        .get_setting("min_sub_session_duration")
+        .unwrap_or_else(|_| "60".to_string())
+        .parse::<i64>()
+        .unwrap_or(60);
+
+    match msg {
+        NativeHostMsg::SyncExcludedDomains { entries } => {
+            let _ = db.merge_excluded_entries(entries);
+            if let Ok(full_list) = db.get_excluded_entries() {
+                let resp = serde_json::json!({
+                    "event": "sync_excluded_domains",
+                    "entries": full_list
+                });
+                write_native_json(writer, &resp);
+            }
+        }
+        NativeHostMsg::GetExcludedDomains => {
+            if let Ok(full_list) = db.get_excluded_entries() {
+                let resp = serde_json::json!({
+                    "event": "sync_excluded_domains",
+                    "entries": full_list
+                });
+                write_native_json(writer, &resp);
+            }
+        }
+        NativeHostMsg::Delete {
+            url,
+            title,
+            profile_id,
+        } => {
+            let _ = db.delete_sub_session_event_by_uri_or_title_scoped(
+                url.as_deref(),
+                title.as_deref(),
+                profile_id.as_deref(),
+            );
+        }
+        NativeHostMsg::GetSubSessions {
+            request_id,
+            date,
+            profile_id,
+            cursor,
+            limit,
+            query,
+            tag,
+        } => {
+            match db.get_sub_session_events_cursor_filtered(
+                date.as_deref(),
+                profile_id.as_deref(),
+                cursor.as_deref(),
+                limit,
+                query.as_deref(),
+                tag.as_deref(),
+            ) {
+                Ok((events, next_cursor)) => {
+                    let resp = serde_json::json!({
+                        "event": "sub_sessions_response",
+                        "requestId": request_id,
+                        "items": events,
+                        "nextCursor": next_cursor,
+                    });
+                    write_native_json(writer, &resp);
+                }
+                Err(e) => {
+                    let resp = serde_json::json!({
+                        "event": "sub_sessions_response",
+                        "requestId": request_id,
+                        "error": e.to_string(),
+                        "items": [],
+                        "nextCursor": null,
+                    });
+                    write_native_json(writer, &resp);
+                }
+            }
+        }
+        NativeHostMsg::GetTopSites {
+            request_id,
+            date,
+            profile_id,
+            limit,
+        } => match db.get_top_sites_summary(date.as_deref(), profile_id.as_deref(), limit) {
+            Ok(entries) => {
+                let resp = serde_json::json!({
+                    "event": "top_sites_response",
+                    "requestId": request_id,
+                    "entries": entries,
+                });
+                write_native_json(writer, &resp);
+            }
+            Err(e) => {
+                let resp = serde_json::json!({
+                    "event": "top_sites_response",
+                    "requestId": request_id,
+                    "error": e.to_string(),
+                    "entries": [],
+                });
+                write_native_json(writer, &resp);
+            }
+        },
+        NativeHostMsg::GetAvailableProfiles { request_id, date } => {
+            match db.get_active_profiles_for_day(date.as_deref()) {
+                Ok(profiles) => {
+                    let list: Vec<serde_json::Value> = profiles
+                        .into_iter()
+                        .map(|(pid, label, browser)| {
+                            serde_json::json!({
+                                "profileId": pid,
+                                "profileLabel": label,
+                                "browserName": browser,
+                            })
+                        })
+                        .collect();
+                    let resp = serde_json::json!({
+                        "event": "available_profiles_response",
+                        "requestId": request_id,
+                        "profiles": list,
+                    });
+                    write_native_json(writer, &resp);
+                }
+                Err(e) => {
+                    let resp = serde_json::json!({
+                        "event": "available_profiles_response",
+                        "requestId": request_id,
+                        "error": e.to_string(),
+                        "profiles": [],
+                    });
+                    write_native_json(writer, &resp);
+                }
+            }
+        }
+        NativeHostMsg::GetDesktopStatus { request_id } => {
+            let is_tracking_active = db
+                .get_setting("tracking_active")
+                .unwrap_or_else(|_| "true".to_string())
+                == "true";
+            let resp = serde_json::json!({
+                "event": "desktop_status_response",
+                "requestId": request_id,
+                "tracking_active": is_tracking_active,
+            });
+            write_native_json(writer, &resp);
+        }
+        NativeHostMsg::GetDesktopSummary {
+            request_id,
+            date,
+            profile_id,
+        } => match db.get_desktop_today_summary(date.as_deref(), profile_id.as_deref()) {
+            Ok(summary) => {
+                let resp = serde_json::json!({
+                    "event": "desktop_summary_response",
+                    "requestId": request_id,
+                    "totalActiveSeconds": summary.total_active_seconds,
+                    "contextSwitches": summary.context_switches,
+                    "domainsCount": summary.domains_count,
+                    "hourly": summary.hourly,
+                });
+                write_native_json(writer, &resp);
+            }
+            Err(e) => {
+                let resp = serde_json::json!({
+                    "event": "desktop_summary_response",
+                    "requestId": request_id,
+                    "error": e.to_string(),
+                    "totalActiveSeconds": 0,
+                    "contextSwitches": 0,
+                    "domainsCount": 0,
+                    "hourly": vec![0i64; 24],
+                });
+                write_native_json(writer, &resp);
+            }
+        },
+        NativeHostMsg::Tab(payload) => {
+            let is_tracking_active = db
+                .get_setting("tracking_active")
+                .unwrap_or_else(|_| "true".to_string())
+                == "true";
+            if !is_tracking_active || is_incognito {
+                state.prev_event = None;
+                state.prev_time = None;
+                let _ = db.set_setting("active_tab_url", "");
+                let _ = db.set_setting("active_tab_title", "");
+                let _ = db.set_setting("active_tab_favicon", "");
+                if state.prev_tracking_active != Some(false) {
+                    state.prev_tracking_active = Some(false);
+                    let resp = serde_json::json!({
+                        "event": "tracking_state",
+                        "tracking_active": false,
+                    });
+                    write_native_json(writer, &resp);
+                }
+                return;
+            } else if state.prev_tracking_active == Some(false) {
+                state.prev_tracking_active = Some(true);
+                let resp = serde_json::json!({
+                    "event": "tracking_state",
+                    "tracking_active": true,
+                });
+                write_native_json(writer, &resp);
+            } else if state.prev_tracking_active.is_none() {
+                state.prev_tracking_active = Some(true);
+            }
+
+            let domain = extract_domain(&payload.url);
+            if db.is_domain_excluded(&domain) {
+                if let Some(prev) = state.prev_event.take() {
+                    let duration = (now - state.prev_time.unwrap()).num_seconds();
+                    if duration >= min_sub_session_duration {
+                        let _ = db.insert_sub_session_event(&prev);
+                    }
+                }
+                let _ = db.set_setting("active_tab_url", "");
+                let _ = db.set_setting("active_tab_title", "");
+                let _ = db.set_setting("active_tab_favicon", "");
+                state.prev_event = None;
+                state.prev_time = None;
+                return;
+            }
+
+            let sanitized_url = crate::domain_rules::sanitize_url(&payload.url);
+            let sanitized_title =
+                crate::domain_rules::sanitize_page_title(&domain, &payload.title);
+
+            let _ = db.set_setting("active_tab_url", &sanitized_url);
+            let _ = db.set_setting("active_tab_title", &sanitized_title);
+            let _ = db.set_setting(
+                "active_tab_favicon",
+                &payload.favIconUrl.clone().unwrap_or_default(),
+            );
+            let domain_tag = extract_domain(&sanitized_url);
+
+            let event = SubSessionEvent {
+                session_type: "Browser".to_string(),
+                parent_app_name: payload
+                    .browserName
+                    .clone()
+                    .or_else(|| Some(state.parent_browser.clone())),
+                title: sanitized_title,
+                primary_uri: Some(sanitized_url),
+                icon_url: payload.favIconUrl,
+                context_tag: payload.tag.or_else(|| {
+                    if domain_tag.is_empty() {
+                        None
+                    } else {
+                        Some(domain_tag)
+                    }
+                }),
+                metadata: payload.description.map(|d| {
+                    let cleaned: String = d
+                        .chars()
+                        .filter(|c| !c.is_control() || *c == ' ')
+                        .collect();
+                    if cleaned.chars().count() > 300 {
+                        cleaned.chars().take(300).collect()
+                    } else {
+                        cleaned
+                    }
+                }),
+                timestamp: now.to_rfc3339(),
+                id: None,
+                profile_id: payload.profileId.clone(),
+                profile_label: payload.profileLabel.clone(),
+                browser_name: payload
+                    .browserName
+                    .clone()
+                    .or_else(|| Some(state.parent_browser.clone())),
+            };
+
+            if let Some(prev) = state.prev_event.take() {
+                let duration = (now - state.prev_time.unwrap()).num_seconds();
+                if duration >= min_sub_session_duration
+                    && db.insert_sub_session_event(&prev).is_err()
+                {
+                    crate::logging::log_category_err("native-host", "insert_sub_session_failed");
+                }
+            }
+
+            state.prev_event = Some(event);
+            state.prev_time = Some(now);
+        }
+    }
+}
+
+fn parse_native_message(text_buffer: &[u8]) -> Option<NativeHostMsg> {
+    let payload = serde_json::from_slice::<serde_json::Value>(text_buffer).ok()?;
+    let event_type = payload.get("event").and_then(|v| v.as_str())?;
+    match event_type {
+        "tab_activity" => serde_json::from_value::<TabPayload>(payload)
+            .ok()
+            .map(NativeHostMsg::Tab),
+        "delete_tab_activity" => Some(NativeHostMsg::Delete {
+            url: payload
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            title: payload
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            profile_id: payload
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        }),
+        "get_sub_sessions" => Some(NativeHostMsg::GetSubSessions {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: payload
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            profile_id: payload
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            cursor: payload
+                .get("cursor")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            limit: payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(25) as usize,
+            query: payload
+                .get("query")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            tag: payload
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        }),
+        "get_top_sites" => Some(NativeHostMsg::GetTopSites {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: payload
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            profile_id: payload
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            limit: payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5) as usize,
+        }),
+        "get_available_profiles" => Some(NativeHostMsg::GetAvailableProfiles {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: payload
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        }),
+        "get_desktop_status" => Some(NativeHostMsg::GetDesktopStatus {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        }),
+        "get_desktop_summary" => Some(NativeHostMsg::GetDesktopSummary {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: payload
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            profile_id: payload
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        }),
+        "sync_excluded_domains" => payload
+            .get("entries")
+            .and_then(|v| serde_json::from_value::<Vec<crate::db::ExclusionEntry>>(v.clone()).ok())
+            .map(|entries| NativeHostMsg::SyncExcludedDomains { entries }),
+        "get_excluded_domains" => Some(NativeHostMsg::GetExcludedDomains),
+        _ => None,
+    }
 }
 
 pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
-    let db_dir = db_path.parent().unwrap_or(&db_path);
-
-    // 1. Acquire shared read/append lock
-    let _lock = match VaultLock::try_shared(db_dir) {
-        Ok(l) => l,
-        Err(VaultError::VaultBusy) => {
-            crate::logging::log_event("native-host", "vault_busy");
-            send_native_error_response(
-                "vault_busy",
-                "LifeMirror vault is busy (migration or backup in progress). Please wait.",
-            );
-            return Ok(());
-        }
-        Err(e) => {
-            crate::logging::log_category_err("native-host", "lock_failed");
-            send_native_error_response("vault_error", &format!("Lock error: {e}"));
-            return Ok(());
-        }
-    };
-
-    // 2. Open existing database read-only/append mode (no migrations, no rekeying, no file creation)
     let key_store = OsKeyStore::new();
-    let db = match DbState::open_existing(&db_path, &key_store) {
-        Ok(state) => Arc::new(state),
-        Err(VaultError::CannotUnlockDatabase) => {
-            crate::logging::log_event("native-host", "vault_locked");
-            send_native_error_response(
-                "vault_locked",
-                "LifeMirror vault is locked. Please open the desktop application.",
-            );
-            return Ok(());
-        }
-        Err(VaultError::VaultNotFound(_)) => {
-            crate::logging::log_event("native-host", "vault_missing");
-            send_native_error_response(
-                "vault_missing",
-                "LifeMirror database not found. Please open the desktop application.",
-            );
-            return Ok(());
-        }
-        Err(VaultError::NeedsUpgrade) => {
-            crate::logging::log_event("native-host", "vault_needs_upgrade");
-            send_native_error_response(
-                "vault_needs_upgrade",
-                "LifeMirror database requires upgrade. Please open the desktop application.",
-            );
-            return Ok(());
-        }
-        Err(e) => {
-            crate::logging::log_category_err("native-host", "db_open_error");
-            send_native_error_response("vault_error", &format!("Database error: {e}"));
-            return Ok(());
-        }
-    };
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    run_native_host_with_io(db_path, &key_store, stdin.lock(), stdout)
+}
+
+pub fn run_native_host_with_io<R: Read, W: Write + Send, K: KeyStore>(
+    db_path: PathBuf,
+    key_store: &K,
+    mut reader: R,
+    writer: W,
+) -> io::Result<()> {
+    let writer_mutex = Mutex::new(writer);
+    let mut vault_session = CachedNativeVault::new(&db_path, key_store);
+
+    // 1. Initial short-lived verification: checks .rekey_pending (with stale rule), caches Zeroizing key,
+    // and drops VaultLock + Connection immediately so no handle/lock persists while idle.
+    if let Err(err) = vault_session.with_db(|_| ()) {
+        err.emit_to(&writer_mutex);
+        return Ok(());
+    }
+
     let parent_browser = detect_parent_browser();
-    // Create FIFO queue channel for database writes
     let (tx, rx) = mpsc::channel::<NativeHostMsg>();
-    
-    // Spawn consumer thread
-    let db_clone = db.clone();
-    let parent_browser_clone = parent_browser.clone();
-    let consumer_handle = thread::spawn(move || {
-        let mut prev_event: Option<SubSessionEvent> = None;
-        let mut prev_time: Option<chrono::DateTime<Utc>> = None;
-        let mut prev_tracking_active: Option<bool> = None;
 
-        while let Ok(msg) = rx.recv() {
-            let now = Utc::now();
-            let is_incognito = db_clone.get_setting("incognito").unwrap_or_else(|_| "false".to_string()) == "true";
-            let min_sub_session_duration = db_clone
-                .get_setting("min_sub_session_duration")
-                .unwrap_or_else(|_| "60".to_string())
-                .parse::<i64>()
-                .unwrap_or(60);
+    std::thread::scope(|s| {
+        let writer_ref = &writer_mutex;
+        let consumer_handle = s.spawn(move || {
+            let mut state = ConsumerState {
+                prev_event: None,
+                prev_time: None,
+                prev_tracking_active: None,
+                parent_browser,
+            };
 
-            match msg {
-                NativeHostMsg::SyncExcludedDomains { entries } => {
-                    let _ = db_clone.merge_excluded_entries(entries);
-                    if let Ok(full_list) = db_clone.get_excluded_entries() {
-                        let resp = serde_json::json!({
-                            "event": "sync_excluded_domains",
-                            "entries": full_list
-                        });
-                        send_native_json(&resp);
+            while let Ok(first_msg) = rx.recv() {
+                let mut batch = Vec::with_capacity(16);
+                batch.push(first_msg);
+                while batch.len() < 16 {
+                    match rx.try_recv() {
+                        Ok(next_msg) => batch.push(next_msg),
+                        Err(_) => break,
                     }
                 }
-                NativeHostMsg::GetExcludedDomains => {
-                    if let Ok(full_list) = db_clone.get_excluded_entries() {
-                        let resp = serde_json::json!({
-                            "event": "sync_excluded_domains",
-                            "entries": full_list
-                        });
-                        send_native_json(&resp);
+
+                // Short-lived per-request/batch VaultLock::try_shared + open_existing_with_key
+                match vault_session.with_db(|db| {
+                    for msg in batch {
+                        process_native_message(db, msg, &mut state, writer_ref);
                     }
-                }
-                NativeHostMsg::Delete { url, title, profile_id } => {
-                    let _ = db_clone.delete_sub_session_event_by_uri_or_title_scoped(url.as_deref(), title.as_deref(), profile_id.as_deref());
-                }
-                NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit, query, tag } => {
-                    let date_ref = date.as_deref();
-                    let profile_ref = profile_id.as_deref();
-                    let cursor_ref = cursor.as_deref();
-                    let query_ref = query.as_deref();
-                    let tag_ref = tag.as_deref();
-                    match db_clone.get_sub_session_events_cursor_filtered(date_ref, profile_ref, cursor_ref, limit, query_ref, tag_ref) {
-                        Ok((events, next_cursor)) => {
-                            let resp = serde_json::json!({
-                                "event": "sub_sessions_response",
-                                "requestId": request_id,
-                                "items": events,
-                                "nextCursor": next_cursor,
-                            });
-                            send_native_json(&resp);
-                        }
-                        Err(e) => {
-                            let resp = serde_json::json!({
-                                "event": "sub_sessions_response",
-                                "requestId": request_id,
-                                "error": e.to_string(),
-                                "items": [],
-                                "nextCursor": null,
-                            });
-                            send_native_json(&resp);
+                }) {
+                    Ok(()) => {}
+                    Err(err) => {
+                        err.emit_to(writer_ref);
+                        if err.is_fatal_lockout() {
+                            break;
                         }
                     }
                 }
-                NativeHostMsg::GetTopSites { request_id, date, profile_id, limit } => {
-                    let date_ref = date.as_deref();
-                    let profile_ref = profile_id.as_deref();
-                    match db_clone.get_top_sites_summary(date_ref, profile_ref, limit) {
-                        Ok(entries) => {
-                            let resp = serde_json::json!({
-                                "event": "top_sites_response",
-                                "requestId": request_id,
-                                "entries": entries,
-                            });
-                            send_native_json(&resp);
-                        }
-                        Err(e) => {
-                            let resp = serde_json::json!({
-                                "event": "top_sites_response",
-                                "requestId": request_id,
-                                "error": e.to_string(),
-                                "entries": [],
-                            });
-                            send_native_json(&resp);
-                        }
-                    }
-                }
-                NativeHostMsg::GetAvailableProfiles { request_id, date } => {
-                    let date_ref = date.as_deref();
-                    match db_clone.get_active_profiles_for_day(date_ref) {
-                        Ok(profiles) => {
-                            let list: Vec<serde_json::Value> = profiles.into_iter().map(|(pid, label, browser)| {
-                                serde_json::json!({
-                                    "profileId": pid,
-                                    "profileLabel": label,
-                                    "browserName": browser,
-                                })
-                            }).collect();
-                            let resp = serde_json::json!({
-                                "event": "available_profiles_response",
-                                "requestId": request_id,
-                                "profiles": list,
-                            });
-                            send_native_json(&resp);
-                        }
-                        Err(e) => {
-                            let resp = serde_json::json!({
-                                "event": "available_profiles_response",
-                                "requestId": request_id,
-                                "error": e.to_string(),
-                                "profiles": [],
-                            });
-                            send_native_json(&resp);
-                        }
-                    }
-                }
-                NativeHostMsg::GetDesktopStatus { request_id } => {
-                    let is_tracking_active = db_clone
-                        .get_setting("tracking_active")
-                        .unwrap_or_else(|_| "true".to_string())
+            }
+
+            // Flush final pending tab event on clean disconnect
+            if let Some(prev) = state.prev_event.take() {
+                let _ = vault_session.with_db(|db| {
+                    let is_incog_shutdown = db
+                        .get_setting("incognito")
+                        .unwrap_or_else(|_| "false".to_string())
                         == "true";
-                    let resp = serde_json::json!({
-                        "event": "desktop_status_response",
-                        "requestId": request_id,
-                        "tracking_active": is_tracking_active,
-                    });
-                    send_native_json(&resp);
-                }
-                NativeHostMsg::GetDesktopSummary { request_id, date, profile_id } => {
-                    let date_ref = date.as_deref();
-                    let profile_ref = profile_id.as_deref();
-                    match db_clone.get_desktop_today_summary(date_ref, profile_ref) {
-                        Ok(summary) => {
-                            let resp = serde_json::json!({
-                                "event": "desktop_summary_response",
-                                "requestId": request_id,
-                                "totalActiveSeconds": summary.total_active_seconds,
-                                "contextSwitches": summary.context_switches,
-                                "domainsCount": summary.domains_count,
-                                "hourly": summary.hourly,
-                            });
-                            send_native_json(&resp);
-                        }
-                        Err(e) => {
-                            let resp = serde_json::json!({
-                                "event": "desktop_summary_response",
-                                "requestId": request_id,
-                                "error": e.to_string(),
-                                "totalActiveSeconds": 0,
-                                "contextSwitches": 0,
-                                "domainsCount": 0,
-                                "hourly": vec![0i64; 24],
-                            });
-                            send_native_json(&resp);
+                    if !is_incog_shutdown {
+                        let domain = extract_domain(prev.primary_uri.as_deref().unwrap_or(""));
+                        if !db.is_domain_excluded(&domain)
+                            && db.insert_sub_session_event(&prev).is_err()
+                        {
+                            crate::logging::log_category_err(
+                                "native-host",
+                                "insert_final_sub_session_failed",
+                            );
                         }
                     }
-                }
-                NativeHostMsg::Tab(payload) => {
-                    let is_tracking_active = db_clone
-                        .get_setting("tracking_active")
-                        .unwrap_or_else(|_| "true".to_string())
-                        == "true";
-                    if !is_tracking_active || is_incognito {
-                        prev_event = None;
-                        prev_time = None;
-                        let _ = db_clone.set_setting("active_tab_url", "");
-                        let _ = db_clone.set_setting("active_tab_title", "");
-                        let _ = db_clone.set_setting("active_tab_favicon", "");
-                        if prev_tracking_active != Some(false) {
-                            prev_tracking_active = Some(false);
-                            let resp = serde_json::json!({
-                                "event": "tracking_state",
-                                "tracking_active": false,
-                            });
-                            send_native_json(&resp);
-                        }
-                        continue;
-                    } else if prev_tracking_active == Some(false) {
-                        prev_tracking_active = Some(true);
-                        let resp = serde_json::json!({
-                            "event": "tracking_state",
-                            "tracking_active": true,
-                        });
-                        send_native_json(&resp);
-                    } else if prev_tracking_active.is_none() {
-                        prev_tracking_active = Some(true);
-                    }
+                });
+            }
+        });
 
-                    let domain = extract_domain(&payload.url);
-                    if db_clone.is_domain_excluded(&domain) {
-                        if let Some(prev) = prev_event.take() {
-                            let duration = (now - prev_time.unwrap()).num_seconds();
-                            if duration >= min_sub_session_duration {
-                                let _ = db_clone.insert_sub_session_event(&prev);
-                            }
-                        }
-                        let _ = db_clone.set_setting("active_tab_url", "");
-                        let _ = db_clone.set_setting("active_tab_title", "");
-                        let _ = db_clone.set_setting("active_tab_favicon", "");
-                        prev_event = None;
-                        prev_time = None;
-                        continue;
-                    }
-                    
-                    // Sanitize URL (strip query parameters and hash fragments)
-                    let sanitized_url = crate::domain_rules::sanitize_url(&payload.url);
-                    // Sanitize title for search engines so query terms do not leak
-                    let sanitized_title = crate::domain_rules::sanitize_page_title(&domain, &payload.title);
+        const MAX_NATIVE_MSG_SIZE: usize = 1024 * 1024; // 1 MB limit matching browser spec
+        let mut length_buffer = [0u8; 4];
 
-                    let _ = db_clone.set_setting("active_tab_url", &sanitized_url);
-                    let _ = db_clone.set_setting("active_tab_title", &sanitized_title);
-                    let _ = db_clone.set_setting("active_tab_favicon", &payload.favIconUrl.clone().unwrap_or_default());
-                    let domain_tag = extract_domain(&sanitized_url);
-                    
-                    let event = SubSessionEvent {
-                        session_type: "Browser".to_string(),
-                        parent_app_name: payload.browserName.clone().or_else(|| Some(parent_browser_clone.clone())),
-                        title: sanitized_title,
-                        primary_uri: Some(sanitized_url),
-                        icon_url: payload.favIconUrl,
-                        context_tag: payload.tag.or_else(|| if domain_tag.is_empty() { None } else { Some(domain_tag) }),
-                        metadata: payload.description.map(|d| {
-                            let cleaned: String = d.chars()
-                                .filter(|c| !c.is_control() || *c == ' ')
-                                .collect();
-                            if cleaned.chars().count() > 300 {
-                                cleaned.chars().take(300).collect()
-                            } else {
-                                cleaned
-                            }
-                        }),
-                        timestamp: now.to_rfc3339(),
-                        id: None,
-                        profile_id: payload.profileId.clone(),
-                        profile_label: payload.profileLabel.clone(),
-                        browser_name: payload.browserName.clone().or_else(|| Some(parent_browser_clone.clone())),
-                    };
+        while reader.read_exact(&mut length_buffer).is_ok() {
+            let message_length = u32::from_ne_bytes(length_buffer) as usize;
+            if message_length == 0 {
+                continue;
+            }
+            if message_length > MAX_NATIVE_MSG_SIZE {
+                crate::logging::log_category_err("native-host", "frame_exceeds_max_size");
+                break;
+            }
 
-                    // Process previous event
-                    if let Some(prev) = prev_event.take() {
-                        let duration = (now - prev_time.unwrap()).num_seconds();
-                        if duration >= min_sub_session_duration {
-                            if db_clone.insert_sub_session_event(&prev).is_err() {
-                                crate::logging::log_category_err("native-host", "insert_sub_session_failed");
-                            }
-                        }
-                    }
-                    
-                    prev_event = Some(event);
-                    prev_time = Some(now);
+            let mut text_buffer = vec![0u8; message_length];
+            if reader.read_exact(&mut text_buffer).is_err() {
+                break;
+            }
+
+            if let Some(msg) = parse_native_message(&text_buffer) {
+                if tx.send(msg).is_err() {
+                    break;
                 }
             }
         }
 
-        // Output the final event without duration check, as connection is closing (unless incognito or excluded)
-        let is_incog_shutdown = db_clone.get_setting("incognito").unwrap_or_else(|_| "false".to_string()) == "true";
-        if !is_incog_shutdown {
-            if let Some(prev) = prev_event.take() {
-                let domain = extract_domain(prev.primary_uri.as_deref().unwrap_or(""));
-                if !db_clone.is_domain_excluded(&domain) {
-                    if db_clone.insert_sub_session_event(&prev).is_err() {
-                        crate::logging::log_category_err("native-host", "insert_final_sub_session_failed");
-                    }
-                }
-            }
+        drop(tx);
+        if consumer_handle.join().is_err() {
+            crate::logging::log_category_err("native-host", "consumer_thread_panicked");
         }
     });
-
-    const MAX_NATIVE_MSG_SIZE: usize = 1024 * 1024; // 1 MB limit matching browser spec
-    let mut length_buffer = [0u8; 4];
-    let mut stdin = io::stdin();
-
-    while stdin.read_exact(&mut length_buffer).is_ok() {
-        let message_length = u32::from_ne_bytes(length_buffer) as usize;
-        if message_length == 0 {
-            continue;
-        }
-        if message_length > MAX_NATIVE_MSG_SIZE {
-            crate::logging::log_category_err("native-host", "frame_exceeds_max_size");
-            break;
-        }
-        
-        let mut text_buffer = vec![0u8; message_length];
-        if stdin.read_exact(&mut text_buffer).is_err() {
-            break;
-        }
-
-        if let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&text_buffer) {
-            if let Some(event_type) = payload.get("event").and_then(|v| v.as_str()) {
-                if event_type == "tab_activity" {
-                    if let Ok(tab_payload) = serde_json::from_value::<TabPayload>(payload) {
-                        let _ = tx.send(NativeHostMsg::Tab(tab_payload));
-                    }
-                } else if event_type == "delete_tab_activity" {
-                    let url = payload.get("url").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let title = payload.get("title").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let profile_id = payload.get("profileId").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let _ = tx.send(NativeHostMsg::Delete { url, title, profile_id });
-                } else if event_type == "get_sub_sessions" {
-                    let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let date = payload.get("date").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let profile_id = payload.get("profileId").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let cursor = payload.get("cursor").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let limit = payload.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
-                    let query = payload.get("query").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let tag = payload.get("tag").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let _ = tx.send(NativeHostMsg::GetSubSessions { request_id, date, profile_id, cursor, limit, query, tag });
-                } else if event_type == "get_top_sites" {
-                    let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let date = payload.get("date").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let profile_id = payload.get("profileId").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let limit = payload.get("limit").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
-                    let _ = tx.send(NativeHostMsg::GetTopSites { request_id, date, profile_id, limit });
-                } else if event_type == "get_available_profiles" {
-                    let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let date = payload.get("date").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let _ = tx.send(NativeHostMsg::GetAvailableProfiles { request_id, date });
-                } else if event_type == "get_desktop_status" {
-                    let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let _ = tx.send(NativeHostMsg::GetDesktopStatus { request_id });
-                } else if event_type == "get_desktop_summary" {
-                    let request_id = payload.get("requestId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let date = payload.get("date").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let profile_id = payload.get("profileId").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let _ = tx.send(NativeHostMsg::GetDesktopSummary { request_id, date, profile_id });
-                } else if event_type == "sync_excluded_domains" {
-                    if let Some(entries_val) = payload.get("entries") {
-                        if let Ok(entries) = serde_json::from_value::<Vec<crate::db::ExclusionEntry>>(entries_val.clone()) {
-                            let _ = tx.send(NativeHostMsg::SyncExcludedDomains { entries });
-                        }
-                    }
-                } else if event_type == "get_excluded_domains" {
-                    let _ = tx.send(NativeHostMsg::GetExcludedDomains);
-                }
-            }
-        }
-    }
-
-    // Drop the sender so receiver loops terminate naturally
-    drop(tx);
-
-    // Wait for the consumer thread to finish writing all queued events
-    if consumer_handle.join().is_err() {
-        crate::logging::log_category_err("native-host", "consumer_thread_panicked");
-    }
 
     Ok(())
 }
@@ -528,6 +840,68 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::{
+        rekey_vault_with_passphrase, write_rekey_pending_marker, MockKeyStore, RekeyPendingMarker,
+        VaultResult, REKEY_PENDING_MAX_AGE_SECS,
+    };
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingKeyStore {
+        inner: MockKeyStore,
+        get_calls: AtomicUsize,
+    }
+
+    impl CountingKeyStore {
+        fn with_key(k: &str) -> Self {
+            Self {
+                inner: MockKeyStore::with_key(k),
+                get_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.get_calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl KeyStore for CountingKeyStore {
+        fn get_key(&self) -> VaultResult<String> {
+            self.get_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.get_key()
+        }
+
+        fn set_key(&self, key: &str) -> VaultResult<()> {
+            self.inner.set_key(key)
+        }
+
+        fn delete_key(&self) -> VaultResult<()> {
+            self.inner.delete_key()
+        }
+    }
+
+    fn encode_native_frame(val: &serde_json::Value) -> Vec<u8> {
+        let json = serde_json::to_vec(val).unwrap();
+        let len = (json.len() as u32).to_ne_bytes();
+        let mut out = Vec::with_capacity(4 + json.len());
+        out.extend_from_slice(&len);
+        out.extend_from_slice(&json);
+        out
+    }
+
+    fn decode_native_frames(mut bytes: &[u8]) -> Vec<serde_json::Value> {
+        let mut frames = Vec::new();
+        while !bytes.is_empty() {
+            assert!(bytes.len() >= 4, "Trailing non-frame bytes on stdout");
+            let len = u32::from_ne_bytes(bytes[0..4].try_into().unwrap()) as usize;
+            bytes = &bytes[4..];
+            assert!(bytes.len() >= len, "Truncated frame on stdout");
+            let parsed: serde_json::Value = serde_json::from_slice(&bytes[..len]).unwrap();
+            frames.push(parsed);
+            bytes = &bytes[len..];
+        }
+        frames
+    }
 
     #[test]
     fn test_format_native_error_response() {
@@ -540,5 +914,201 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes[4..]).unwrap();
         assert_eq!(parsed["error"], "vault_locked");
         assert_eq!(parsed["message"], "Test locked message");
+    }
+
+    #[test]
+    fn test_stage5_cached_key_reuse_and_rekey_recovery() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage5_cache_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let old_key = "stage5_initial_key_0123456789abcdef";
+
+        {
+            let db = DbState::new_with_key(&db_path, old_key).unwrap();
+            db.set_setting("s5_check", "ok").unwrap();
+        }
+        // Remove .vault_key so only CountingKeyStore holds the key
+        let _ = std::fs::remove_file(temp_dir.join(".vault_key"));
+
+        let store = CountingKeyStore::with_key(old_key);
+        let mut session = CachedNativeVault::new(&db_path, &store);
+
+        // Multiple operations reuse cached Zeroizing key without re-reading keyring
+        for _ in 0..3 {
+            let val = session
+                .with_db(|db| db.get_setting("s5_check").unwrap())
+                .unwrap();
+            assert_eq!(val, "ok");
+        }
+        assert_eq!(store.calls(), 1, "Keyring must be read only once on initial open");
+
+        // Rekey DB while CachedNativeVault is alive (no persistent lock or Connection held!)
+        let outcome =
+            rekey_vault_with_passphrase(&db_path, old_key, "stage5-rekeyed-pass", &store)
+                .unwrap();
+        assert_eq!(store.inner.get_key().unwrap(), outcome.new_key.as_str());
+
+        // Next request fails with stale cached key -> re-reads keyring once and succeeds!
+        let val_after = session
+            .with_db(|db| db.get_setting("s5_check").unwrap())
+            .unwrap();
+        assert_eq!(val_after, "ok");
+        assert_eq!(store.calls(), 2, "Keyring must be re-read only after open failure");
+
+        // Subsequent request uses the newly cached key without another keyring read
+        let val_again = session
+            .with_db(|db| db.get_setting("s5_check").unwrap())
+            .unwrap();
+        assert_eq!(val_again, "ok");
+        assert_eq!(store.calls(), 2);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage5_active_vs_stale_rekey_pending() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage5_rekey_pending_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let key = "stage5_rekey_pending_key_abcdef";
+
+        {
+            let _db = DbState::new_with_key(&db_path, key).unwrap();
+        }
+        let store = MockKeyStore::with_key(key);
+
+        let req_bytes = encode_native_frame(&serde_json::json!({
+            "event": "get_desktop_status",
+            "requestId": "req-1"
+        }));
+
+        // 1. Active .rekey_pending (live PID + fresh timestamp) -> vault_locked ("Vault rekey in progress.")
+        write_rekey_pending_marker(&temp_dir).unwrap();
+        let mut out_active = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            &store,
+            Cursor::new(req_bytes.clone()),
+            &mut out_active,
+        )
+        .unwrap();
+        let frames_active = decode_native_frames(&out_active);
+        assert_eq!(frames_active.len(), 1);
+        assert_eq!(frames_active[0]["error"], "vault_locked");
+        assert_eq!(frames_active[0]["message"], "Vault rekey in progress.");
+
+        // 2. Stale .rekey_pending (dead PID) -> treated as stale, serves request cleanly
+        let dead_marker = RekeyPendingMarker {
+            pid: 999_999_991,
+            started_at_unix: Utc::now().timestamp(),
+        };
+        std::fs::write(
+            crate::db::rekey_pending_path(&temp_dir),
+            serde_json::to_string(&dead_marker).unwrap(),
+        )
+        .unwrap();
+        let mut out_dead = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            &store,
+            Cursor::new(req_bytes.clone()),
+            &mut out_dead,
+        )
+        .unwrap();
+        let frames_dead = decode_native_frames(&out_dead);
+        assert_eq!(frames_dead.len(), 1);
+        assert_eq!(frames_dead[0]["event"], "desktop_status_response");
+        assert_eq!(frames_dead[0]["requestId"], "req-1");
+        assert_eq!(frames_dead[0]["tracking_active"], true);
+
+        // 3. Stale .rekey_pending (current PID + implausibly old timestamp) -> treated as stale
+        let old_marker = RekeyPendingMarker {
+            pid: std::process::id(),
+            started_at_unix: Utc::now().timestamp() - REKEY_PENDING_MAX_AGE_SECS - 120,
+        };
+        std::fs::write(
+            crate::db::rekey_pending_path(&temp_dir),
+            serde_json::to_string(&old_marker).unwrap(),
+        )
+        .unwrap();
+        let mut out_old = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            &store,
+            Cursor::new(req_bytes),
+            &mut out_old,
+        )
+        .unwrap();
+        let frames_old = decode_native_frames(&out_old);
+        assert_eq!(frames_old.len(), 1);
+        assert_eq!(frames_old[0]["event"], "desktop_status_response");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage5_vault_locked_and_missing_never_create_or_modify_files() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage5_locked_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let missing_db = temp_dir.join("missing.db");
+        let empty_store = MockKeyStore::new();
+
+        // 1. Missing DB -> returns vault_missing and creates zero files
+        let mut out_missing = Vec::new();
+        run_native_host_with_io(
+            missing_db.clone(),
+            &empty_store,
+            Cursor::new(Vec::<u8>::new()),
+            &mut out_missing,
+        )
+        .unwrap();
+        let frames_missing = decode_native_frames(&out_missing);
+        assert_eq!(frames_missing.len(), 1);
+        assert_eq!(frames_missing[0]["error"], "vault_missing");
+        assert_eq!(std::fs::read_dir(&temp_dir).unwrap().count(), 0);
+
+        // 2. Existing DB with no .vault_key and empty keyring -> returns vault_locked, modifies/creates zero files
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        {
+            let _db = DbState::new_with_key(&db_path, "secret_db_key_999").unwrap();
+        }
+        let _ = std::fs::remove_file(temp_dir.join(".vault_key"));
+        let before_bytes = std::fs::read(&db_path).unwrap();
+        let mut before_entries: Vec<String> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        before_entries.sort();
+
+        let mut out_locked = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            &empty_store,
+            Cursor::new(Vec::<u8>::new()),
+            &mut out_locked,
+        )
+        .unwrap();
+        let frames_locked = decode_native_frames(&out_locked);
+        assert_eq!(frames_locked.len(), 1);
+        assert_eq!(frames_locked[0]["error"], "vault_locked");
+
+        assert_eq!(std::fs::read(&db_path).unwrap(), before_bytes);
+        let mut after_entries: Vec<String> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        after_entries.sort();
+        assert_eq!(after_entries, before_entries);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
 import { logger } from "../utils/logger";
+import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 // ─── Date Helpers ───────────────────────────────────────────
 
@@ -124,6 +125,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
   // Journal selection
   const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
   const loadSeqRef = useRef(0);
+  const busyRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ─── Navigation ────────────────────────────────────────
 
@@ -190,6 +192,19 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
   const loadData = async () => {
     const seq = ++loadSeqRef.current;
+    if (busyRetryTimerRef.current) {
+      clearTimeout(busyRetryTimerRef.current);
+      busyRetryTimerRef.current = null;
+    }
+    const scheduleBusyRetry = () => {
+      if (busyRetryTimerRef.current || document.visibilityState === "hidden") return;
+      busyRetryTimerRef.current = setTimeout(() => {
+        busyRetryTimerRef.current = null;
+        if (document.visibilityState !== "hidden") {
+          loadData();
+        }
+      }, 1000);
+    };
     try {
       const todayStr = getLocalDateString();
       const currentActive = await invoke<ActivityNode | null>("get_current_activity");
@@ -221,7 +236,13 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setSubSessionEvents(prev => areEntitiesEqual(prev, events) ? prev : events);
         } catch (err) {
-          logger.error("useActivityData", "load_sub_session_events_failed");
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
+          if (!isVaultBusyOrLockedError(err)) {
+            logger.error("useActivityData", "load_sub_session_events_failed");
+          }
         }
         
         try {
@@ -229,7 +250,13 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setDistractionEvents(prev => areEntitiesEqual(prev, dEvents) ? prev : dEvents);
         } catch (err) {
-          logger.error("useActivityData", "load_distraction_events_failed");
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
+          if (!isVaultBusyOrLockedError(err)) {
+            logger.error("useActivityData", "load_distraction_events_failed");
+          }
         }
 
         // Preload current week + yesterday summaries so Morning Prelude & WeeklyView have immediate data
@@ -243,14 +270,24 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setWeeklySummaries(summaries);
         } catch (err) {
-          logger.error("useActivityData", "preload_weekly_summaries_failed");
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
+          if (!isVaultBusyOrLockedError(err)) {
+            logger.error("useActivityData", "preload_weekly_summaries_failed");
+          }
         }
 
         try {
           const insights = await invoke<MirrorInsightsData>("get_mirror_insights", { days: 14 });
           if (seq !== loadSeqRef.current) return;
           setMirrorInsights(insights);
-        } catch {
+        } catch (err) {
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
           // Non-fatal if backend insights aren't ready yet
         }
       } else if (viewMode === "weekly") {
@@ -276,11 +313,23 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setChatMessages(prev => areEntitiesEqual(prev, history) ? prev : history);
         } catch (err) {
-          logger.error("useActivityData", "load_chat_history_failed");
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
+          if (!isVaultBusyOrLockedError(err)) {
+            logger.error("useActivityData", "load_chat_history_failed");
+          }
         }
       }
     } catch (e) {
-      logger.error("useActivityData", "load_tauri_db_data_failed");
+      if (isVaultBusyError(e)) {
+        scheduleBusyRetry();
+        return;
+      }
+      if (!isVaultBusyOrLockedError(e)) {
+        logger.error("useActivityData", "load_tauri_db_data_failed");
+      }
     }
   };
 
@@ -322,6 +371,10 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
     return () => {
       stopPolling();
+      if (busyRetryTimerRef.current) {
+        clearTimeout(busyRetryTimerRef.current);
+        busyRetryTimerRef.current = null;
+      }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [trackingActive, isIncognito, viewMode, selectedDate]);

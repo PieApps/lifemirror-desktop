@@ -2,7 +2,11 @@ use rusqlite::{functions::FunctionFlags, params, Connection, OpenFlags, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::{AtomicI64, Ordering}, Arc, Mutex, RwLock};
 use fs2::FileExt;
+use zeroize::Zeroizing;
 use crate::memory_engine::collector::NormalizedEvent;
+use crate::vault_meta::{
+    verify_key_check, VaultConfig, VaultMeta, VaultMetaError,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -381,6 +385,12 @@ pub enum VaultError {
     #[error("Anomalous missing database: DB file is missing, but credentials or backups exist. Refusing to create new vault.")]
     AnomalousMissingDb,
 
+    #[error("Invalid vault metadata: {0}")]
+    InvalidMeta(String),
+
+    #[error("Staged rekey failed: {0}")]
+    RekeyFailed(String),
+
     #[error("Key store error: {0}")]
     KeyStore(String),
 
@@ -391,11 +401,35 @@ pub enum VaultError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+impl From<VaultMetaError> for VaultError {
+    fn from(err: VaultMetaError) -> Self {
+        match err {
+            VaultMetaError::Io(e) => VaultError::Io(e),
+            other => VaultError::InvalidMeta(other.to_string()),
+        }
+    }
+}
+
 pub type VaultResult<T> = std::result::Result<T, VaultError>;
 
 pub trait KeyStore: Send + Sync {
     fn get_key(&self) -> VaultResult<String>;
     fn set_key(&self, key: &str) -> VaultResult<()>;
+    fn delete_key(&self) -> VaultResult<()>;
+}
+
+impl<T: KeyStore + ?Sized> KeyStore for Arc<T> {
+    fn get_key(&self) -> VaultResult<String> {
+        (**self).get_key()
+    }
+
+    fn set_key(&self, key: &str) -> VaultResult<()> {
+        (**self).set_key(key)
+    }
+
+    fn delete_key(&self) -> VaultResult<()> {
+        (**self).delete_key()
+    }
 }
 
 pub struct OsKeyStore {
@@ -461,6 +495,21 @@ impl KeyStore for OsKeyStore {
             VaultError::KeyStore(format!("Failed to set keyring password: {e:?}"))
         })
     }
+
+    fn delete_key(&self) -> VaultResult<()> {
+        let entry = keyring::Entry::new(&self.service, &self.user)
+            .map_err(|e| {
+                crate::logging::log_category_err("vault.keyring", "entry_init_failed_delete");
+                VaultError::KeyStore(format!("Failed to create keyring entry: {e:?}"))
+            })?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => {
+                crate::logging::log_category_err("vault.keyring", "delete_credential_failed");
+                Err(VaultError::KeyStore(format!("Failed to delete keyring credential: {e:?}")))
+            }
+        }
+    }
 }
 
 pub struct MockKeyStore {
@@ -493,6 +542,25 @@ impl KeyStore for MockKeyStore {
         *self.key.write().unwrap() = Some(key.to_string());
         Ok(())
     }
+
+    fn delete_key(&self) -> VaultResult<()> {
+        *self.key.write().unwrap() = None;
+        Ok(())
+    }
+}
+
+fn is_lock_would_block(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::WouldBlock {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // Windows LockFileEx(..., LOCKFILE_FAIL_IMMEDIATELY) returns ERROR_LOCK_VIOLATION (33)
+        if err.raw_os_error() == Some(33) {
+            return true;
+        }
+    }
+    false
 }
 
 pub struct VaultLock {
@@ -512,6 +580,39 @@ impl VaultLock {
         Ok(Self { file })
     }
 
+    pub fn try_exclusive(db_dir: &Path) -> VaultResult<Self> {
+        let _ = std::fs::create_dir_all(db_dir);
+        let lock_path = db_dir.join(".vault.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&lock_path)?;
+        match FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Self { file }),
+            Err(e) if is_lock_would_block(&e) => Err(VaultError::VaultBusy),
+            Err(e) => Err(VaultError::Io(e)),
+        }
+    }
+
+    pub fn try_exclusive_with_retry(
+        db_dir: &Path,
+        attempts: usize,
+        delay: std::time::Duration,
+    ) -> VaultResult<Self> {
+        let tries = attempts.max(1);
+        for attempt in 0..tries {
+            match Self::try_exclusive(db_dir) {
+                Ok(lock) => return Ok(lock),
+                Err(VaultError::VaultBusy) if attempt + 1 < tries => {
+                    std::thread::sleep(delay);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(VaultError::VaultBusy)
+    }
+
     pub fn try_shared(db_dir: &Path) -> VaultResult<Self> {
         let _ = std::fs::create_dir_all(db_dir);
         let lock_path = db_dir.join(".vault.lock");
@@ -522,7 +623,7 @@ impl VaultLock {
             .open(&lock_path)?;
         match FileExt::try_lock_shared(&file) {
             Ok(()) => Ok(Self { file }),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Err(VaultError::VaultBusy),
+            Err(e) if is_lock_would_block(&e) => Err(VaultError::VaultBusy),
             Err(e) => Err(VaultError::Io(e)),
         }
     }
@@ -673,23 +774,266 @@ fn probe_candidate_keys(db_path: &Path, candidates: &[String]) -> VaultResult<St
     Err(VaultError::CannotUnlockDatabase)
 }
 
-fn check_first_launch_guardrail<K: KeyStore>(db_dir: &Path, key_store: &K) -> VaultResult<()> {
-    let key_file = db_dir.join(".vault_key");
-    let key_next_file = db_dir.join(".vault_key.next");
+pub const REKEY_PENDING_FILENAME: &str = ".rekey_pending";
+pub const REKEY_PENDING_MAX_AGE_SECS: i64 = 600;
+const REKEY_PENDING_FUTURE_SKEW_SECS: i64 = 300;
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RekeyPendingMarker {
+    pub pid: u32,
+    pub started_at_unix: i64,
+}
+
+pub fn rekey_pending_path(db_dir: &Path) -> PathBuf {
+    db_dir.join(REKEY_PENDING_FILENAME)
+}
+
+pub fn write_rekey_pending_marker(db_dir: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(db_dir)?;
+    let path = rekey_pending_path(db_dir);
+    let marker = RekeyPendingMarker {
+        pid: std::process::id(),
+        started_at_unix: chrono::Utc::now().timestamp(),
+    };
+    let json = serde_json::to_string(&marker)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)?;
+    file.write_all(json.as_bytes())?;
+    file.sync_all()?;
+    Ok(path)
+}
+
+pub fn remove_rekey_pending_marker(db_dir: &Path) {
+    let _ = std::fs::remove_file(rekey_pending_path(db_dir));
+}
+
+#[cfg(windows)]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+
+    extern "system" {
+        fn OpenProcess(
+            dwDesiredAccess: u32,
+            bInheritHandle: i32,
+            dwProcessId: u32,
+        ) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(hProcess: *mut std::ffi::c_void, lpExitCode: *mut u32) -> i32;
+        fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        CloseHandle(handle);
+        ok != 0 && exit_code == STILL_ACTIVE
+    }
+}
+
+#[cfg(unix)]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let res = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if res == 0 {
+        return true;
+    }
+    matches!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(e) if e == libc::EPERM
+    )
+}
+
+#[cfg(not(any(windows, unix)))]
+fn is_pid_alive(_pid: u32) -> bool {
+    false
+}
+
+/// Returns `true` only when `.rekey_pending` exists, parses cleanly, has a plausible
+/// timestamp (not implausibly old or far in the future), and refers to a live PID.
+pub fn is_rekey_pending_active(db_dir: &Path) -> bool {
+    let path = rekey_pending_path(db_dir);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(marker) = serde_json::from_str::<RekeyPendingMarker>(&raw) else {
+        return false;
+    };
+    let now = chrono::Utc::now().timestamp();
+    if marker.started_at_unix <= 0
+        || now.saturating_sub(marker.started_at_unix) > REKEY_PENDING_MAX_AGE_SECS
+        || marker.started_at_unix.saturating_sub(now) > REKEY_PENDING_FUTURE_SKEW_SECS
+    {
+        return false;
+    }
+    is_pid_alive(marker.pid)
+}
+
+/// State 0: At startup, if `.rekey_pending` exists while no rekey is in progress
+/// (`.vault_meta.json.pending` does not exist and `.vault_meta.json` has `rekey_in_progress == false`
+/// or no meta exists), treat `.rekey_pending` as stale from a prior crash and delete it immediately.
+pub fn cleanup_stale_rekey_pending(db_dir: &Path) {
+    let marker_path = rekey_pending_path(db_dir);
+    if !marker_path.exists() {
+        return;
+    }
+    let pending_meta_exists = VaultMeta::pending_meta_path(db_dir).exists();
+    let meta_in_progress = VaultMeta::load_from_path(&VaultMeta::meta_path(db_dir))
+        .map(|m| m.rekey_in_progress)
+        .unwrap_or(false);
+
+    if (!pending_meta_exists && !meta_in_progress) || !is_rekey_pending_active(db_dir) {
+        let _ = std::fs::remove_file(&marker_path);
+        crate::logging::log_event("vault.startup", "cleaned_stale_rekey_pending");
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftoverKeyArtifacts {
+    pub cleanable: Vec<String>,
+    pub manual_archive_files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CleanupReport {
+    pub deleted: Vec<String>,
+    pub failed: Vec<String>,
+    pub remaining_manual: Vec<String>,
+}
+
+pub fn list_leftover_key_artifacts(db_dir: &Path) -> LeftoverKeyArtifacts {
+    let mut result = LeftoverKeyArtifacts::default();
+    let Ok(entries) = std::fs::read_dir(db_dir) else {
+        return result;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".vault_key"
+            || name == ".vault_key.next"
+            || (name.contains(".prerekey.") && name.ends_with(".bak"))
+        {
+            result.cleanable.push(entry.path().to_string_lossy().to_string());
+        } else if name.starts_with(".vault_key.archive.")
+            || name.starts_with(".vault_key.next.archive.")
+            || name.ends_with(".locked.bak")
+            || (name.contains(".archive.")
+                && (name.ends_with(".db")
+                    || name.ends_with(".db-wal")
+                    || name.ends_with(".db-shm")
+                    || name.ends_with(".db-journal")
+                    || name.starts_with(".vault_meta.json")))
+        {
+            result
+                .manual_archive_files
+                .push(entry.path().to_string_lossy().to_string());
+        }
+    }
+    result.cleanable.sort();
+    result.manual_archive_files.sort();
+    result
+}
+
+/// Best-effort deletion of `.vault_key`, `.vault_key.next`, and `*.prerekey.*.bak`.
+/// Strictly gated on `meta.rekey_confirmed == true`; NEVER deletes `.vault_key.archive.*`
+/// or `*.locked.bak`.
+pub fn cleanup_old_key_artifacts(db_dir: &Path, meta: &VaultMeta) -> VaultResult<CleanupReport> {
+    if !meta.rekey_confirmed {
+        return Err(VaultError::InvalidMeta(
+            "Passphrase verification is required before cleaning up old key artifacts".to_string(),
+        ));
+    }
+    let artifacts = list_leftover_key_artifacts(db_dir);
+    let mut deleted = Vec::new();
+    let mut failed = Vec::new();
+    for path_str in artifacts.cleanable {
+        let p = PathBuf::from(&path_str);
+        match std::fs::remove_file(&p) {
+            Ok(()) => deleted.push(path_str),
+            Err(_) => failed.push(path_str),
+        }
+    }
+    if !deleted.is_empty() {
+        crate::logging::log_event("vault", "cleaned_old_key_artifacts");
+    }
+    let remaining_manual = list_leftover_key_artifacts(db_dir).manual_archive_files;
+    Ok(CleanupReport {
+        deleted,
+        failed,
+        remaining_manual,
+    })
+}
+
+fn probe_single_key_readonly(db_path: &Path, candidate: &str) -> bool {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(conn) = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    if conn.pragma_update(None, "key", trimmed).is_err() {
+        return false;
+    }
+    if conn
+        .query_row("SELECT count(*) FROM sqlite_master;", [], |r| r.get::<_, u32>(0))
+        .is_ok()
+    {
+        return true;
+    }
+    if conn.pragma_update(None, "cipher_compatibility", 3).is_ok()
+        && conn
+            .query_row("SELECT count(*) FROM sqlite_master;", [], |r| r.get::<_, u32>(0))
+            .is_ok()
+    {
+        return true;
+    }
+    false
+}
+
+fn sync_keyring_with_config<K: KeyStore>(key_store: &K, key: &str, config: &VaultConfig) {
+    if config.remember_in_keyring && !config.require_password_on_launch {
+        let _ = key_store.set_key(key);
+    } else {
+        let _ = key_store.delete_key();
+    }
+}
+
+fn check_first_launch_guardrail<K: KeyStore>(db_dir: &Path, key_store: &K) -> VaultResult<()> {
+    let has_meta = VaultMeta::meta_path(db_dir).exists()
+        || VaultMeta::pending_meta_path(db_dir).exists();
     let has_keyring_key = key_store.get_key().is_ok();
-    let has_mirror_key = key_file.exists() || key_next_file.exists();
-    let has_backups = if let Ok(entries) = std::fs::read_dir(db_dir) {
+
+    let has_vault_artifacts = if let Ok(entries) = std::fs::read_dir(db_dir) {
         entries.filter_map(|e| e.ok()).any(|e| {
             let name = e.file_name();
             let s = name.to_string_lossy();
-            s.starts_with("lifemirror-desktop.") && s.ends_with(".bak")
+            s.starts_with(".vault_key")
+                || s.ends_with(".bak")
+                || (s.starts_with("lifemirror.archive.") && s.ends_with(".db"))
         })
     } else {
         false
     };
 
-    if has_keyring_key || has_mirror_key || has_backups {
+    if has_meta || has_keyring_key || has_vault_artifacts {
         crate::logging::log_category_err("vault.first_launch", "anomalous_missing_db");
         return Err(VaultError::AnomalousMissingDb);
     }
@@ -820,6 +1164,469 @@ fn atomic_staged_rekey<K: KeyStore>(
     DbState::open_and_verify(db_path, new_key)
 }
 
+pub struct RekeyPendingGuard {
+    db_dir: PathBuf,
+    armed: bool,
+}
+
+impl RekeyPendingGuard {
+    pub fn acquire(db_dir: &Path) -> std::io::Result<Self> {
+        write_rekey_pending_marker(db_dir)?;
+        Ok(Self {
+            db_dir: db_dir.to_path_buf(),
+            armed: true,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn disarm_for_crash_sim(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RekeyPendingGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            remove_rekey_pending_marker(&self.db_dir);
+        }
+    }
+}
+
+struct StagedFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl StagedFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn db_sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn cleanup_db_sidecars(db_path: &Path) {
+    let _ = std::fs::remove_file(db_sidecar_path(db_path, "-wal"));
+    let _ = std::fs::remove_file(db_sidecar_path(db_path, "-shm"));
+    let _ = std::fs::remove_file(db_sidecar_path(db_path, "-journal"));
+}
+
+fn escape_sql_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn collect_all_table_row_counts(conn: &Connection) -> VaultResult<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+    )?;
+    let table_names: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut counts = Vec::with_capacity(table_names.len());
+    for name in table_names {
+        let ident = escape_sql_ident(&name);
+        let sql = format!("SELECT COUNT(*) FROM {ident};");
+        let count: i64 = conn.query_row(&sql, [], |r| r.get(0))?;
+        counts.push((name, count));
+    }
+    Ok(counts)
+}
+
+fn assert_integrity_ok(conn: &Connection) -> VaultResult<()> {
+    let mut stmt = conn.prepare("PRAGMA integrity_check;")?;
+    let rows: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() == 1 && rows[0].eq_ignore_ascii_case("ok") {
+        Ok(())
+    } else {
+        Err(VaultError::RekeyFailed(
+            "SQLite integrity_check failed".to_string(),
+        ))
+    }
+}
+
+fn create_verified_online_backup(
+    src_conn: &Connection,
+    current_key: &str,
+    db_dir: &Path,
+    tag: &str,
+) -> VaultResult<PathBuf> {
+    let now = chrono::Utc::now();
+    let filename = format!(
+        "lifemirror-desktop.{}.{}.bak",
+        tag,
+        now.format("%Y%m%d_%H%M%S_%3f")
+    );
+    let backup_path = db_dir.join(&filename);
+
+    {
+        let mut backup_conn = Connection::open(&backup_path)?;
+        backup_conn.pragma_update(None, "key", current_key)?;
+        let backup = rusqlite::backup::Backup::new(src_conn, &mut backup_conn)?;
+        backup.run_to_completion(100, std::time::Duration::from_millis(5), None)?;
+    }
+
+    {
+        let verify_conn = DbState::open_and_verify(&backup_path, current_key)?;
+        assert_integrity_ok(&verify_conn)?;
+    }
+
+    prune_old_backups(db_dir, tag, 5);
+    Ok(backup_path)
+}
+
+#[cfg(windows)]
+fn move_file_replace_write_through(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    extern "system" {
+        fn MoveFileExW(
+            lpExistingFileName: *const u16,
+            lpNewFileName: *const u16,
+            dwFlags: u32,
+        ) -> i32;
+    }
+
+    let src_wide: Vec<u16> = src
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_wide: Vec<u16> = dst
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let ok = unsafe {
+        MoveFileExW(
+            src_wide.as_ptr(),
+            dst_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+fn move_file_replace_write_through(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::rename(src, dst)?;
+    if let Ok(f) = std::fs::File::open(dst) {
+        let _ = f.sync_all();
+    }
+    if let Some(parent) = dst.parent() {
+        if let Ok(d) = std::fs::File::open(parent) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+fn is_transient_commit_lock_error(err: &std::io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::PermissionDenied
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        if matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn commit_staged_db_with_retry(staged_path: &Path, db_path: &Path) -> VaultResult<()> {
+    let delays_ms = [50u64, 75, 100, 150];
+    let total_attempts = delays_ms.len() + 1;
+    for attempt in 0..total_attempts {
+        match move_file_replace_write_through(staged_path, db_path) {
+            Ok(()) => return Ok(()),
+            Err(e) if is_transient_commit_lock_error(&e) => {
+                if attempt < delays_ms.len() {
+                    std::thread::sleep(std::time::Duration::from_millis(delays_ms[attempt]));
+                    continue;
+                }
+                return Err(VaultError::VaultBusy);
+            }
+            Err(e) => return Err(VaultError::Io(e)),
+        }
+    }
+    Err(VaultError::VaultBusy)
+}
+
+#[derive(Clone, Debug)]
+pub struct RekeyOutcome {
+    pub meta: VaultMeta,
+    pub new_key: Zeroizing<String>,
+    pub backup_path: PathBuf,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RekeyFaultPoint {
+    None,
+    AfterBackup,
+    AfterStagedVerify,
+    AfterPendingMetaWrite,
+    SimulateCommitBusy,
+    AfterCommitBeforePromote,
+    AfterPromoteBeforeClear,
+}
+
+fn rekey_vault_internal<K: KeyStore>(
+    db_path: &Path,
+    old_key: &str,
+    new_meta: VaultMeta,
+    new_key: Zeroizing<String>,
+    key_store: &K,
+    #[cfg(test)] fault: RekeyFaultPoint,
+) -> VaultResult<RekeyOutcome> {
+    if !db_path.exists() {
+        return Err(VaultError::VaultNotFound(db_path.display().to_string()));
+    }
+    new_meta.validate()?;
+    if !verify_key_check(&new_meta.key_check, &new_key) {
+        return Err(VaultError::InvalidMeta(
+            "New metadata key_check does not match derived key".to_string(),
+        ));
+    }
+
+    let db_dir = db_path.parent().unwrap_or(db_path);
+
+    // Step 1: RAII .rekey_pending guard + non-blocking exclusive VaultLock with retry
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut pending_guard = RekeyPendingGuard::acquire(db_dir)?;
+    let _exclusive_lock =
+        VaultLock::try_exclusive_with_retry(db_dir, 5, std::time::Duration::from_millis(100))?;
+
+    // Step 2: Open source DB with old_key, checkpoint WAL if needed, read user_version & all table counts
+    let src_conn = DbState::open_and_verify(db_path, old_key)?;
+    let journal_mode: String = src_conn
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap_or_default();
+    if journal_mode.eq_ignore_ascii_case("wal") {
+        let _ = src_conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+    }
+
+    let source_user_version: i64 = src_conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let source_counts = collect_all_table_row_counts(&src_conn)?;
+
+    // Step 3: Create verified online backup via rusqlite::backup::Backup
+    let backup_path = create_verified_online_backup(&src_conn, old_key, db_dir, "prerekey")?;
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::AfterBackup {
+        return Err(VaultError::RekeyFailed("Simulated failure after backup".to_string()));
+    }
+
+    // Step 4: Export staged copy via sqlcipher_export with new key & copy PRAGMA user_version
+    let staged_path = db_dir.join(format!(".vault.staged.{}.db", uuid::Uuid::new_v4().simple()));
+    let mut staged_guard = StagedFileGuard::new(staged_path.clone());
+    {
+        let staged_str = staged_path
+            .to_str()
+            .ok_or_else(|| VaultError::RekeyFailed("Non-UTF8 staged path".to_string()))?
+            .replace('\'', "''");
+        let new_key_str = new_key.replace('\'', "''");
+        src_conn.execute_batch(&format!(
+            "ATTACH DATABASE '{staged_str}' AS staged_rekey KEY '{new_key_str}';\
+             SELECT sqlcipher_export('staged_rekey');\
+             DETACH DATABASE staged_rekey;"
+        ))?;
+    }
+    {
+        let staged_conn = DbState::open_and_verify(&staged_path, &new_key)?;
+        staged_conn.pragma_update(None, "user_version", source_user_version)?;
+    }
+
+    // Step 5: Independently open staged DB, verify integrity_check, user_version, and ALL table row counts
+    {
+        let verify_conn = DbState::open_and_verify(&staged_path, &new_key)?;
+        assert_integrity_ok(&verify_conn)?;
+        let staged_user_version: i64 =
+            verify_conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if staged_user_version != source_user_version {
+            return Err(VaultError::RekeyFailed(
+                "Staged DB user_version mismatch".to_string(),
+            ));
+        }
+        let staged_counts = collect_all_table_row_counts(&verify_conn)?;
+        if staged_counts != source_counts {
+            return Err(VaultError::RekeyFailed(
+                "Staged DB table row count mismatch".to_string(),
+            ));
+        }
+    }
+    crate::logging::log_event("vault.rekey", "staged_rekey_verified");
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::AfterStagedVerify {
+        return Err(VaultError::RekeyFailed(
+            "Simulated failure after staged verification".to_string(),
+        ));
+    }
+
+    // Step 6: Checkpoint/drop source connection and clean sidecars
+    let _ = src_conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+    drop(src_conn);
+    cleanup_db_sidecars(db_path);
+
+    // Step 7(a): Write .vault_meta.json.pending (rekey_in_progress: true, rekey_confirmed: false) + sync_all
+    let pending_meta_path = VaultMeta::pending_meta_path(db_dir);
+    let meta_path = VaultMeta::meta_path(db_dir);
+    let mut pending_meta = new_meta;
+    pending_meta.rekey_in_progress = true;
+    pending_meta.rekey_confirmed = false;
+    pending_meta.save_atomic(&pending_meta_path)?;
+
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::AfterPendingMetaWrite {
+        pending_guard.disarm_for_crash_sim();
+        return Err(VaultError::RekeyFailed(
+            "Simulated crash after pending meta write".to_string(),
+        ));
+    }
+
+    // Step 7(b): Commit staged DB over db_path with short backoff retry
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::SimulateCommitBusy {
+        let _ = std::fs::remove_file(&pending_meta_path);
+        return Err(VaultError::VaultBusy);
+    }
+
+    if let Err(e) = commit_staged_db_with_retry(&staged_path, db_path) {
+        // DB swap did NOT happen; remove .vault_meta.json.pending so DB stays cleanly on old key
+        let _ = std::fs::remove_file(&pending_meta_path);
+        return Err(e);
+    }
+    staged_guard.disarm();
+
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::AfterCommitBeforePromote {
+        pending_guard.disarm_for_crash_sim();
+        return Err(VaultError::RekeyFailed(
+            "Simulated crash after DB commit before meta promotion".to_string(),
+        ));
+    }
+
+    // Step 7(c): Promote .vault_meta.json.pending -> .vault_meta.json & sync keyring per VaultConfig
+    let config = VaultConfig::load_or_default(db_dir);
+    pending_meta.save_atomic(&meta_path)?;
+    let _ = std::fs::remove_file(&pending_meta_path);
+    sync_keyring_with_config(key_store, &new_key, &config);
+
+    #[cfg(test)]
+    if fault == RekeyFaultPoint::AfterPromoteBeforeClear {
+        pending_guard.disarm_for_crash_sim();
+        return Err(VaultError::RekeyFailed(
+            "Simulated crash after meta promotion before clear".to_string(),
+        ));
+    }
+
+    // Step 7(d): Clear rekey_in_progress: false in .vault_meta.json + sync_all, then drop RekeyPendingGuard
+    let mut final_meta = pending_meta;
+    final_meta.rekey_in_progress = false;
+    final_meta.save_atomic(&meta_path)?;
+    drop(pending_guard);
+
+    crate::logging::log_event("vault.rekey", "staged_rekey_committed");
+    Ok(RekeyOutcome {
+        meta: final_meta,
+        new_key,
+        backup_path,
+    })
+}
+
+/// Runs the crash-safe staged rekey pipeline using a pre-derived `VaultMeta` + `Zeroizing<String>` key.
+/// Callers must ensure all other active `Connection` handles to `db_path` inside the GUI process
+/// have been dropped before calling this function.
+pub fn rekey_vault_with_derived_key<K: KeyStore>(
+    db_path: &Path,
+    old_key: &str,
+    new_meta: VaultMeta,
+    new_key: Zeroizing<String>,
+    key_store: &K,
+) -> VaultResult<RekeyOutcome> {
+    rekey_vault_internal(
+        db_path,
+        old_key,
+        new_meta,
+        new_key,
+        key_store,
+        #[cfg(test)]
+        RekeyFaultPoint::None,
+    )
+}
+
+/// Derives a new Argon2id key from `new_passphrase` and executes the crash-safe staged rekey pipeline.
+pub fn rekey_vault_with_passphrase<K: KeyStore>(
+    db_path: &Path,
+    old_key: &str,
+    new_passphrase: &str,
+    key_store: &K,
+) -> VaultResult<RekeyOutcome> {
+    let (new_meta, new_key) = VaultMeta::new_with_passphrase(new_passphrase, true, false)?;
+    rekey_vault_with_derived_key(db_path, old_key, new_meta, new_key, key_store)
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultLockReason {
+    PassphraseRequired,
+    PendingRekeyRecovery,
+    KeyringUnavailable,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RekeyRecoveryNotice {
+    PromotedPendingRekey,
+    RevertedPendingRekey,
+    ClearedInterruptedRekeyFlag,
+}
+
+pub enum VaultStartupOutcome {
+    NeedsSetup,
+    Locked {
+        reason: VaultLockReason,
+        has_pending_meta: bool,
+    },
+    Unlocked {
+        db: DbState,
+        active_key: Zeroizing<String>,
+        meta: Option<VaultMeta>,
+        is_legacy: bool,
+        recovery_notice: Option<RekeyRecoveryNotice>,
+    },
+}
+
 pub struct DbState {
     pub conn: Mutex<Connection>,
     pub excluded_cache: Arc<RwLock<(i64, Vec<(String, bool)>)>>,
@@ -827,6 +1634,357 @@ pub struct DbState {
 }
 
 impl DbState {
+    pub fn open_and_finish_unlocked(db_path: &Path, key: &str) -> VaultResult<Self> {
+        let conn = Self::open_and_verify(db_path, key)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600));
+        }
+        let state = DbState {
+            conn: Mutex::new(conn),
+            excluded_cache: Arc::new(RwLock::new((-1, Vec::new()))),
+            excluded_version: Arc::new(AtomicI64::new(0)),
+        };
+        state.run_migrations().map_err(VaultError::Sqlite)?;
+        state.sync_excluded_version_from_db();
+        Ok(state)
+    }
+
+    /// Startup State Machine (States 0-7) with never-reset guarantee and key_check crash recovery.
+    pub fn startup_vault<K: KeyStore>(
+        db_path: &Path,
+        key_store: &K,
+    ) -> VaultResult<VaultStartupOutcome> {
+        let db_dir = db_path.parent().unwrap_or(db_path);
+        let _lock = VaultLock::acquire_exclusive(db_dir)?;
+
+        // State 0: Stale .rekey_pending cleanup
+        cleanup_stale_rekey_pending(db_dir);
+
+        let meta_path = VaultMeta::meta_path(db_dir);
+        let pending_meta_path = VaultMeta::pending_meta_path(db_dir);
+
+        // States 1 & 2: Missing DB file
+        if !db_path.exists() {
+            check_first_launch_guardrail(db_dir, key_store)?;
+            return Ok(VaultStartupOutcome::NeedsSetup);
+        }
+
+        // Load and validate meta files before any Argon2 or unlock operation
+        let meta_opt = if meta_path.exists() {
+            Some(VaultMeta::load_from_path(&meta_path)?)
+        } else {
+            None
+        };
+        let pending_opt = if pending_meta_path.exists() {
+            Some(VaultMeta::load_from_path(&pending_meta_path)?)
+        } else {
+            None
+        };
+
+        let config = VaultConfig::load_or_default(db_dir);
+
+        // State 3: pending_meta exists OR meta.rekey_in_progress == true
+        if pending_opt.is_some() || meta_opt.as_ref().is_some_and(|m| m.rekey_in_progress) {
+            if !config.require_password_on_launch {
+                let candidates = collect_candidate_keys(db_dir, key_store);
+                if let Ok(winning_key) = probe_candidate_keys(db_path, &candidates) {
+                    let winning_key = Zeroizing::new(winning_key);
+                    if let Some(pending) = pending_opt {
+                        if verify_key_check(&pending.key_check, &winning_key) {
+                            // Crash after DB rename before meta promotion: promote pending -> meta,
+                            // clear rekey_in_progress, preserve rekey_confirmed untouched.
+                            let mut promoted = pending;
+                            promoted.rekey_in_progress = false;
+                            promoted.save_atomic(&meta_path)?;
+                            let _ = std::fs::remove_file(&pending_meta_path);
+                            remove_rekey_pending_marker(db_dir);
+                            sync_keyring_with_config(key_store, &winning_key, &config);
+                            let db = Self::open_and_finish_unlocked(db_path, &winning_key)?;
+                            return Ok(VaultStartupOutcome::Unlocked {
+                                db,
+                                active_key: winning_key,
+                                meta: Some(promoted),
+                                is_legacy: false,
+                                recovery_notice: Some(RekeyRecoveryNotice::PromotedPendingRekey),
+                            });
+                        } else {
+                            // DB is confirmed on previous key (crash before DB rename):
+                            // safely delete pending meta and prompt user to retry rekey.
+                            let _ = std::fs::remove_file(&pending_meta_path);
+                            remove_rekey_pending_marker(db_dir);
+                            let updated_meta = if let Some(mut m) = meta_opt {
+                                if m.rekey_in_progress && verify_key_check(&m.key_check, &winning_key) {
+                                    m.rekey_in_progress = false;
+                                    m.save_atomic(&meta_path)?;
+                                }
+                                Some(m)
+                            } else {
+                                None
+                            };
+                            let is_legacy = updated_meta.is_none();
+                            let db = Self::open_and_finish_unlocked(db_path, &winning_key)?;
+                            return Ok(VaultStartupOutcome::Unlocked {
+                                db,
+                                active_key: winning_key,
+                                meta: updated_meta,
+                                is_legacy,
+                                recovery_notice: Some(RekeyRecoveryNotice::RevertedPendingRekey),
+                            });
+                        }
+                    } else if let Some(mut meta) = meta_opt {
+                        // Crash between meta promotion (c) and clearing rekey_in_progress (d)
+                        if verify_key_check(&meta.key_check, &winning_key) {
+                            meta.rekey_in_progress = false;
+                            meta.save_atomic(&meta_path)?;
+                            remove_rekey_pending_marker(db_dir);
+                            sync_keyring_with_config(key_store, &winning_key, &config);
+                            let db = Self::open_and_finish_unlocked(db_path, &winning_key)?;
+                            return Ok(VaultStartupOutcome::Unlocked {
+                                db,
+                                active_key: winning_key,
+                                meta: Some(meta),
+                                is_legacy: false,
+                                recovery_notice: Some(RekeyRecoveryNotice::ClearedInterruptedRekeyFlag),
+                            });
+                        } else {
+                            return Err(VaultError::InvalidMeta(
+                                "Metadata key_check mismatch during rekey recovery".to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+
+            // Cannot unlock with legacy/keyring keys (or password required on launch):
+            // NEVER delete .vault_meta.json.pending; start Locked targeting pending meta.
+            return Ok(VaultStartupOutcome::Locked {
+                reason: VaultLockReason::PendingRekeyRecovery,
+                has_pending_meta: pending_opt.is_some(),
+            });
+        }
+
+        // States 4 & 5: db_path exists & meta exists
+        if let Some(meta) = meta_opt {
+            if config.require_password_on_launch {
+                // State 4
+                return Ok(VaultStartupOutcome::Locked {
+                    reason: VaultLockReason::PassphraseRequired,
+                    has_pending_meta: false,
+                });
+            }
+
+            // State 5: !config.require_password_on_launch -> try keyring
+            if let Ok(keyring_key) = key_store.get_key() {
+                let keyring_key = Zeroizing::new(keyring_key);
+                if verify_key_check(&meta.key_check, &keyring_key)
+                    && probe_single_key_readonly(db_path, &keyring_key)
+                {
+                    let db = Self::open_and_finish_unlocked(db_path, &keyring_key)?;
+                    return Ok(VaultStartupOutcome::Unlocked {
+                        db,
+                        active_key: keyring_key,
+                        meta: Some(meta), // rekey_confirmed untouched
+                        is_legacy: false,
+                        recovery_notice: None,
+                    });
+                }
+            }
+
+            // Keyring missing or failed -> Start Locked (never reset)
+            return Ok(VaultStartupOutcome::Locked {
+                reason: VaultLockReason::KeyringUnavailable,
+                has_pending_meta: false,
+            });
+        }
+
+        // States 6 & 7: db_path exists & !meta.exists()
+        let candidates = collect_candidate_keys(db_dir, key_store);
+        match probe_candidate_keys(db_path, &candidates) {
+            Ok(winning_key) => {
+                // State 6: Legacy mode
+                let winning_key = Zeroizing::new(winning_key);
+                let db = Self::open_and_finish_unlocked(db_path, &winning_key)?;
+                Ok(VaultStartupOutcome::Unlocked {
+                    db,
+                    active_key: winning_key,
+                    meta: None,
+                    is_legacy: true,
+                    recovery_notice: None,
+                })
+            }
+            Err(VaultError::CannotUnlockDatabase) => {
+                // State 7: Never auto-reset
+                Err(VaultError::CannotUnlockDatabase)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Unlocks an existing vault using an explicit user passphrase, performing
+    /// `key_check`-based crash recovery if `.vault_meta.json.pending` or `rekey_in_progress` is present.
+    /// Wrong passphrase leaves the DB and all metadata files byte-identical.
+    pub fn unlock_with_passphrase<K: KeyStore>(
+        db_path: &Path,
+        passphrase: &str,
+        key_store: &K,
+    ) -> VaultResult<VaultStartupOutcome> {
+        if !db_path.exists() {
+            return Err(VaultError::VaultNotFound(db_path.display().to_string()));
+        }
+        let db_dir = db_path.parent().unwrap_or(db_path);
+        let _lock = VaultLock::acquire_exclusive(db_dir)?;
+
+        let meta_path = VaultMeta::meta_path(db_dir);
+        let pending_meta_path = VaultMeta::pending_meta_path(db_dir);
+
+        let meta_opt = if meta_path.exists() {
+            Some(VaultMeta::load_from_path(&meta_path)?)
+        } else {
+            None
+        };
+        let pending_opt = if pending_meta_path.exists() {
+            Some(VaultMeta::load_from_path(&pending_meta_path)?)
+        } else {
+            None
+        };
+
+        if meta_opt.is_none() && pending_opt.is_none() {
+            return Err(VaultError::CannotUnlockDatabase);
+        }
+
+        let config = VaultConfig::load_or_default(db_dir);
+
+        // 1. If pending_meta exists, check if the entered passphrase unlocks the new rekeyed DB
+        if let Some(pending) = pending_opt {
+            let candidate = pending.derive_key(passphrase)?;
+            if verify_key_check(&pending.key_check, &candidate)
+                && probe_single_key_readonly(db_path, &candidate)
+            {
+                let mut promoted = pending;
+                promoted.rekey_in_progress = false;
+                promoted.rekey_confirmed = true;
+                promoted.save_atomic(&meta_path)?;
+                let _ = std::fs::remove_file(&pending_meta_path);
+                remove_rekey_pending_marker(db_dir);
+                sync_keyring_with_config(key_store, &candidate, &config);
+                let db = Self::open_and_finish_unlocked(db_path, &candidate)?;
+                return Ok(VaultStartupOutcome::Unlocked {
+                    db,
+                    active_key: candidate,
+                    meta: Some(promoted),
+                    is_legacy: false,
+                    recovery_notice: Some(RekeyRecoveryNotice::PromotedPendingRekey),
+                });
+            }
+
+            // Otherwise, if an old meta exists (rekey from passphrase A -> B crashed before DB rename),
+            // check if the user entered the old passphrase A.
+            if let Some(mut old_meta) = meta_opt {
+                let old_candidate = old_meta.derive_key(passphrase)?;
+                if verify_key_check(&old_meta.key_check, &old_candidate)
+                    && probe_single_key_readonly(db_path, &old_candidate)
+                {
+                    let _ = std::fs::remove_file(&pending_meta_path);
+                    remove_rekey_pending_marker(db_dir);
+                    old_meta.rekey_in_progress = false;
+                    old_meta.rekey_confirmed = true;
+                    old_meta.save_atomic(&meta_path)?;
+                    sync_keyring_with_config(key_store, &old_candidate, &config);
+                    let db = Self::open_and_finish_unlocked(db_path, &old_candidate)?;
+                    return Ok(VaultStartupOutcome::Unlocked {
+                        db,
+                        active_key: old_candidate,
+                        meta: Some(old_meta),
+                        is_legacy: false,
+                        recovery_notice: Some(RekeyRecoveryNotice::RevertedPendingRekey),
+                    });
+                }
+            }
+
+            // Never delete .vault_meta.json.pending or touch DB on wrong passphrase
+            return Err(VaultError::CannotUnlockDatabase);
+        }
+
+        // 2. Normal unlock (or crash window 3 where rekey_in_progress == true on .vault_meta.json)
+        if let Some(mut meta) = meta_opt {
+            let candidate = meta.derive_key(passphrase)?;
+            if verify_key_check(&meta.key_check, &candidate)
+                && probe_single_key_readonly(db_path, &candidate)
+            {
+                let was_in_progress = meta.rekey_in_progress;
+                if was_in_progress || !meta.rekey_confirmed {
+                    meta.rekey_in_progress = false;
+                    meta.rekey_confirmed = true;
+                    meta.save_atomic(&meta_path)?;
+                }
+                if was_in_progress {
+                    remove_rekey_pending_marker(db_dir);
+                }
+                sync_keyring_with_config(key_store, &candidate, &config);
+                let db = Self::open_and_finish_unlocked(db_path, &candidate)?;
+                return Ok(VaultStartupOutcome::Unlocked {
+                    db,
+                    active_key: candidate,
+                    meta: Some(meta),
+                    is_legacy: false,
+                    recovery_notice: if was_in_progress {
+                        Some(RekeyRecoveryNotice::ClearedInterruptedRekeyFlag)
+                    } else {
+                        None
+                    },
+                });
+            }
+        }
+
+        Err(VaultError::CannotUnlockDatabase)
+    }
+
+    /// Initializes a brand-new vault on clean-slate first launch using a pre-derived Argon2id key and metadata.
+    pub fn init_new_vault_with_derived_key<K: KeyStore>(
+        db_path: &Path,
+        new_meta: VaultMeta,
+        derived_key: Zeroizing<String>,
+        config: &VaultConfig,
+        key_store: &K,
+    ) -> VaultResult<(Self, Zeroizing<String>, VaultMeta)> {
+        let db_dir = db_path.parent().unwrap_or(db_path);
+        let _lock = VaultLock::acquire_exclusive(db_dir)?;
+
+        if db_path.exists() {
+            return Err(VaultError::AnomalousMissingDb);
+        }
+        check_first_launch_guardrail(db_dir, key_store)?;
+
+        new_meta.validate()?;
+        let meta_path = VaultMeta::meta_path(db_dir);
+        new_meta.save_atomic(&meta_path)?;
+        config.save_atomic(&VaultConfig::config_path(db_dir))?;
+
+        let db = match Self::open_and_finish_unlocked(db_path, &derived_key) {
+            Ok(db) => db,
+            Err(e) => {
+                let _ = std::fs::remove_file(&meta_path);
+                return Err(e);
+            }
+        };
+
+        sync_keyring_with_config(key_store, &derived_key, config);
+        crate::logging::log_event("vault", "new_passphrase_vault_initialized");
+        Ok((db, derived_key, new_meta))
+    }
+
+    /// Initializes a brand-new vault on clean-slate first launch using a user-entered passphrase.
+    pub fn init_new_vault_with_passphrase<K: KeyStore>(
+        db_path: &Path,
+        passphrase: &str,
+        config: &VaultConfig,
+        key_store: &K,
+    ) -> VaultResult<(Self, Zeroizing<String>, VaultMeta)> {
+        let (meta, derived_key) = VaultMeta::new_with_passphrase(passphrase, false, true)?;
+        Self::init_new_vault_with_derived_key(db_path, meta, derived_key, config, key_store)
+    }
     pub fn new<P: AsRef<Path>>(db_path: P) -> Self {
         let path_ref = db_path.as_ref();
         let store = OsKeyStore::new();
@@ -858,7 +2016,10 @@ impl DbState {
         Ok(state)
     }
 
-    pub fn open_existing<K: KeyStore>(db_path: &Path, key_store: &K) -> VaultResult<Self> {
+    pub fn resolve_existing_key<K: KeyStore>(
+        db_path: &Path,
+        key_store: &K,
+    ) -> VaultResult<Zeroizing<String>> {
         if !db_path.exists() {
             return Err(VaultError::VaultNotFound(db_path.display().to_string()));
         }
@@ -866,8 +2027,18 @@ impl DbState {
         let db_dir = db_path.parent().unwrap_or(db_path);
         let candidates = collect_candidate_keys(db_dir, key_store);
         let winning_key = probe_candidate_keys(db_path, &candidates)?;
+        Ok(Zeroizing::new(winning_key))
+    }
 
-        let conn = Self::open_and_verify(db_path, &winning_key)?;
+    pub fn open_existing_with_key(db_path: &Path, key: &str) -> VaultResult<Self> {
+        if !db_path.exists() {
+            return Err(VaultError::VaultNotFound(db_path.display().to_string()));
+        }
+        if !probe_single_key_readonly(db_path, key) {
+            return Err(VaultError::CannotUnlockDatabase);
+        }
+
+        let conn = Self::open_and_verify(db_path, key)?;
 
         let table_count: u32 = conn.query_row(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity_logs';",
@@ -887,9 +2058,16 @@ impl DbState {
         Ok(state)
     }
 
+    pub fn open_existing<K: KeyStore>(db_path: &Path, key_store: &K) -> VaultResult<Self> {
+        let winning_key = Self::resolve_existing_key(db_path, key_store)?;
+        Self::open_existing_with_key(db_path, &winning_key)
+    }
+
     pub fn init_or_migrate<K: KeyStore>(db_path: &Path, key_store: &K) -> VaultResult<Self> {
         let db_dir = db_path.parent().unwrap_or(db_path);
         let _lock = VaultLock::acquire_exclusive(db_dir)?;
+
+        cleanup_stale_rekey_pending(db_dir);
 
         let key_file = db_dir.join(".vault_key");
 
@@ -1010,6 +2188,105 @@ impl DbState {
 
         crate::logging::log_event("vault", "fresh_vault_initialized");
         Ok(state)
+    }
+
+    /// Explicit escape-hatch archival ("Start fresh"): archives DB, sidecars, `.vault_key*`,
+    /// and `.vault_meta*` under `.archive.<ts>` names, then initializes a fresh DB with the
+    /// user's new passphrase/metadata. NEVER deletes existing files.
+    pub fn archive_and_start_fresh_with_derived_key<K: KeyStore>(
+        db_path: &Path,
+        new_meta: VaultMeta,
+        derived_key: Zeroizing<String>,
+        config: &VaultConfig,
+        key_store: &K,
+    ) -> VaultResult<(Self, Zeroizing<String>, VaultMeta)> {
+        let db_dir = db_path.parent().unwrap_or(db_path);
+        if is_rekey_pending_active(db_dir) {
+            return Err(VaultError::VaultBusy);
+        }
+        let _lock = VaultLock::try_exclusive_with_retry(
+            db_dir,
+            5,
+            std::time::Duration::from_millis(100),
+        )?;
+
+        new_meta.validate()?;
+        let suffix: String = uuid::Uuid::new_v4().simple().to_string().chars().take(6).collect();
+        let timestamp = format!("{}_{}", chrono::Utc::now().format("%Y%m%d_%H%M%S"), suffix);
+
+        if db_path.exists() {
+            let archive_db_path = db_dir.join(format!("lifemirror.archive.{}.db", timestamp));
+            std::fs::rename(db_path, &archive_db_path)?;
+            crate::logging::log_event("vault", "archived_locked_database");
+
+            for sidecar_ext in ["db-wal", "db-shm", "db-journal"] {
+                let sidecar = db_path.with_extension(sidecar_ext);
+                if sidecar.exists() {
+                    let _ = std::fs::rename(
+                        &sidecar,
+                        db_dir.join(format!("lifemirror.archive.{}.{}", timestamp, sidecar_ext)),
+                    );
+                }
+            }
+        }
+
+        for key_name in [".vault_key", ".vault_key.next"] {
+            let key_path = db_dir.join(key_name);
+            if key_path.exists() {
+                let _ = std::fs::rename(
+                    &key_path,
+                    db_dir.join(format!("{}.archive.{}", key_name, timestamp)),
+                );
+            }
+        }
+
+        for meta_name in [
+            crate::vault_meta::VAULT_META_FILENAME,
+            crate::vault_meta::VAULT_META_PENDING_FILENAME,
+        ] {
+            let meta_path = db_dir.join(meta_name);
+            if meta_path.exists() {
+                let _ = std::fs::rename(
+                    &meta_path,
+                    db_dir.join(format!("{}.archive.{}", meta_name, timestamp)),
+                );
+            }
+        }
+
+        remove_rekey_pending_marker(db_dir);
+        let _ = key_store.delete_key();
+
+        let meta_path = VaultMeta::meta_path(db_dir);
+        new_meta.save_atomic(&meta_path)?;
+        config.save_atomic(&VaultConfig::config_path(db_dir))?;
+
+        let db = match Self::open_and_finish_unlocked(db_path, &derived_key) {
+            Ok(db) => db,
+            Err(e) => {
+                let _ = std::fs::remove_file(&meta_path);
+                return Err(e);
+            }
+        };
+
+        sync_keyring_with_config(key_store, &derived_key, config);
+        crate::logging::log_event("vault", "fresh_passphrase_vault_initialized");
+        Ok((db, derived_key, new_meta))
+    }
+
+    pub fn archive_and_start_fresh_with_passphrase<K: KeyStore>(
+        db_path: &Path,
+        passphrase: &str,
+        config: &VaultConfig,
+        key_store: &K,
+    ) -> VaultResult<(Self, Zeroizing<String>, VaultMeta)> {
+        let (meta, derived_key) = VaultMeta::new_with_passphrase(passphrase, false, true)?;
+        Self::archive_and_start_fresh_with_derived_key(
+            db_path,
+            meta,
+            derived_key,
+            config,
+            key_store,
+        )
     }
 
     fn open_and_verify(db_path: &Path, encryption_key: &str) -> VaultResult<Connection> {
@@ -5277,6 +6554,716 @@ mod tests {
         assert_eq!(insights.tipping_break_pct, 100);
         assert_eq!(insights.trigger_target.as_deref(), Some("Thunderbird"));
         assert_eq!(insights.trigger_fragmentation_pct, 100);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    fn sha256_bytes(bytes: &[u8]) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes).to_vec()
+    }
+
+    #[test]
+    fn test_stage2_wrong_passphrase_leaves_db_byte_identical() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_wrong_pw_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        let cfg = VaultConfig {
+            require_password_on_launch: true,
+            remember_in_keyring: false,
+            idle_lock_minutes: 0,
+            lock_on_sleep: false,
+        };
+        let store = MockKeyStore::new();
+        let (db, _key, _meta) =
+            DbState::init_new_vault_with_passphrase(&db_path, "correct-passphrase-123", &cfg, &store)
+                .unwrap();
+        db.set_setting("custom_note", "secret-val").unwrap();
+        drop(db);
+
+        let before_bytes = std::fs::read(&db_path).unwrap();
+        let before_hash = sha256_bytes(&before_bytes);
+        let before_meta = std::fs::read(VaultMeta::meta_path(&temp_dir)).unwrap();
+
+        // Startup must return Locked (State 4)
+        let outcome = DbState::startup_vault(&db_path, &store).unwrap();
+        assert!(matches!(
+            outcome,
+            VaultStartupOutcome::Locked {
+                reason: VaultLockReason::PassphraseRequired,
+                has_pending_meta: false
+            }
+        ));
+
+        // Wrong passphrase must fail with CannotUnlockDatabase and leave DB & meta byte-identical
+        let res = DbState::unlock_with_passphrase(&db_path, "wrong-passphrase", &store);
+        assert!(matches!(res, Err(VaultError::CannotUnlockDatabase)));
+
+        let after_bytes = std::fs::read(&db_path).unwrap();
+        assert_eq!(sha256_bytes(&after_bytes), before_hash);
+        assert_eq!(after_bytes, before_bytes);
+        assert_eq!(std::fs::read(VaultMeta::meta_path(&temp_dir)).unwrap(), before_meta);
+
+        // Zero archive or .bak files created
+        let has_reset_artifacts = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.contains(".archive.") || n.ends_with(".bak")
+            });
+        assert!(!has_reset_artifacts);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage2_missing_meta_never_resets() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_missing_meta_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        // Create encrypted vault with passphrase + require_password_on_launch=true (no keyring)
+        let cfg = VaultConfig {
+            require_password_on_launch: true,
+            remember_in_keyring: false,
+            idle_lock_minutes: 0,
+            lock_on_sleep: false,
+        };
+        let store = MockKeyStore::new();
+        let (db, _, _) =
+            DbState::init_new_vault_with_passphrase(&db_path, "pass-abc-123", &cfg, &store).unwrap();
+        drop(db);
+
+        // Delete .vault_meta.json while encrypted DB exists
+        std::fs::remove_file(VaultMeta::meta_path(&temp_dir)).unwrap();
+        let before_bytes = std::fs::read(&db_path).unwrap();
+
+        // State 7: startup_vault must return CannotUnlockDatabase, NEVER reset or archive
+        let res = DbState::startup_vault(&db_path, &store);
+        assert!(matches!(res, Err(VaultError::CannotUnlockDatabase)));
+        assert_eq!(std::fs::read(&db_path).unwrap(), before_bytes);
+
+        // Out-of-bounds meta file must be rejected without Argon2 allocation or reset
+        let bad_meta = VaultMeta {
+            version: 1,
+            kdf: "argon2id".to_string(),
+            m_kib: 500_000,
+            t_cost: 3,
+            p_cost: 1,
+            salt_b64: crate::vault_meta::base64_encode(&[7u8; 16]),
+            key_check: "0".repeat(64),
+            rekey_in_progress: false,
+            rekey_confirmed: true,
+        };
+        std::fs::write(
+            VaultMeta::meta_path(&temp_dir),
+            serde_json::to_string_pretty(&bad_meta).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store),
+            Err(VaultError::InvalidMeta(_))
+        ));
+        assert_eq!(std::fs::read(&db_path).unwrap(), before_bytes);
+
+        // State 1: Missing DB with leftover .vault_meta.json -> AnomalousMissingDb
+        std::fs::remove_file(&db_path).unwrap();
+        let (valid_meta, _) = VaultMeta::new_with_passphrase("pass-abc-123", false, true).unwrap();
+        valid_meta.save_atomic(&VaultMeta::meta_path(&temp_dir)).unwrap();
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store),
+            Err(VaultError::AnomalousMissingDb)
+        ));
+        assert!(!db_path.exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage2_crash_window_1_pending_before_db_rename() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_cw1_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        // Subcase A: Legacy DB on old key in keyring, crash after .vault_meta.json.pending write before DB rename
+        let old_key = "legacy_random_key_000111222333";
+        let db = DbState::new_with_key(&db_path, old_key).unwrap();
+        db.set_setting("cw1_marker", "preserved").unwrap();
+        drop(db);
+        let store = MockKeyStore::with_key(old_key);
+
+        let (pending_meta, _) =
+            VaultMeta::new_with_passphrase("new-pass-cw1", true, false).unwrap();
+        pending_meta
+            .save_atomic(&VaultMeta::pending_meta_path(&temp_dir))
+            .unwrap();
+        write_rekey_pending_marker(&temp_dir).unwrap();
+
+        match DbState::startup_vault(&db_path, &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                active_key,
+                meta,
+                is_legacy,
+                recovery_notice,
+            } => {
+                assert_eq!(active_key.as_str(), old_key);
+                assert!(meta.is_none());
+                assert!(is_legacy);
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::RevertedPendingRekey)
+                );
+                assert_eq!(db.get_setting("cw1_marker").unwrap(), "preserved");
+            }
+            _ => panic!("Expected Unlocked on legacy key after Window 1 crash"),
+        }
+        assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+        assert!(!rekey_pending_path(&temp_dir).exists());
+
+        // Subcase B: Passphrase-locked DB (passphrase A -> B) with require_password_on_launch=true
+        let sub_dir = temp_dir.join("sub_b");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let db_path_b = sub_dir.join("lifemirror-desktop.db");
+        let cfg_b = VaultConfig {
+            require_password_on_launch: true,
+            remember_in_keyring: false,
+            idle_lock_minutes: 0,
+            lock_on_sleep: false,
+        };
+        let store_b = MockKeyStore::new();
+        let (db_b, _, _) =
+            DbState::init_new_vault_with_passphrase(&db_path_b, "old-pass-A", &cfg_b, &store_b)
+                .unwrap();
+        db_b.set_setting("cw1_b", "intact").unwrap();
+        drop(db_b);
+
+        let (pending_b, _) = VaultMeta::new_with_passphrase("new-pass-B", true, false).unwrap();
+        pending_b
+            .save_atomic(&VaultMeta::pending_meta_path(&sub_dir))
+            .unwrap();
+
+        assert!(matches!(
+            DbState::startup_vault(&db_path_b, &store_b).unwrap(),
+            VaultStartupOutcome::Locked {
+                reason: VaultLockReason::PendingRekeyRecovery,
+                has_pending_meta: true
+            }
+        ));
+        assert!(VaultMeta::pending_meta_path(&sub_dir).exists());
+
+        match DbState::unlock_with_passphrase(&db_path_b, "old-pass-A", &store_b).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                recovery_notice,
+                ..
+            } => {
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::RevertedPendingRekey)
+                );
+                assert_eq!(db.get_setting("cw1_b").unwrap(), "intact");
+            }
+            _ => panic!("Expected Unlocked with old-pass-A"),
+        }
+        assert!(!VaultMeta::pending_meta_path(&sub_dir).exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage2_crash_window_2_pending_after_db_rename() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_cw2_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        let (pending_meta, new_key) =
+            VaultMeta::new_with_passphrase("new-pass-cw2", true, false).unwrap();
+        let old_key = "stale_old_key_before_promotion";
+        // DB is already encrypted with new_key (post-rename), while .vault_key and keyring still hold old_key
+        let db = DbState::new_with_key(&db_path, &new_key).unwrap();
+        db.set_setting("cw2_marker", "survives").unwrap();
+        drop(db);
+        write_protected_key_file(&temp_dir.join(".vault_key"), old_key).unwrap();
+
+        let store = MockKeyStore::with_key(old_key);
+        pending_meta
+            .save_atomic(&VaultMeta::pending_meta_path(&temp_dir))
+            .unwrap();
+
+        // Startup cannot unlock with old keyring -> MUST NOT delete .vault_meta.json.pending
+        let startup = DbState::startup_vault(&db_path, &store).unwrap();
+        assert!(matches!(
+            startup,
+            VaultStartupOutcome::Locked {
+                reason: VaultLockReason::PendingRekeyRecovery,
+                has_pending_meta: true
+            }
+        ));
+        assert!(VaultMeta::pending_meta_path(&temp_dir).exists());
+
+        // Wrong passphrase still keeps .vault_meta.json.pending intact
+        assert!(matches!(
+            DbState::unlock_with_passphrase(&db_path, "wrong-cw2", &store),
+            Err(VaultError::CannotUnlockDatabase)
+        ));
+        assert!(VaultMeta::pending_meta_path(&temp_dir).exists());
+
+        // Correct new passphrase promotes pending -> .vault_meta.json, clears rekey_in_progress, sets rekey_confirmed=true
+        match DbState::unlock_with_passphrase(&db_path, "new-pass-cw2", &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                active_key,
+                meta,
+                recovery_notice,
+                ..
+            } => {
+                assert_eq!(active_key.as_str(), new_key.as_str());
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::PromotedPendingRekey)
+                );
+                let m = meta.unwrap();
+                assert!(!m.rekey_in_progress);
+                assert!(m.rekey_confirmed);
+                assert_eq!(db.get_setting("cw2_marker").unwrap(), "survives");
+            }
+            _ => panic!("Expected Unlocked after Window 2 recovery"),
+        }
+        assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+        assert!(VaultMeta::meta_path(&temp_dir).exists());
+        assert_eq!(store.get_key().unwrap(), new_key.as_str());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage2_crash_window_3_between_promotion_and_clear() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_cw3_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        // Meta promoted (rekey_in_progress=true, rekey_confirmed=false), keyring already has new_key
+        let (meta, new_key) =
+            VaultMeta::new_with_passphrase("new-pass-cw3", true, false).unwrap();
+        let db = DbState::new_with_key(&db_path, &new_key).unwrap();
+        db.set_setting("cw3_marker", "intact").unwrap();
+        drop(db);
+
+        meta.save_atomic(&VaultMeta::meta_path(&temp_dir)).unwrap();
+        let store = MockKeyStore::with_key(&new_key);
+
+        match DbState::startup_vault(&db_path, &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                active_key,
+                meta,
+                recovery_notice,
+                ..
+            } => {
+                assert_eq!(active_key.as_str(), new_key.as_str());
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::ClearedInterruptedRekeyFlag)
+                );
+                let m = meta.unwrap();
+                assert!(!m.rekey_in_progress);
+                // Keyring unlock MUST leave rekey_confirmed untouched (false)!
+                assert!(!m.rekey_confirmed);
+                assert_eq!(db.get_setting("cw3_marker").unwrap(), "intact");
+            }
+            _ => panic!("Expected Unlocked after Window 3 recovery"),
+        }
+
+        let persisted = VaultMeta::load_from_path(&VaultMeta::meta_path(&temp_dir)).unwrap();
+        assert!(!persisted.rekey_in_progress);
+        assert!(!persisted.rekey_confirmed);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage2_stale_rekey_pending_and_states_0_2_5_6() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s2_states_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = MockKeyStore::new();
+
+        // Dead PID -> not active
+        let dead_marker = RekeyPendingMarker {
+            pid: 999_999_991,
+            started_at_unix: chrono::Utc::now().timestamp(),
+        };
+        std::fs::write(
+            rekey_pending_path(&temp_dir),
+            serde_json::to_string(&dead_marker).unwrap(),
+        )
+        .unwrap();
+        assert!(!is_rekey_pending_active(&temp_dir));
+
+        // Implausibly old timestamp with live PID -> not active
+        let old_marker = RekeyPendingMarker {
+            pid: std::process::id(),
+            started_at_unix: chrono::Utc::now().timestamp() - REKEY_PENDING_MAX_AGE_SECS - 60,
+        };
+        std::fs::write(
+            rekey_pending_path(&temp_dir),
+            serde_json::to_string(&old_marker).unwrap(),
+        )
+        .unwrap();
+        assert!(!is_rekey_pending_active(&temp_dir));
+
+        // Live PID + fresh timestamp -> active
+        write_rekey_pending_marker(&temp_dir).unwrap();
+        assert!(is_rekey_pending_active(&temp_dir));
+
+        // State 0 + State 2: startup on clean slate cleans stale .rekey_pending and returns NeedsSetup
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store).unwrap(),
+            VaultStartupOutcome::NeedsSetup
+        ));
+        assert!(!rekey_pending_path(&temp_dir).exists());
+        assert!(!db_path.exists());
+
+        // Initialize via user passphrase, then test State 5 (keyring unlock vs missing keyring)
+        let cfg = VaultConfig::default();
+        let (db, _, _) =
+            DbState::init_new_vault_with_passphrase(&db_path, "first-launch-pass", &cfg, &store)
+                .unwrap();
+        drop(db);
+
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store).unwrap(),
+            VaultStartupOutcome::Unlocked { is_legacy: false, .. }
+        ));
+
+        // Clear keyring -> State 5 must prompt passphrase (Locked), never reset
+        store.delete_key().unwrap();
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store).unwrap(),
+            VaultStartupOutcome::Locked {
+                reason: VaultLockReason::KeyringUnavailable,
+                has_pending_meta: false
+            }
+        ));
+
+        // State 6: Legacy DB without .vault_meta.json unlocks in legacy mode without auto-rekeying
+        let legacy_dir = temp_dir.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_db_path = legacy_dir.join("lifemirror-desktop.db");
+        {
+            let conn = Connection::open(&legacy_db_path).unwrap();
+            conn.pragma_update(None, "key", LEGACY_DEFAULT_KEY).unwrap();
+            conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY);", []).unwrap();
+        }
+        let legacy_store = MockKeyStore::new();
+        match DbState::startup_vault(&legacy_db_path, &legacy_store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                active_key,
+                meta,
+                is_legacy,
+                ..
+            } => {
+                assert_eq!(active_key.as_str(), LEGACY_DEFAULT_KEY);
+                assert!(meta.is_none());
+                assert!(is_legacy);
+            }
+            _ => panic!("Expected legacy unlock"),
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage3_rekey_preserves_all_tables_and_user_version() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s3_preserve_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let old_key = "stage3_old_random_key_abcdef012345";
+        let store = MockKeyStore::with_key(old_key);
+
+        let expected_counts = {
+            let db = DbState::new_with_key(&db_path, old_key).unwrap();
+            db.insert_activity_log(&ActivityLog {
+                id: None,
+                app_name: "Antigravity".into(),
+                window_title: "stage3.rs".into(),
+                start_time: "2026-12-16T10:00:00Z".into(),
+                duration: 180,
+                source: "Editor".into(),
+                url: None,
+                icon_url: None,
+                domain_tag: None,
+                notes: Some("keep me".into()),
+            })
+            .unwrap();
+            db.insert_journal_entry("2026-12-16T10:05:00Z", "Journal preserved")
+                .unwrap();
+            db.insert_memory_node(&MemoryNode {
+                id: None,
+                title: "Stage 3 Node".into(),
+                summary: Some("All rows".into()),
+                node_type: "session".into(),
+                importance_score: 0.9,
+                confidence: 0.95,
+                embedding_id: None,
+                status: "summarized".into(),
+                timestamp: "2026-12-16T10:10:00Z".into(),
+                activities: None,
+                sub_events: None,
+            })
+            .unwrap();
+            let conn = db.conn.lock().unwrap();
+            conn.pragma_update(None, "user_version", 42).unwrap();
+            collect_all_table_row_counts(&conn).unwrap()
+        };
+        assert!(expected_counts.len() >= 8);
+
+        let outcome =
+            rekey_vault_with_passphrase(&db_path, old_key, "stage3-new-passphrase", &store)
+                .unwrap();
+        assert!(!outcome.meta.rekey_in_progress);
+        assert!(!outcome.meta.rekey_confirmed);
+        assert!(!rekey_pending_path(&temp_dir).exists());
+        assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+
+        // No staged leftovers
+        let has_staged = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().starts_with(".vault.staged."));
+        assert!(!has_staged);
+
+        // Pre-rekey backup must exist, be encrypted with old_key, and pass integrity_check
+        assert!(outcome.backup_path.exists());
+        assert!(!probe_single_key_readonly(&outcome.backup_path, ""));
+        let bak_conn = DbState::open_and_verify(&outcome.backup_path, old_key).unwrap();
+        assert_integrity_ok(&bak_conn).unwrap();
+        drop(bak_conn);
+
+        // Old key can no longer open rekeyed DB
+        assert!(!probe_single_key_readonly(&db_path, old_key));
+
+        // New key opens DB with identical user_version, integrity_check == "ok", and ALL table counts
+        let new_conn = DbState::open_and_verify(&db_path, &outcome.new_key).unwrap();
+        assert_integrity_ok(&new_conn).unwrap();
+        let new_uv: i64 = new_conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(new_uv, 42);
+        let new_counts = collect_all_table_row_counts(&new_conn).unwrap();
+        assert_eq!(new_counts, expected_counts);
+        drop(new_conn);
+
+        // Startup returns a usable DB
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store).unwrap(),
+            VaultStartupOutcome::Unlocked { is_legacy: false, .. }
+        ));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage3_rekey_busy_returns_vault_busy_and_usable_old_db() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s3_busy_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let old_key = "stage3_busy_old_key_12345";
+        let store = MockKeyStore::with_key(old_key);
+
+        let db = DbState::new_with_key(&db_path, old_key).unwrap();
+        db.set_setting("busy_check", "still_here").unwrap();
+        drop(db);
+
+        // Simulate active browser/native-host holding shared VaultLock
+        let shared_lock = VaultLock::try_shared(&temp_dir).unwrap();
+        let res = rekey_vault_with_passphrase(&db_path, old_key, "new-pass-busy", &store);
+        assert!(matches!(res, Err(VaultError::VaultBusy)));
+        assert!(!rekey_pending_path(&temp_dir).exists());
+        assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+
+        // DB remains usable on old key
+        let reopened = DbState::open_and_verify(&db_path, old_key).unwrap();
+        drop(reopened);
+
+        // Release shared lock -> rekey now succeeds
+        drop(shared_lock);
+        let ok_res =
+            rekey_vault_with_passphrase(&db_path, old_key, "new-pass-busy", &store).unwrap();
+        let new_db = DbState::open_and_finish_unlocked(&db_path, &ok_res.new_key).unwrap();
+        assert_eq!(new_db.get_setting("busy_check").unwrap(), "still_here");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage3_interrupted_rekey_faults_and_recovery() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_test_s3_faults_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let old_key = "stage3_fault_old_key_99999";
+        let store = MockKeyStore::with_key(old_key);
+
+        {
+            let db = DbState::new_with_key(&db_path, old_key).unwrap();
+            db.set_setting("fault_data", "preserved").unwrap();
+            let conn = db.conn.lock().unwrap();
+            conn.pragma_update(None, "user_version", 7).unwrap();
+        }
+
+        // 1. Early faults (AfterBackup, AfterStagedVerify, SimulateCommitBusy) clean up guards and keep old DB usable
+        for fault in [
+            RekeyFaultPoint::AfterBackup,
+            RekeyFaultPoint::AfterStagedVerify,
+            RekeyFaultPoint::SimulateCommitBusy,
+        ] {
+            let (meta, new_key) =
+                VaultMeta::new_with_passphrase("fault-pass-1", true, false).unwrap();
+            let res = rekey_vault_internal(&db_path, old_key, meta, new_key, &store, fault);
+            assert!(res.is_err());
+            assert!(!rekey_pending_path(&temp_dir).exists());
+            assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+            let has_staged = std::fs::read_dir(&temp_dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy().starts_with(".vault.staged."));
+            assert!(!has_staged);
+            let reopened = DbState::open_and_finish_unlocked(&db_path, old_key).unwrap();
+            assert_eq!(reopened.get_setting("fault_data").unwrap(), "preserved");
+        }
+
+        // 2. Crash right after pending meta write (before DB commit): startup_vault reverts pending meta cleanly
+        let (meta_w1, key_w1) =
+            VaultMeta::new_with_passphrase("fault-pass-w1", true, false).unwrap();
+        let res_w1 = rekey_vault_internal(
+            &db_path,
+            old_key,
+            meta_w1,
+            key_w1,
+            &store,
+            RekeyFaultPoint::AfterPendingMetaWrite,
+        );
+        assert!(res_w1.is_err());
+        assert!(VaultMeta::pending_meta_path(&temp_dir).exists());
+        match DbState::startup_vault(&db_path, &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                recovery_notice,
+                ..
+            } => {
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::RevertedPendingRekey)
+                );
+                assert_eq!(db.get_setting("fault_data").unwrap(), "preserved");
+            }
+            _ => panic!("Expected Unlocked on old key after AfterPendingMetaWrite"),
+        }
+        assert!(!VaultMeta::pending_meta_path(&temp_dir).exists());
+        assert!(!rekey_pending_path(&temp_dir).exists());
+
+        // 3. Crash after DB commit before meta promotion: startup_vault prompts Locked, unlock_with_passphrase promotes
+        let (meta_w2, key_w2) =
+            VaultMeta::new_with_passphrase("fault-pass-w2", true, false).unwrap();
+        let res_w2 = rekey_vault_internal(
+            &db_path,
+            old_key,
+            meta_w2,
+            key_w2.clone(),
+            &store,
+            RekeyFaultPoint::AfterCommitBeforePromote,
+        );
+        assert!(res_w2.is_err());
+        assert!(matches!(
+            DbState::startup_vault(&db_path, &store).unwrap(),
+            VaultStartupOutcome::Locked {
+                reason: VaultLockReason::PendingRekeyRecovery,
+                has_pending_meta: true
+            }
+        ));
+        match DbState::unlock_with_passphrase(&db_path, "fault-pass-w2", &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                active_key,
+                meta,
+                ..
+            } => {
+                assert_eq!(active_key.as_str(), key_w2.as_str());
+                assert!(!meta.unwrap().rekey_in_progress);
+                assert_eq!(db.get_setting("fault_data").unwrap(), "preserved");
+                let uv: i64 = db
+                    .conn
+                    .lock()
+                    .unwrap()
+                    .pragma_query_value(None, "user_version", |r| r.get(0))
+                    .unwrap();
+                assert_eq!(uv, 7);
+            }
+            _ => panic!("Expected Unlocked after AfterCommitBeforePromote recovery"),
+        }
+
+        // 4. Crash after meta promotion before clear: startup_vault clears rekey_in_progress
+        let (meta_w3, key_w3) =
+            VaultMeta::new_with_passphrase("fault-pass-w3", true, false).unwrap();
+        let res_w3 = rekey_vault_internal(
+            &db_path,
+            &key_w2,
+            meta_w3,
+            key_w3.clone(),
+            &store,
+            RekeyFaultPoint::AfterPromoteBeforeClear,
+        );
+        assert!(res_w3.is_err());
+        match DbState::startup_vault(&db_path, &store).unwrap() {
+            VaultStartupOutcome::Unlocked {
+                db,
+                active_key,
+                meta,
+                recovery_notice,
+                ..
+            } => {
+                assert_eq!(active_key.as_str(), key_w3.as_str());
+                assert_eq!(
+                    recovery_notice,
+                    Some(RekeyRecoveryNotice::ClearedInterruptedRekeyFlag)
+                );
+                let m = meta.unwrap();
+                assert!(!m.rekey_in_progress);
+                assert!(!m.rekey_confirmed);
+                assert_eq!(db.get_setting("fault_data").unwrap(), "preserved");
+            }
+            _ => panic!("Expected Unlocked after AfterPromoteBeforeClear recovery"),
+        }
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

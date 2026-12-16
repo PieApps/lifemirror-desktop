@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { logger } from "../utils/logger";
+import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 import {
   enable as enableAutostart,
   disable as disableAutostart,
@@ -105,7 +106,9 @@ export function useSettings() {
       const list = await invoke<ExclusionEntry[]>("get_excluded_domains");
       setExcludedDomains(list);
     } catch (e) {
-      logger.error("useSettings", "load_excluded_domains_failed");
+      if (!isVaultBusyOrLockedError(e)) {
+        logger.error("useSettings", "load_excluded_domains_failed");
+      }
     }
   }, []);
 
@@ -114,7 +117,9 @@ export function useSettings() {
       const notes = await invoke<JournalEntry[]>("get_unattached_journal_notes");
       setUnattachedNotes(notes);
     } catch (e) {
-      logger.error("useSettings", "load_unattached_notes_failed");
+      if (!isVaultBusyOrLockedError(e)) {
+        logger.error("useSettings", "load_unattached_notes_failed");
+      }
     }
   }, []);
 
@@ -143,6 +148,8 @@ export function useSettings() {
 
   // Load configuration settings on mount
   useEffect(() => {
+    let busyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
     const loadSettings = async () => {
       try {
         await loadExcludedDomains();
@@ -245,7 +252,15 @@ export function useSettings() {
         const active = await invoke<boolean>("is_tracking_active");
         setTrackingActive(active);
       } catch (e) {
-        logger.error("useSettings", "load_settings_failed");
+        if (isVaultBusyError(e)) {
+          if (!cancelled) {
+            busyRetryTimer = setTimeout(loadSettings, 750);
+          }
+          return;
+        }
+        if (!isVaultBusyOrLockedError(e)) {
+          logger.error("useSettings", "load_settings_failed");
+        }
       }
     };
     loadSettings();
@@ -263,6 +278,8 @@ export function useSettings() {
     });
 
     return () => {
+      cancelled = true;
+      if (busyRetryTimer) clearTimeout(busyRetryTimer);
       unlistenIncognito.then(fn => fn());
       unlistenTracking.then(fn => fn());
       unlistenExcluded.then(fn => fn());

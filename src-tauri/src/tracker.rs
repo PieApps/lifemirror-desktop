@@ -1,4 +1,5 @@
 use crate::db::{extract_domain, ActivityLog, DbState, SubSessionEvent};
+use crate::vault_manager::VaultManager;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -324,8 +325,36 @@ fn resolve_current_activity(
     (app, title, None, icon_url, "OS".to_string())
 }
 
+fn flush_editor_event_to_db(
+    db: &DbState,
+    duration: i64,
+    title: &str,
+    start_time: chrono::DateTime<Utc>,
+    parent_app: &str,
+    icon_url: Option<String>,
+    min_dur: i64,
+) {
+    if duration >= min_dur && !title.is_empty() {
+        let (primary_uri, context_tag) = parse_editor_title(title);
+        let _ = db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Editor".to_string(),
+            parent_app_name: Some(parent_app.to_string()),
+            title: title.to_string(),
+            primary_uri: Some(primary_uri),
+            icon_url,
+            context_tag: if context_tag.is_empty() { None } else { Some(context_tag) },
+            metadata: None,
+            timestamp: start_time.to_rfc3339(),
+            profile_id: None,
+            profile_label: None,
+            browser_name: None,
+        });
+    }
+}
+
 pub fn start_window_tracker(
-    db: Arc<DbState>,
+    vault_manager: Arc<VaultManager>,
     incognito: Arc<std::sync::atomic::AtomicBool>,
     tracking_active: Arc<std::sync::atomic::AtomicBool>,
     active_activity: Arc<Mutex<Option<ActivityLog>>>,
@@ -360,34 +389,44 @@ pub fn start_window_tracker(
         let mut current_distraction_id: Option<i64> = None;
         let mut current_distraction_duration: i64 = 0;
 
-
-        let db_ref = db.clone();
-        let flush_editor_event = |duration: i64, title: &str, start_time: chrono::DateTime<Utc>, parent_app: &str, icon_url: Option<String>, min_dur: i64| {
-            if duration >= min_dur && !title.is_empty() {
-                let (primary_uri, context_tag) = parse_editor_title(title);
-                let _ = db_ref.insert_sub_session_event(&SubSessionEvent {
-                    id: None,
-                    session_type: "Editor".to_string(),
-                    parent_app_name: Some(parent_app.to_string()),
-                    title: title.to_string(),
-                    primary_uri: Some(primary_uri),
-                    icon_url,
-                    context_tag: if context_tag.is_empty() { None } else { Some(context_tag) },
-                    metadata: None,
-                    timestamp: start_time.to_rfc3339(),
-                    profile_id: None,
-                    profile_label: None,
-                    browser_name: None,
-                });
-            }
-        };
-
         let provider = crate::window_provider::detect_environment();
         let mut loop_ticks: u64 = 0;
 
         loop {
             thread::sleep(Duration::from_secs(1));
             loop_ticks = loop_ticks.wrapping_add(1);
+
+            let Ok(db) = vault_manager.db() else {
+                use tauri::Manager;
+                if !vault_manager.is_busy() {
+                    parent_duration = 0;
+                    parent_app.clear();
+                    parent_title.clear();
+                    parent_url = None;
+                    parent_icon_url = None;
+                    temp_duration = 0;
+                    temp_app.clear();
+                    temp_title.clear();
+                    temp_url = None;
+                    temp_icon_url = None;
+                    editor_sub_duration = 0;
+                    editor_sub_title.clear();
+                    current_distraction_duration = 0;
+                    current_distraction_app.clear();
+                    current_distraction_title.clear();
+                    current_distraction_id = None;
+                    {
+                        let mut active_lock = active_activity.lock().unwrap();
+                        *active_lock = None;
+                    }
+                }
+                if let Some(toast_win) = app_handle.get_webview_window("toast") {
+                    if toast_win.is_visible().unwrap_or(false) {
+                        let _ = toast_win.hide();
+                    }
+                }
+                continue;
+            };
 
             let mut min_log_duration = db
                 .get_setting("min_log_duration")
@@ -455,7 +494,7 @@ pub fn start_window_tracker(
                         let _ = db.insert_activity_log(&log);
                     }
                     if parent_source == "Editor" {
-                        flush_editor_event(editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
+                        flush_editor_event_to_db(&db, editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
                         editor_sub_duration = 0;
                         editor_sub_title.clear();
                     }
@@ -518,7 +557,7 @@ pub fn start_window_tracker(
                     }
                     if parent_source == "Editor" {
                         let sub_active = (editor_sub_duration - trim_secs).max(0);
-                        flush_editor_event(sub_active, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
+                        flush_editor_event_to_db(&db, sub_active, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
                         editor_sub_duration = 0;
                         editor_sub_title.clear();
                     }
@@ -587,7 +626,7 @@ pub fn start_window_tracker(
                         // We hit the 60 seconds threshold, log it to the DB
                         if let (Some(ref dtype), Some(ref dreason)) = (distraction_type, distraction_reason) {
                             let now_str = Utc::now().to_rfc3339();
-                            if let Ok(id) = db_ref.insert_distraction_event(
+                            if let Ok(id) = db.insert_distraction_event(
                                 &now_str,
                                 &app,
                                 &title,
@@ -597,13 +636,13 @@ pub fn start_window_tracker(
                                 current_distraction_id = Some(id);
                                 // The initial DB insert sets duration_blocked = 1
                                 // So we add 59 to make the DB match the memory value of 60
-                                let _ = db_ref.update_distraction_duration(id, 59);
+                                let _ = db.update_distraction_duration(id, 59);
                             }
                         }
                     } else if current_distraction_duration > 60 {
                         // After 60 seconds, continuously update the DB entry every second
                         if let Some(id) = current_distraction_id {
-                            let _ = db_ref.update_distraction_duration(id, 1);
+                            let _ = db.update_distraction_duration(id, 1);
                         }
                     }
                 } else {
@@ -639,14 +678,14 @@ pub fn start_window_tracker(
                             custom_quote: Option<String>,
                         }
                         
-                        let custom_img = db_ref.get_setting("toast_custom_image").unwrap_or_default();
+                        let custom_img = db.get_setting("toast_custom_image").unwrap_or_default();
                         let custom_image_opt = if custom_img.is_empty() || custom_img == "false" {
                             None
                         } else {
                             Some(custom_img)
                         };
 
-                        let custom_q = db_ref.get_setting("toast_custom_quote").unwrap_or_default();
+                        let custom_q = db.get_setting("toast_custom_quote").unwrap_or_default();
                         let custom_quote_opt = if custom_q.is_empty() || custom_q == "false" {
                             None
                         } else {
@@ -745,7 +784,7 @@ pub fn start_window_tracker(
                     if title == editor_sub_title {
                         editor_sub_duration += 1;
                     } else {
-                        flush_editor_event(editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
+                        flush_editor_event_to_db(&db, editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
                         editor_sub_title = title.clone();
                         editor_sub_start_time = Utc::now();
                         editor_sub_duration = 1;
@@ -830,7 +869,7 @@ pub fn start_window_tracker(
                     }
                     
                     if parent_source == "Editor" {
-                        flush_editor_event(editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
+                        flush_editor_event_to_db(&db, editor_sub_duration, &editor_sub_title, editor_sub_start_time, &parent_app, parent_icon_url.clone(), min_sub_session_duration);
                         editor_sub_duration = 0;
                         editor_sub_title.clear();
                     }

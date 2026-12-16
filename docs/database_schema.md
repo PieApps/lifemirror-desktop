@@ -206,3 +206,21 @@ Stores regex rules and deflected distraction events for Active Interdiction.
 
 ### `aggregated_daily_metrics`
 Stores daily rolled-up activity summaries for fast analytics querying.
+
+---
+
+## 6. Vault Key Metadata & On-Disk Recovery Artifacts
+
+LifeMirror uses SQLCipher page-level AES-256 encryption with keys derived via **Argon2id** (`m = 65536 KiB`, `t = 3`, `p = 1` in production) and preserves `PRAGMA user_version` alongside all tables enumerated from `sqlite_master` across staged `sqlcipher_export` rekeys.
+
+Alongside the SQLCipher database (`lifemirror-desktop.db`), the local data directory can contain:
+
+| File | Purpose | Lifecycle & Handling |
+| :--- | :--- | :--- |
+| `.vault_meta.json` | Public Argon2id parameters (`version`, `kdf`, `m_kib`, `t_cost`, `p_cost`, `salt_b64`, `key_check`, `rekey_in_progress`, `rekey_confirmed`). Never stores raw keys or passphrases. | Validated for strict parameter bounds before any Argon2 allocation; exported on demand via Settings. |
+| `.vault_meta.json.pending` | Temporary staged metadata written right before swapping a rekeyed database over `lifemirror-desktop.db`. | Promoted to `.vault_meta.json` after swap commit, or safely rolled back/recovered at startup via constant-time `key_check`. |
+| `vault_config.json` | Plain non-DB vault preferences (`require_password_on_launch`, `remember_in_keyring`, `idle_lock_minutes`, `lock_on_sleep`). | Readable prior to DB unlock. |
+| `.rekey_pending` | Short-lived PID + Unix timestamp marker written during staged rekey. | Removed via RAII `RekeyPendingGuard`; stale markers (dead PID or age > 600s with no active pending flag) are cleaned automatically at startup. |
+| `.vault.lock` | Cross-process `fs2` advisory lock coordinating GUI exclusive rekeys and short-lived native host shared reads. | Never deleted during live sessions. |
+| `.vault_key`, `.vault_key.next`, `*.prerekey.*.bak` | Legacy key mirrors and pre-rekey SQLCipher backups created before transitioning to a user passphrase. | Eligible for best-effort user-confirmed cleanup **only** after `rekey_confirmed == true`. |
+| `.vault_key.archive.*`, `*.locked.bak`, `lifemirror.archive.*.db*`, `.vault_meta.json*.archive.*` | Safety archives created by recovery or explicit `START FRESH` archival resets. | **Never auto-deleted**; surfaced read-only in Settings for manual inspection or removal. |

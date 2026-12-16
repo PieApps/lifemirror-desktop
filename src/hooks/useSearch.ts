@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode } from "../types";
 import { logger } from "../utils/logger";
+import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 export function useSearch() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -37,15 +38,19 @@ export function useSearch() {
 
         if (rawResultsResult.status === "fulfilled") {
           setSearchResults(rawResultsResult.value);
-        } else {
+        } else if (!isVaultBusyOrLockedError(rawResultsResult.reason)) {
           logger.error("useSearch", "raw_search_failed");
+          setSearchResults([]);
+        } else if (!isVaultBusyError(rawResultsResult.reason)) {
           setSearchResults([]);
         }
 
         if (memoryResultsResult.status === "fulfilled") {
           setMemoryResults(memoryResultsResult.value);
-        } else {
+        } else if (!isVaultBusyOrLockedError(memoryResultsResult.reason)) {
           logger.error("useSearch", "memory_search_failed");
+          setMemoryResults([]);
+        } else if (!isVaultBusyError(memoryResultsResult.reason)) {
           setMemoryResults([]);
         }
 

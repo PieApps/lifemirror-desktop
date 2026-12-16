@@ -35,8 +35,8 @@ Designed at the intersection of technology and the liberal arts, LifeMirror repl
   On a fresh morning or upon first launch, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Chrome`) with full keyboard haptics and a non-destructive exit banner.
 * **📅 Fluid Native Date Picker & Calendar Ribbon**:
   Seamless temporal navigation with native date picker integration, quick chevron stepping, and instant `Today` jump.
-* **🔒 Zero-Port Local Cryptography & SQLCipher Vault**:
-  100% offline AES-256 encrypted database with rolling backup retention, automated recovery trials, and physical disk-page erasure (`PRAGMA secure_delete = ON`).
+* **🔒 Zero-Port Local Cryptography & Argon2id SQLCipher Vault**:
+  100% offline AES-256 encrypted database protected by Argon2id passphrases, crash-safe staged rekeying, never-reset recovery guarantees, rolling backup retention, and physical disk-page erasure (`PRAGMA secure_delete = ON`).
 
 ---
 

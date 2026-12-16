@@ -124,48 +124,38 @@ Stores user-excluded privacy domains synchronized between the Desktop app and th
 * `updated_at`: `INTEGER NOT NULL` (millisecond timestamp for offline LWW sync)
 * `removed`: `INTEGER NOT NULL DEFAULT 0` (tombstone flag ensuring removals sync without resurrection)
 
-### Fail-Safe Zero-Data-Loss Vault Architecture & Inter-Process Locking
+### Fail-Safe Zero-Data-Loss Vault Architecture, Argon2id KDF & Session Locking (`db.rs`, `vault_meta.rs`, `vault_manager.rs`)
 
-To guarantee that user data is never compromised, corrupted, or wiped under headless subprocess runs or credential hiccups:
+To guarantee that user data is never compromised, corrupted, or reset under unlock failures, crashes, or headless subprocess contention:
 
-1. **Strict Immutability & Fail-Safe Invariant:**
-   - Under no circumstances does the application ever rename or replace an existing database with a fresh schema on decryption failure. If candidate keys fail to unlock the database, the file remains 100% byte-for-byte immutable and untouched.
-   - The desktop GUI alerts the user via a native desktop notification and safely terminates without mutating any disk state.
+1. **Never-Reset Invariant & Startup State Machine (States 0–7):**
+   - Under no circumstances does the application ever rename, archive, or replace an existing database automatically on decryption failure or missing metadata. If candidate keys or passphrases fail to unlock the database, the file remains 100% byte-for-byte immutable.
+   - `DbState::startup_vault` cleans up stale `.rekey_pending` markers (dead PID or age > `REKEY_PENDING_MAX_AGE_SECS` with no pending rekey flag), rejects missing DBs alongside leftover metadata/keyring/backups (`VaultError::AnomalousMissingDb`), starts clean-slate installs in `NeedsSetup`, runs constant-time `key_check` crash recovery when `.vault_meta.json.pending` or `rekey_in_progress` is present, and otherwise unlocks via OS keyring or starts `Locked` (`PassphraseRequired`, `MissingMeta`, or `PendingRekeyRecovery`).
+   - Archival reset (`archive_and_start_fresh_with_derived_key`) is available strictly as an explicit escape hatch requiring typed `"START FRESH"` confirmation in `VaultUnlockModal` -> `start_fresh_archive`, which archives DB files, sidecars, `.vault_key*`, and `.vault_meta*` under `.archive.<ts>` names before initializing a new passphrase-protected vault.
 
-2. **Inter-Process Advisory Locking (`.vault.lock`):**
-   - The database directory contains an advisory lock file (`.vault.lock`).
-   - The desktop GUI acquires an **exclusive lock** during startup migrations, backups, and staged rekeys.
-   - The headless browser native messaging host acquires a **shared lock** via `try_lock_shared()`. If the lock is held exclusively by the GUI, the host immediately responds to Chrome with `{"error": "vault_busy"}` and exits without blocking.
+2. **Argon2id Metadata & Pre-Allocation Bounds Check (`vault_meta.rs`):**
+   - Keys derived from user passphrases use Argon2id (`argon2 = "0.5"`, production `m_kib = 65_536`, `t_cost = 3`, `p_cost = 1`; test `1024 / 1 / 1`) wrapped in `Zeroizing<String>` buffers via `tokio::task::spawn_blocking`.
+   - `VaultMeta::validate()` enforces `version == 1`, `kdf == "argon2id"`, `m_kib` in `1024..=262_144`, `t_cost` in `1..=16`, `p_cost` in `1..=8`, decoded salt length in `16..=64`, and 64-hex `key_check` **before** any Argon2 memory allocation.
 
-3. **Candidate Key Probing (`SQLITE_OPEN_READ_ONLY`):**
-   - Key candidates are gathered from:
-     - `LIFEMIRROR_DB_KEY` (debug builds only)
-     - OS Keyring (`com.lifemirror.desktop`)
-     - Protected mirror (`.vault_key` created with mode `0600` and dir `0700`)
-     - Pending rekey file (`.vault_key.next`)
-     - Legacy default passphrase
-   - Candidates are tested using `SQLITE_OPEN_READ_ONLY` connections with SQLCipher 3/4 compatibility fallbacks. Re-opening with read-write permissions only occurs once a verified winning candidate is established.
+3. **Inter-Process Advisory Locking (`.vault.lock`):**
+   - The database directory contains an advisory lock file (`.vault.lock`), with Windows `ERROR_LOCK_VIOLATION` (`33`) mapped cleanly alongside `ErrorKind::WouldBlock`.
+   - The desktop GUI acquires a non-blocking exclusive retry lock (`VaultLock::try_exclusive_with_retry`) only during staged rekeys and archival resets.
+   - The headless browser native messaging host (`native_msg.rs`) uses `CachedNativeVault`: checking active `.rekey_pending` up front (`vault_locked`), caching the resolved `Zeroizing<String>` key in memory, acquiring short-lived per-request/batch `VaultLock::try_shared` + `DbState::open_existing_with_key`, dropping both lock and connection immediately after each batch, and re-reading the OS keyring only on `CannotUnlockDatabase` (never creating, migrating, or rekeying).
 
-4. **First-Launch Guardrail:**
-   - A missing database file is NOT automatically assumed to be a first launch (it may indicate an unmounted partition or moved directory).
-   - A new vault key is minted ONLY if: the DB file is missing **AND** no key exists in the OS Keyring/mirror **AND** no `.bak` backup files exist in the data directory.
-   - If any credential or backup is present, the app fails safe with `VaultError::AnomalousMissingDb` to protect against overwriting existing credentials.
+4. **Crash-Safe Staged Rekey Pipeline (`db.rs`):**
+   - Writes `.rekey_pending` (`pid`, `started_at_unix`) under an RAII `RekeyPendingGuard`, transitions `VaultManager` to `VaultSession::Busy(Rekeying)`, acquires `VaultLock::try_exclusive_with_retry` (returning `VaultError::VaultBusy` cleanly on contention and reopening with the old key), verifies source `PRAGMA journal_mode`, captures an online backup (`prerekey`), and exports `.vault.staged.<uuid>.db` via `sqlcipher_export` with explicit `PRAGMA user_version` preservation.
+   - Independently opens the staged DB with the new key to verify `PRAGMA integrity_check == "ok"`, identical `user_version`, and identical `COUNT(*)` across **every** table enumerated from `sqlite_master`.
+   - Commits via `.vault_meta.json.pending` -> `MoveFileExW` (`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows) / `rename` + `sync_all` -> promote `.vault_meta.json` & sync keyring -> clear `rekey_in_progress: false`. Returns cleanly to `Unlocked` on both success and failure.
+   - **Delayed Cleanup**: `rekey_confirmed` becomes `true` only after explicit passphrase entry (unlock or `verify_passphrase`), gating `confirm_cleanup_old_key_artifacts` (`.vault_key`, `.vault_key.next`, `*.prerekey.*.bak`). `.vault_key.archive.*` and `*.locked.bak` are never auto-deleted.
 
-5. **Atomic Staged Rekey & Pre-Swap Key Persistence:**
-   - Rekeying from legacy or temporary keys uses SQLCipher's native transactional `sqlcipher_export`.
-   - The new key is persisted durably to `.vault_key.next` and verified before any disk swap occurs.
-   - The database is exported to a staged file with the new key, verified independently, checkpointed (`wal_checkpoint(TRUNCATE)`), sidecars unlinked, and atomically renamed over the target database. Finally, `.vault_key.next` is promoted to `.vault_key` and synced to the OS Keyring.
+5. **`VaultManager` Session Gate & Background Workers (`vault_manager.rs`, `lib.rs`):**
+   - `VaultManager` holds `RwLock<VaultSession>` (`NeedsSetup`, `Locked`, `Unlocked(Arc<DbState>)`, `Busy(Rekeying)`, `FatalError(String)`). All 53 DB-backed Tauri commands take `State<'_, Arc<VaultManager>>` and call `vm.db()?` (`"VAULT_LOCKED"` / `"VAULT_BUSY"`), and `vault_manager::on_unlock_started` (`AtomicBool`) ensures `on_vault_unlocked` spawns background services (`rollup`, `backfill`, `ai`, `MemoryQueue`, `tracker`) only once unlocked without long-lived `Arc<DbState>` handles.
+   - Phase 2 vault management commands exposed to UI: `get_vault_status`, `unlock_vault`, `verify_passphrase`, `set_or_rekey_passphrase`, `init_new_vault`, `start_fresh_archive`, `export_vault_meta`, and `confirm_cleanup_old_key_artifacts`.
+   - Frontend gating: [App.tsx](file:///e:/work/lifemirror-desktop/src/App.tsx) gates `UnlockedDashboard` and `⌘K`/`⌘D`/`⌘M` shortcuts behind `vaultStatus`, keeps UI state intact during `Busy(Rekeying)` (`src/utils/vaultErrors.ts` pauses/retries polling hooks quietly), renders [VaultUnlockModal.tsx](file:///e:/work/lifemirror-desktop/src/components/VaultUnlockModal.tsx), [SetPassphraseModal.tsx](file:///e:/work/lifemirror-desktop/src/components/SetPassphraseModal.tsx), and [VaultSecuritySection.tsx](file:///e:/work/lifemirror-desktop/src/components/VaultSecuritySection.tsx), and keeps [DistractionToast.tsx](file:///e:/work/lifemirror-desktop/src/components/DistractionToast.tsx) and [InterdictionOverlay.tsx](file:///e:/work/lifemirror-desktop/src/components/InterdictionOverlay.tsx) hidden/quiet while locked.
 
-6. **Online Backups with Rolling Retention:**
-   - Consistent transactional snapshots are created via `sqlcipher_export` before schema migrations and before rekeys.
-   - Backups are formatted as `lifemirror-desktop.{tag}.{YYYYMMDD_HHMMSS_fff}.bak` (millisecond timestamp precision).
-   - Rolling retention automatically prunes backups beyond the newest 5 copies per tag.
-
-7. **Physical Secure Erasure & Lock-Free Atomic Invalidation:**
-   - When a domain is purged, `PRAGMA secure_delete = ON` is executed on the database connection, forcing SQLite to overwrite deleted B-tree cells and payload spaces with zeroes rather than leaving them in page freelists.
-   - Purge operations invoke `wal_checkpoint(TRUNCATE)` to flush WAL frames to the main encrypted database file and truncate the write-ahead log to zero bytes.
-   - An atomic version counter (`excluded_version: Arc<AtomicI64>`) is stored in `DbState` and incremented on every exclusion change. Poller threads in `tracker.rs` and reader handlers in `native_msg.rs` check this version to maintain an in-memory cache of excluded domains, executing domain checks in microseconds without database locks.
-   - Personal reflections and notes attached to purged `activity_logs` rows are preserved by copying them to `journal_entries` before deletion, guaranteeing that user journaling is never lost.
+6. **Online Backups, Rolling Retention & Physical Erasure:**
+   - Consistent transactional snapshots are created via `sqlcipher_export` before schema migrations and before rekeys (`lifemirror-desktop.{tag}.{YYYYMMDD_HHMMSS_fff}.bak`), keeping up to 5 rolling backups per tag.
+   - Domain purges run with `PRAGMA secure_delete = ON`, `wal_checkpoint(TRUNCATE)`, atomic `excluded_version: Arc<AtomicI64>` cache invalidation, and preserve attached notes in `journal_entries`.
 
 ---
 
@@ -194,7 +184,8 @@ Browser tab synchronization operates via Chrome's Native Messaging API instead o
   - `sync_excluded_domains`: Stdin payload containing an array of `{ domain, include_subdomains, updated_at, removed }`. Rust reconciles entries with the `excluded_domains` table using Last-Writer-Wins (with exclusions winning on timestamp ties). Newly excluded domains trigger an immediate database purge (with `secure_delete = ON` and WAL truncation). Returns the full merged list to stdout.
   - `get_excluded_domains`: Requests the active exclusion list from the vault.
   - If a tab switch matches an active exclusion rule, `native_msg` drops the event immediately, clears `active_tab_url` / `active_tab_title` from `settings`, and sends a sync acknowledgment.
-* **Error Framing & Graceful Handshake:** If the host process cannot open the database (e.g., `vault_locked`, `vault_busy`, `vault_needs_upgrade`, or `vault_missing`), it serializes a 4-byte native-endian length-prefixed JSON error to `stdout` (e.g. `{"error": "vault_locked", "message": "..."}`) and exits cleanly with exit code 0. No unformatted log text is ever written to `stdout` (all diagnostics go to `stderr`), preserving the binary stream protocol of the browser native messaging interface.
+* **Native Host Session Opening & Key Caching (`CachedNativeVault`):** On every request, `native_msg.rs` confirms the database exists, verifies `.rekey_pending` is inactive (honoring live-PID and timestamp staleness rules), acquires a short-lived `VaultLock::try_shared`, and opens SQLCipher read-write via `DbState::open_existing_with_key` using an in-memory `Zeroizing<String>` cached key, dropping both connection and lock immediately when done. If opening returns `CannotUnlockDatabase`, it refreshes from `DbState::resolve_existing_key` once and retries. It never creates databases, runs schema migrations, or rekeys.
+* **Error Framing & Graceful Handshake:** If `.rekey_pending` is active or opening the database fails (e.g., `vault_locked`, `vault_busy`, `vault_needs_upgrade`), the host serializes a 4-byte native-endian length-prefixed JSON error to `stdout` (e.g. `{"error": "vault_locked", "message": "..."}`) and exits cleanly without touching disk files. No unformatted log text is ever written to `stdout` (all diagnostics go to `stderr`), preserving the binary stream protocol of the browser native messaging interface.
 
 ---
 
@@ -260,7 +251,7 @@ Standard window close requests are intercepted:
 - **Hook**: Intercepted in `lib.rs` inside the `on_window_event` hook for `WindowEvent::CloseRequested`.
 - **Logic**: The handler always prevents window destruction (`api.prevent_close()`) and hides the window (`window.hide()`) to keep the application running in the background.
 - **Background Notification**: On the very first hide trigger, the backend registers the hide action and triggers a native Linux `notify-send` system notification informing the user that the process continues tracking in the background and that they can quit from the tray icon.
-- **Single-Instance Startup Ordering**: In `lib.rs::run()`, `tauri_plugin_single_instance` is registered **first** in `tauri::Builder::default()` (immediately after headless `--native-host` / `chrome-extension://` routing), while `install_native_host_manifest()`, `DbState::init_or_migrate`, rollup, backfill, `MemoryQueue`, and `vault::sync_*` execute inside `.setup()`. A second GUI launch exits immediately without running DB or backfill work and calls `unminimize()`, `show()`, `set_focus()`, and `request_user_attention(Some(UserAttentionType::Informational))` on the existing `"main"` window (matching `show_main` and the tray `"open"` / left-click handlers).
+- **Single-Instance Startup Ordering**: In `lib.rs::run()`, `tauri_plugin_single_instance` is registered **first** in `tauri::Builder::default()` (immediately after headless `--native-host` / `chrome-extension://` routing), while `.setup()` runs `install_native_host_manifest()`, initializes `VaultManager::startup()`, and invokes `on_vault_unlocked()` (rollup, backfill, `MemoryQueue`, `vault::sync_*`, OS tracker) only when unlocked. A second GUI launch exits immediately without running DB or backfill work and calls `unminimize()`, `show()`, `set_focus()`, and `request_user_attention(Some(UserAttentionType::Informational))` on the existing `"main"` window (displaying `VaultUnlockModal` if the vault is locked or awaiting setup).
 
 ### Redacted Zero-Log Diagnostics (`logging.rs`, `logger.ts`)
 To ensure runtime diagnostics never expose encryption keys, passphrases, SQL statements, URLs, vault paths, or window/app titles (including in development builds):

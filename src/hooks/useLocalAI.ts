@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, SubSessionEvent, ChatMessage, DailySummary } from "../types";
 import { logger } from "../utils/logger";
+import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 // ─── Helpers ────────────────────────────────────────────────
 
@@ -97,7 +98,13 @@ export function useLocalAI({
       const reflection = await invoke<string>("get_db_setting", { key: "last_ai_reflection" });
       if (reflection && reflection !== "false") setAiReflection(reflection);
     } catch (e) {
-      logger.error("useLocalAI", "load_reflection_failed");
+      if (isVaultBusyError(e)) {
+        setTimeout(loadReflection, 750);
+        return;
+      }
+      if (!isVaultBusyOrLockedError(e)) {
+        logger.error("useLocalAI", "load_reflection_failed");
+      }
     }
   };
 

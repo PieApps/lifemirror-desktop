@@ -11,6 +11,8 @@ pub mod tracker;
 pub mod window_provider;
 pub mod memory_engine;
 pub mod vault;
+pub mod vault_manager;
+pub mod vault_meta;
 
 use db::{ActivityLog, AiProcessingMode, AiProviderMode, ChatMessage, DailySummary, DbState, HourlyMetric, JournalEntry};
 use std::path::PathBuf;
@@ -22,6 +24,7 @@ use tauri::Emitter;
 use tauri::Manager;
 use tauri::State;
 use tauri_plugin_autostart::MacosLauncher;
+use vault_manager::VaultManager;
 
 pub struct TrayMenuState {
     pub tracking_item: MenuItem<tauri::Wry>,
@@ -37,11 +40,15 @@ pub const ALLOWED_NATIVE_ORIGINS: &[&str] = &[
 
 fn update_tray_icon_by_state(app: &tauri::AppHandle) {
     if let Some(tray) = app.tray_by_id("main-tray") {
-        let db = app.state::<Arc<DbState>>();
-        let tracking_active = app.state::<Arc<std::sync::atomic::AtomicBool>>();
-
-        let is_incog = db.get_setting("incognito").unwrap_or_default() == "true";
-        let is_track = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
+        let is_incog = app
+            .try_state::<Arc<VaultManager>>()
+            .and_then(|vm| vm.db().ok())
+            .map(|db| db.get_setting("incognito").unwrap_or_default() == "true")
+            .unwrap_or(false);
+        let is_track = app
+            .try_state::<Arc<std::sync::atomic::AtomicBool>>()
+            .map(|t| t.load(std::sync::atomic::Ordering::SeqCst))
+            .unwrap_or(false);
 
         let icon_bytes = if is_incog {
             include_bytes!("../icons/32x32_incognito.png").as_ref()
@@ -63,124 +70,6 @@ fn get_home_dir() -> Option<PathBuf> {
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
         .map(PathBuf::from)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VaultLockAction {
-    Retry,
-    OpenFolder,
-    ArchiveAndStartFresh,
-    Exit,
-}
-
-fn confirm_archive_and_start_fresh(_db_path: &std::path::Path) -> bool {
-    let msg = "Are you sure you want to archive your existing database and start fresh?\n\n\
-        • SAFEGUARD: Your current database will NOT be deleted or overwritten.\n\
-        • It will be safely preserved as: lifemirror.archive.<timestamp>.db\n\
-        • A fresh, clean vault will be created so you can start using LifeMirror immediately.\n\n\
-        If you find your decryption key or password later, your archived database can be fully restored.\n\n\
-        Do you want to proceed and create a fresh vault?";
-
-    #[cfg(target_os = "linux")]
-    {
-        let status = std::process::Command::new("zenity")
-            .args([
-                "--question",
-                "--title=Confirm Archive & Start Fresh",
-                &format!("--text={msg}"),
-                "--ok-label=Yes, Archive & Start Fresh",
-                "--cancel-label=Cancel",
-                "--width=520",
-            ])
-            .status();
-
-        if let Ok(s) = status {
-            return s.success();
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"[System.Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;
-$res = [System.Windows.Forms.MessageBox]::Show($args[0], "Confirm Archive & Start Fresh", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question);
-if ($res -eq "Yes") { exit 0 } else { exit 1 }"#;
-        if let Ok(s) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script, msg])
-            .status()
-        {
-            return s.success();
-        }
-    }
-
-    false
-}
-
-fn show_vault_locked_dialog(db_path: &std::path::Path, err: &db::VaultError) -> VaultLockAction {
-    let msg = format!(
-        "LifeMirror cannot unlock your database with available credentials.\n\n\
-        Error: {err}\n\n\
-        SAFEGUARD ACTIVE: Your data has NOT been modified, renamed, or wiped.\n\n\
-        Database Location:\n{}\n\n\
-        What would you like to do?\n\
-        • Retry: Attempt to unlock again (e.g. after unlocking system keyring)\n\
-        • Open Data Folder: View your database and backup files\n\
-        • Archive & Start Fresh: Safely preserve old database and start fresh\n\
-        • Exit: Close without changing anything",
-        db_path.display()
-    );
-
-    #[cfg(target_os = "linux")]
-    {
-        let output = std::process::Command::new("zenity")
-            .args([
-                "--question",
-                "--title=LifeMirror Vault Locked",
-                &format!("--text={msg}"),
-                "--ok-label=Retry",
-                "--cancel-label=Exit",
-                "--extra-button=Open Data Folder",
-                "--extra-button=Archive & Start Fresh",
-                "--width=560",
-            ])
-            .output();
-
-        if let Ok(out) = output {
-            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if stdout == "Archive & Start Fresh" {
-                return VaultLockAction::ArchiveAndStartFresh;
-            } else if stdout == "Open Data Folder" {
-                return VaultLockAction::OpenFolder;
-            } else if out.status.success() {
-                return VaultLockAction::Retry;
-            } else {
-                return VaultLockAction::Exit;
-            }
-        } else {
-            let _ = std::process::Command::new("notify-send")
-                .args(["-u", "critical", "LifeMirror Vault Locked", &msg])
-                .status();
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"[System.Reflection.Assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;
-$res = [System.Windows.Forms.MessageBox]::Show($args[0], "LifeMirror Vault Locked", [System.Windows.Forms.MessageBoxButtons]::AbortRetryIgnore, [System.Windows.Forms.MessageBoxIcon]::Warning);
-if ($res -eq "Retry") { Write-Output "Retry" } elseif ($res -eq "Ignore") { Write-Output "OpenFolder" } else { Write-Output "Exit" }"#;
-        if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script, &msg])
-            .output()
-        {
-            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if stdout == "Retry" {
-                return VaultLockAction::Retry;
-            } else if stdout == "OpenFolder" {
-                return VaultLockAction::OpenFolder;
-            }
-        }
-    }
-
-    VaultLockAction::Exit
 }
 
 /// Auto-installs the native messaging host manifest for Chrome, Brave, Chromium, Edge, etc.
@@ -373,98 +262,139 @@ fn get_db_path() -> PathBuf {
     current_env.db_path()
 }
 
-#[tauri::command]
-fn get_activities(state: State<'_, Arc<DbState>>, limit: i64) -> Result<Vec<ActivityLog>, String> {
+pub fn get_activities_impl(vm: &VaultManager, limit: i64) -> Result<Vec<ActivityLog>, String> {
+    let db = vm.db()?;
     let limit = limit.clamp(1, 1000);
-    state.get_activity_logs(limit).map_err(|e| e.to_string())
+    db.get_activity_logs(limit).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn search_activities(state: State<'_, Arc<DbState>>, query: String, limit: i64) -> Result<Vec<ActivityLog>, String> {
+fn get_activities(state: State<'_, Arc<VaultManager>>, limit: i64) -> Result<Vec<ActivityLog>, String> {
+    get_activities_impl(state.inner(), limit)
+}
+
+pub fn search_activities_impl(vm: &VaultManager, query: &str, limit: i64) -> Result<Vec<ActivityLog>, String> {
+    let db = vm.db()?;
     let limit = limit.clamp(1, 1000);
-    state.search_activities(&query, limit).map_err(|e| e.to_string())
+    db.search_activities(query, limit).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn get_journals(state: State<'_, Arc<DbState>>, limit: i64) -> Result<Vec<JournalEntry>, String> {
+fn search_activities(state: State<'_, Arc<VaultManager>>, query: String, limit: i64) -> Result<Vec<ActivityLog>, String> {
+    search_activities_impl(state.inner(), &query, limit)
+}
+
+pub fn get_journals_impl(vm: &VaultManager, limit: i64) -> Result<Vec<JournalEntry>, String> {
+    let db = vm.db()?;
     let limit = limit.clamp(1, 1000);
-    state.get_journal_entries(limit).map_err(|e| e.to_string())
+    db.get_journal_entries(limit).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn delete_activity_log(db: State<'_, Arc<DbState>>, id: i64) -> Result<(), String> {
+fn get_journals(state: State<'_, Arc<VaultManager>>, limit: i64) -> Result<Vec<JournalEntry>, String> {
+    get_journals_impl(state.inner(), limit)
+}
+
+pub fn delete_activity_log_impl(vm: &VaultManager, id: i64) -> Result<(), String> {
+    let db = vm.db()?;
     db.delete_activity_log(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn delete_sub_session_event(db: State<'_, Arc<DbState>>, id: i64) -> Result<(), String> {
+fn delete_activity_log(state: State<'_, Arc<VaultManager>>, id: i64) -> Result<(), String> {
+    delete_activity_log_impl(state.inner(), id)
+}
+
+pub fn delete_sub_session_event_impl(vm: &VaultManager, id: i64) -> Result<(), String> {
+    let db = vm.db()?;
     db.delete_sub_session_event(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn delete_distraction_event(db: State<'_, Arc<DbState>>, id: i64) -> Result<(), String> {
+fn delete_sub_session_event(state: State<'_, Arc<VaultManager>>, id: i64) -> Result<(), String> {
+    delete_sub_session_event_impl(state.inner(), id)
+}
+
+pub fn delete_distraction_event_impl(vm: &VaultManager, id: i64) -> Result<(), String> {
+    let db = vm.db()?;
     db.delete_distraction_event(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn add_journal(
-    state: State<'_, Arc<DbState>>,
-    notes: String,
+fn delete_distraction_event(state: State<'_, Arc<VaultManager>>, id: i64) -> Result<(), String> {
+    delete_distraction_event_impl(state.inner(), id)
+}
+
+pub fn add_journal_impl(
+    vm: &VaultManager,
+    notes: &str,
     activity_id: Option<i64>,
     activity_ids: Option<Vec<i64>>,
 ) -> Result<i64, String> {
+    let db = vm.db()?;
     if notes.len() > 65536 {
         return Err("Journal note exceeds maximum length (64KB)".to_string());
     }
     let timestamp = chrono::Utc::now().to_rfc3339();
     if let Some(ids) = activity_ids {
         for id in ids {
-            let _ = state.update_activity_notes(id, &notes);
+            let _ = db.update_activity_notes(id, notes);
         }
     } else if let Some(id) = activity_id {
-        let _ = state.update_activity_notes(id, &notes);
+        let _ = db.update_activity_notes(id, notes);
     }
-    state
-        .insert_journal_entry(&timestamp, &notes)
+    db.insert_journal_entry(&timestamp, notes)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_journal(
+    state: State<'_, Arc<VaultManager>>,
+    notes: String,
+    activity_id: Option<i64>,
+    activity_ids: Option<Vec<i64>>,
+) -> Result<i64, String> {
+    add_journal_impl(state.inner(), &notes, activity_id, activity_ids)
+}
+
+pub fn toggle_incognito_db_impl(
+    vm: &VaultManager,
+    incognito: &std::sync::atomic::AtomicBool,
+    tracking_active: &std::sync::atomic::AtomicBool,
+) -> Result<bool, String> {
+    let db = vm.db()?;
+    let current = incognito.load(std::sync::atomic::Ordering::SeqCst);
+    let new_incognito = !current;
+
+    db.set_setting("incognito", if new_incognito { "true" } else { "false" })
+        .map_err(|e| e.to_string())?;
+    db.set_setting("tracking_active", if new_incognito { "false" } else { "true" })
+        .map_err(|e| e.to_string())?;
+
+    incognito.store(new_incognito, std::sync::atomic::Ordering::SeqCst);
+    tracking_active.store(!new_incognito, std::sync::atomic::Ordering::SeqCst);
+    Ok(new_incognito)
 }
 
 #[tauri::command]
 fn toggle_incognito(
     app: tauri::AppHandle,
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     incognito: State<'_, IncognitoState>,
     tracking_active: State<'_, Arc<std::sync::atomic::AtomicBool>>,
     tray_state: State<'_, TrayMenuState>,
 ) -> Result<bool, String> {
-    let current = incognito.0.load(std::sync::atomic::Ordering::SeqCst);
-    let new_incognito = !current;
-    
-    incognito.0.store(new_incognito, std::sync::atomic::Ordering::SeqCst);
-    state
-        .set_setting("incognito", if new_incognito { "true" } else { "false" })
-        .map_err(|e| e.to_string())?;
+    let new_incognito = toggle_incognito_db_impl(state.inner(), &incognito.0, &tracking_active)?;
 
-    // RADIO BEHAVIOR: Turning Incognito ON pauses tracking; turning it OFF resumes tracking
     if new_incognito {
-        state
-            .set_setting("tracking_active", "false")
-            .map_err(|e| e.to_string())?;
-        tracking_active.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = tray_state.tracking_item.set_text("Resume Tracking");
         let _ = app.emit("tracking-changed", false);
     } else {
-        state
-            .set_setting("tracking_active", "true")
-            .map_err(|e| e.to_string())?;
-        tracking_active.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = tray_state.tracking_item.set_text("Pause Tracking");
         let _ = app.emit("tracking-changed", true);
     }
 
-    // Update tray icon
     update_tray_icon_by_state(&app);
-
     Ok(new_incognito)
 }
 
@@ -473,24 +403,25 @@ fn is_incognito(incognito: State<'_, IncognitoState>) -> Result<bool, String> {
     Ok(incognito.0.load(std::sync::atomic::Ordering::SeqCst))
 }
 
-#[tauri::command]
-fn get_db_setting(state: State<'_, Arc<DbState>>, key: String) -> Result<String, String> {
-    state.get_setting(&key).map_err(|e| e.to_string())
+pub fn get_db_setting_impl(vm: &VaultManager, key: &str) -> Result<String, String> {
+    let db = vm.db()?;
+    db.get_setting(key).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn set_db_setting(
-    state: State<'_, Arc<DbState>>,
-    key: String,
-    value: String,
-) -> Result<(), String> {
+fn get_db_setting(state: State<'_, Arc<VaultManager>>, key: String) -> Result<String, String> {
+    get_db_setting_impl(state.inner(), &key)
+}
+
+pub fn set_db_setting_impl(vm: &VaultManager, key: &str, value: &str) -> Result<(), String> {
+    let db = vm.db()?;
     if key == "ollama_url" {
-        crate::inference::validate_local_ai_url(&value)
+        crate::inference::validate_local_ai_url(value)
             .map_err(|e| format!("Invalid AI URL: {e}"))?;
     }
     if key == "cloud_base_url" && !value.trim().is_empty() {
-        let allow_lan = state.get_setting("cloud_allow_lan").unwrap_or_default() == "true";
-        crate::inference::validate_cloud_url_with_options(&value, allow_lan)
+        let allow_lan = db.get_setting("cloud_allow_lan").unwrap_or_default() == "true";
+        crate::inference::validate_cloud_url_with_options(value, allow_lan)
             .map_err(|e| format!("Invalid Cloud URL: {e}"))?;
     }
     if key.len() > 128 {
@@ -499,9 +430,9 @@ fn set_db_setting(
     if value.len() > 65536 {
         return Err("Setting value exceeds maximum length (64KB)".to_string());
     }
-    state.set_setting(&key, &value).map_err(|e| e.to_string())?;
+    db.set_setting(key, value).map_err(|e| e.to_string())?;
     if matches!(
-        key.as_str(),
+        key,
         "ai_provider"
             | "cloud_provider"
             | "cloud_model"
@@ -513,7 +444,7 @@ fn set_db_setting(
             | "ollama_model"
             | "ollama_embedding_model"
     ) {
-        let _ = state.reset_failed_memory_nodes();
+        let _ = db.reset_failed_memory_nodes();
         crate::memory_engine::queue::reset_stage_pauses();
         crate::inference::cloud::reset_cloud_circuit_breaker();
     }
@@ -521,38 +452,53 @@ fn set_db_setting(
 }
 
 #[tauri::command]
+fn set_db_setting(
+    state: State<'_, Arc<VaultManager>>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    set_db_setting_impl(state.inner(), &key, &value)
+}
+
+pub fn toggle_tracking_db_impl(
+    vm: &VaultManager,
+    incognito: &std::sync::atomic::AtomicBool,
+    tracking_active: &std::sync::atomic::AtomicBool,
+) -> Result<bool, String> {
+    let db = vm.db()?;
+    let current = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
+    let new_tracking = !current;
+
+    db.set_setting("tracking_active", if new_tracking { "true" } else { "false" })
+        .map_err(|e| e.to_string())?;
+    if new_tracking {
+        db.set_setting("incognito", "false")
+            .map_err(|e| e.to_string())?;
+        incognito.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    tracking_active.store(new_tracking, std::sync::atomic::Ordering::SeqCst);
+    Ok(new_tracking)
+}
+
+#[tauri::command]
 fn toggle_tracking(
     app: tauri::AppHandle,
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     incognito: State<'_, IncognitoState>,
     tracking_active: State<'_, Arc<std::sync::atomic::AtomicBool>>,
     tray_state: State<'_, TrayMenuState>,
 ) -> Result<bool, String> {
-    let current = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
-    let new_tracking = !current;
-    
-    state
-        .set_setting("tracking_active", if new_tracking { "true" } else { "false" })
-        .map_err(|e| e.to_string())?;
-    tracking_active.store(new_tracking, std::sync::atomic::Ordering::SeqCst);
+    let new_tracking = toggle_tracking_db_impl(state.inner(), &incognito.0, &tracking_active)?;
 
-    // Update tray action text
     let _ = tray_state
         .tracking_item
         .set_text(if new_tracking { "Pause Tracking" } else { "Resume Tracking" });
 
-    // RADIO BEHAVIOR: If Tracking Active is turned ON, Incognito Mode must turn OFF
     if new_tracking {
-        incognito.0.store(false, std::sync::atomic::Ordering::SeqCst);
-        state
-            .set_setting("incognito", "false")
-            .map_err(|e| e.to_string())?;
         let _ = app.emit("incognito-changed", false);
     }
 
-    // Update tray icon
     update_tray_icon_by_state(&app);
-
     Ok(new_tracking)
 }
 
@@ -571,17 +517,21 @@ fn get_current_activity(
     Ok(active.clone())
 }
 
-#[tauri::command]
-fn get_daily_activities(
-    state: State<'_, Arc<DbState>>,
-    date: String,
-) -> Result<Vec<ActivityLog>, String> {
-    state
-        .get_raw_activities_for_day(&date)
+pub fn get_daily_activities_impl(vm: &VaultManager, date: &str) -> Result<Vec<ActivityLog>, String> {
+    let db = vm.db()?;
+    db.get_raw_activities_for_day(date)
         .map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
+#[tauri::command]
+fn get_daily_activities(
+    state: State<'_, Arc<VaultManager>>,
+    date: String,
+) -> Result<Vec<ActivityLog>, String> {
+    get_daily_activities_impl(state.inner(), &date)
+}
+
+#[derive(Debug, serde::Serialize)]
 pub struct FrontendMemoryNode {
     #[serde(flatten)]
     pub node: db::MemoryNode,
@@ -589,45 +539,61 @@ pub struct FrontendMemoryNode {
     pub sub_events: Vec<db::SubSessionEvent>,
 }
 
+pub fn update_memory_node_summary_impl(
+    vm: &VaultManager,
+    id: i64,
+    summary: &str,
+) -> Result<(), String> {
+    let db = vm.db()?;
+    db.update_memory_node_summary(id, summary)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn update_memory_node_summary(
     id: i64,
     summary: String,
-    state: tauri::State<'_, Arc<DbState>>,
+    state: tauri::State<'_, Arc<VaultManager>>,
 ) -> Result<(), String> {
-    state
-        .update_memory_node_summary(id, &summary)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    update_memory_node_summary_impl(state.inner(), id, &summary)
+}
+
+pub fn delete_memory_node_impl(vm: &VaultManager, id: i64) -> Result<(), String> {
+    let db = vm.db()?;
+    db.delete_memory_node(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn delete_memory_node(
     id: i64,
-    state: tauri::State<'_, Arc<DbState>>,
+    state: tauri::State<'_, Arc<VaultManager>>,
 ) -> Result<(), String> {
-    state
-        .inner()
-        .delete_memory_node(id)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    delete_memory_node_impl(state.inner(), id)
+}
+
+pub fn get_memory_nodes_for_day_impl(
+    vm: &VaultManager,
+    date: &str,
+) -> Result<Vec<FrontendMemoryNode>, String> {
+    let db = vm.db()?;
+    let nodes = db.get_memory_nodes_for_day(date).map_err(|e| e.to_string())?;
+    let mut frontend_nodes = Vec::new();
+    for node in nodes {
+        let node_id = node.id.unwrap_or(0);
+        let activities = db.get_activities_for_node(node_id).unwrap_or_default();
+        let sub_events = db.get_sub_events_for_node(node_id).unwrap_or_default();
+        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
+    }
+    Ok(frontend_nodes)
 }
 
 #[tauri::command]
 #[allow(dead_code)]
 fn get_memory_nodes_for_day(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     date: String,
 ) -> Result<Vec<FrontendMemoryNode>, String> {
-    let nodes = state.get_memory_nodes_for_day(&date).map_err(|e| e.to_string())?;
-    let mut frontend_nodes = Vec::new();
-    for node in nodes {
-        let node_id = node.id.unwrap_or(0);
-        let activities = state.get_activities_for_node(node_id).unwrap_or_default();
-        let sub_events = state.get_sub_events_for_node(node_id).unwrap_or_default();
-        frontend_nodes.push(FrontendMemoryNode { node, activities, sub_events });
-    }
-    Ok(frontend_nodes)
+    get_memory_nodes_for_day_impl(state.inner(), &date)
 }
 
 fn hydrate_frontend_nodes(db: &DbState, nodes: Vec<db::MemoryNode>) -> Vec<FrontendMemoryNode> {
@@ -672,43 +638,77 @@ async fn search_memory_nodes_impl(
     Ok(hydrate_frontend_nodes(db, nodes))
 }
 
+pub async fn search_memory_nodes_cmd_impl(
+    vm: &VaultManager,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<FrontendMemoryNode>, String> {
+    let db = vm.db()?;
+    search_memory_nodes_impl(&db, query, limit).await
+}
+
 #[tauri::command]
 #[allow(dead_code)]
 async fn search_memory_nodes(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     query: String,
     limit: i64,
 ) -> Result<Vec<FrontendMemoryNode>, String> {
-    search_memory_nodes_impl(state.inner(), &query, limit).await
+    search_memory_nodes_cmd_impl(state.inner(), &query, limit).await
+}
+
+pub fn get_sub_session_events_for_day_impl(vm: &VaultManager, date: &str) -> Result<Vec<db::SubSessionEvent>, String> {
+    let db = vm.db()?;
+    db.get_sub_session_events_for_day(date).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn get_sub_session_events_for_day(db: State<'_, Arc<DbState>>, date: String) -> Result<Vec<db::SubSessionEvent>, String> {
-    db.get_sub_session_events_for_day(&date).map_err(|e| e.to_string())
+fn get_sub_session_events_for_day(state: State<'_, Arc<VaultManager>>, date: String) -> Result<Vec<db::SubSessionEvent>, String> {
+    get_sub_session_events_for_day_impl(state.inner(), &date)
+}
+
+pub fn get_distraction_events_for_day_impl(vm: &VaultManager, date: &str) -> Result<Vec<db::DistractionEvent>, String> {
+    let db = vm.db()?;
+    db.get_distraction_events_for_day(date).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn get_distraction_events_for_day(db: State<'_, Arc<DbState>>, date: String) -> Result<Vec<db::DistractionEvent>, String> {
-    db.get_distraction_events_for_day(&date).map_err(|e| e.to_string())
+fn get_distraction_events_for_day(state: State<'_, Arc<VaultManager>>, date: String) -> Result<Vec<db::DistractionEvent>, String> {
+    get_distraction_events_for_day_impl(state.inner(), &date)
 }
 
-#[tauri::command]
-fn get_distraction_rules_list(db: State<'_, Arc<DbState>>) -> Result<Vec<db::DistractionRule>, String> {
+pub fn get_distraction_rules_list_impl(vm: &VaultManager) -> Result<Vec<db::DistractionRule>, String> {
+    let db = vm.db()?;
     db.get_distraction_rules_list().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn add_distraction_rule(db: State<'_, Arc<DbState>>, rule_type: String, value: String) -> Result<(), String> {
+fn get_distraction_rules_list(state: State<'_, Arc<VaultManager>>) -> Result<Vec<db::DistractionRule>, String> {
+    get_distraction_rules_list_impl(state.inner())
+}
+
+pub fn add_distraction_rule_impl(vm: &VaultManager, rule_type: &str, value: &str) -> Result<(), String> {
+    let db = vm.db()?;
     let val_trimmed = value.trim();
     if val_trimmed.is_empty() || val_trimmed.len() > 255 {
         return Err("Distraction rule value must be between 1 and 255 characters".to_string());
     }
-    db.add_distraction_rule(&rule_type, val_trimmed).map_err(|e| e.to_string())
+    db.add_distraction_rule(rule_type, val_trimmed).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn delete_distraction_rule(db: State<'_, Arc<DbState>>, id: i64) -> Result<(), String> {
+fn add_distraction_rule(state: State<'_, Arc<VaultManager>>, rule_type: String, value: String) -> Result<(), String> {
+    add_distraction_rule_impl(state.inner(), &rule_type, &value)
+}
+
+pub fn delete_distraction_rule_impl(vm: &VaultManager, id: i64) -> Result<(), String> {
+    let db = vm.db()?;
     db.delete_distraction_rule(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_distraction_rule(state: State<'_, Arc<VaultManager>>, id: i64) -> Result<(), String> {
+    delete_distraction_rule_impl(state.inner(), id)
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -840,13 +840,18 @@ fn list_local_music_tracks(folder_path: Option<String>) -> Result<Vec<LocalMusic
     Ok(tracks)
 }
 
-#[tauri::command]
-fn open_system_path(db: State<'_, Arc<DbState>>, path: String) -> Result<(), String> {
+pub fn validate_open_system_path_for_vault(vm: &VaultManager, path: &str) -> Result<std::path::PathBuf, String> {
+    let db = vm.db()?;
     let mut approved_roots = vec![vault::resolve_vault_path(&db)];
     if let Some(music_root) = user_music_root() {
         approved_roots.push(music_root);
     }
-    let can_path = validate_open_system_path_in_roots(&path, &approved_roots)?;
+    validate_open_system_path_in_roots(path, &approved_roots)
+}
+
+#[tauri::command]
+fn open_system_path(state: State<'_, Arc<VaultManager>>, path: String) -> Result<(), String> {
+    let can_path = validate_open_system_path_for_vault(state.inner(), &path)?;
 
     #[cfg(target_os = "linux")]
     {
@@ -874,130 +879,217 @@ fn open_system_path(db: State<'_, Arc<DbState>>, path: String) -> Result<(), Str
     }
 }
 
-#[tauri::command]
-fn get_excluded_domains(db: State<'_, Arc<DbState>>) -> Result<Vec<db::ExclusionEntry>, String> {
+pub fn get_excluded_domains_impl(vm: &VaultManager) -> Result<Vec<db::ExclusionEntry>, String> {
+    let db = vm.db()?;
     db.get_excluded_domains().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn get_excluded_entries(db: State<'_, Arc<DbState>>) -> Result<Vec<db::ExclusionEntry>, String> {
+fn get_excluded_domains(state: State<'_, Arc<VaultManager>>) -> Result<Vec<db::ExclusionEntry>, String> {
+    get_excluded_domains_impl(state.inner())
+}
+
+pub fn get_excluded_entries_impl(vm: &VaultManager) -> Result<Vec<db::ExclusionEntry>, String> {
+    let db = vm.db()?;
     db.get_excluded_entries().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
+fn get_excluded_entries(state: State<'_, Arc<VaultManager>>) -> Result<Vec<db::ExclusionEntry>, String> {
+    get_excluded_entries_impl(state.inner())
+}
+
+pub fn preview_domain_purge_impl(
+    vm: &VaultManager,
+    domain: &str,
+    include_subdomains: bool,
+) -> Result<db::PurgePreview, String> {
+    let db = vm.db()?;
+    db.preview_domain_purge(domain, include_subdomains).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn preview_domain_purge(
-    db: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     domain: String,
     include_subdomains: bool,
 ) -> Result<db::PurgePreview, String> {
-    db.preview_domain_purge(&domain, include_subdomains).map_err(|e| e.to_string())
+    preview_domain_purge_impl(state.inner(), &domain, include_subdomains)
+}
+
+pub fn add_excluded_domain_impl(
+    vm: &VaultManager,
+    domain: &str,
+    include_subdomains: bool,
+    purge_history: bool,
+) -> Result<db::PurgeReport, String> {
+    let db = vm.db()?;
+    db.add_excluded_domain(domain, include_subdomains, purge_history).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn add_excluded_domain(
     app: tauri::AppHandle,
-    db: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     domain: String,
     include_subdomains: bool,
     purge_history: bool,
 ) -> Result<db::PurgeReport, String> {
-    let report = db.add_excluded_domain(&domain, include_subdomains, purge_history).map_err(|e| e.to_string())?;
+    let report = add_excluded_domain_impl(state.inner(), &domain, include_subdomains, purge_history)?;
     let _ = app.emit("excluded-domains-changed", ());
     Ok(report)
+}
+
+pub fn remove_excluded_domain_impl(vm: &VaultManager, domain: &str) -> Result<(), String> {
+    let db = vm.db()?;
+    db.remove_excluded_domain(domain).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn remove_excluded_domain(
     app: tauri::AppHandle,
-    db: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     domain: String,
 ) -> Result<(), String> {
-    db.remove_excluded_domain(&domain).map_err(|e| e.to_string())?;
+    remove_excluded_domain_impl(state.inner(), &domain)?;
     let _ = app.emit("excluded-domains-changed", ());
     Ok(())
 }
 
-#[tauri::command]
-fn get_unattached_journal_notes(db: State<'_, Arc<DbState>>) -> Result<Vec<db::JournalEntry>, String> {
+pub fn get_unattached_journal_notes_impl(vm: &VaultManager) -> Result<Vec<db::JournalEntry>, String> {
+    let db = vm.db()?;
     db.get_unattached_journal_notes().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
+fn get_unattached_journal_notes(state: State<'_, Arc<VaultManager>>) -> Result<Vec<db::JournalEntry>, String> {
+    get_unattached_journal_notes_impl(state.inner())
+}
+
+pub fn get_weekly_summary_impl(
+    vm: &VaultManager,
+    start_date: &str,
+    end_date: &str,
+) -> Result<Vec<DailySummary>, String> {
+    let db = vm.db()?;
+    db.get_aggregated_metrics_range(start_date, end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_weekly_summary(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     start_date: String,
     end_date: String,
 ) -> Result<Vec<DailySummary>, String> {
-    state
-        .get_aggregated_metrics_range(&start_date, &end_date)
+    get_weekly_summary_impl(state.inner(), &start_date, &end_date)
+}
+
+pub fn get_monthly_summary_impl(
+    vm: &VaultManager,
+    start_date: &str,
+    end_date: &str,
+) -> Result<Vec<DailySummary>, String> {
+    let db = vm.db()?;
+    db.get_aggregated_metrics_range(start_date, end_date)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_monthly_summary(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     start_date: String,
     end_date: String,
 ) -> Result<Vec<DailySummary>, String> {
-    state
-        .get_aggregated_metrics_range(&start_date, &end_date)
+    get_monthly_summary_impl(state.inner(), &start_date, &end_date)
+}
+
+pub fn get_hourly_heatmap_impl(
+    vm: &VaultManager,
+    start_date: &str,
+    end_date: &str,
+) -> Result<Vec<HourlyMetric>, String> {
+    let db = vm.db()?;
+    db.get_hourly_heatmap_metrics(start_date, end_date)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_hourly_heatmap(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     start_date: String,
     end_date: String,
 ) -> Result<Vec<HourlyMetric>, String> {
-    state
-        .get_hourly_heatmap_metrics(&start_date, &end_date)
+    get_hourly_heatmap_impl(state.inner(), &start_date, &end_date)
+}
+
+pub fn get_mirror_insights_impl(
+    vm: &VaultManager,
+    days: Option<i64>,
+) -> Result<db::MirrorInsightsData, String> {
+    let db = vm.db()?;
+    db.get_mirror_insights(days.unwrap_or(14))
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_mirror_insights(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     days: Option<i64>,
 ) -> Result<db::MirrorInsightsData, String> {
-    state
-        .get_mirror_insights(days.unwrap_or(14))
+    get_mirror_insights_impl(state.inner(), days)
+}
+
+pub fn get_chat_history_impl(vm: &VaultManager, date: &str) -> Result<Vec<ChatMessage>, String> {
+    let db = vm.db()?;
+    db.get_chat_messages_for_day(date)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn get_chat_history(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     date: String,
 ) -> Result<Vec<ChatMessage>, String> {
-    state
-        .get_chat_messages_for_day(&date)
-        .map_err(|e| e.to_string())
+    get_chat_history_impl(state.inner(), &date)
 }
 
-#[tauri::command]
-fn add_chat_message(
-    state: State<'_, Arc<DbState>>,
-    date: String,
-    role: String,
-    content: String,
+pub fn add_chat_message_impl(
+    vm: &VaultManager,
+    date: &str,
+    role: &str,
+    content: &str,
 ) -> Result<i64, String> {
+    let db = vm.db()?;
     if role != "user" && role != "assistant" && role != "system" {
         return Err("Invalid chat message role".to_string());
     }
     if content.len() > 65536 {
         return Err("Chat message exceeds 64KB limit".to_string());
     }
-    state
-        .insert_chat_message(&date, &role, &content)
+    db.insert_chat_message(date, role, content)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn clear_chat_history(state: State<'_, Arc<DbState>>, date: String) -> Result<(), String> {
-    state
-        .clear_chat_messages_for_day(&date)
+fn add_chat_message(
+    state: State<'_, Arc<VaultManager>>,
+    date: String,
+    role: String,
+    content: String,
+) -> Result<i64, String> {
+    add_chat_message_impl(state.inner(), &date, &role, &content)
+}
+
+pub fn clear_chat_history_impl(vm: &VaultManager, date: &str) -> Result<(), String> {
+    let db = vm.db()?;
+    db.clear_chat_messages_for_day(date)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_chat_history(state: State<'_, Arc<VaultManager>>, date: String) -> Result<(), String> {
+    clear_chat_history_impl(state.inner(), &date)
 }
 
 #[tauri::command]
@@ -1082,21 +1174,34 @@ fn fix_autostart_registry_path() -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-async fn generate_resume_context(
-    state: State<'_, Arc<DbState>>,
-    project_id: Option<i64>
+pub async fn generate_resume_context_impl(
+    vm: &VaultManager,
+    project_id: Option<i64>,
 ) -> Result<memory_engine::resume_context::ResumeContextResponse, String> {
-    let builder = memory_engine::resume_context::ResumeBuilder::new(state.inner().clone());
+    let db = vm.db()?;
+    let builder = memory_engine::resume_context::ResumeBuilder::new(db);
     builder.generate_context(project_id).await
 }
 
 #[tauri::command]
+async fn generate_resume_context(
+    state: State<'_, Arc<VaultManager>>,
+    project_id: Option<i64>
+) -> Result<memory_engine::resume_context::ResumeContextResponse, String> {
+    generate_resume_context_impl(state.inner(), project_id).await
+}
+
+pub async fn sync_day_memories_impl(vm: &VaultManager) -> Result<usize, String> {
+    let db = vm.db()?;
+    crate::memory_engine::queue::MemoryQueue::process_pending_sessions(db, 20).await
+}
+
+#[tauri::command]
 async fn sync_day_memories(
-    state: State<'_, Arc<DbState>>,
+    state: State<'_, Arc<VaultManager>>,
     _date: Option<String>,
 ) -> Result<usize, String> {
-    crate::memory_engine::queue::MemoryQueue::process_pending_sessions(state.inner().clone(), 20).await
+    sync_day_memories_impl(state.inner()).await
 }
 
 fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
@@ -1104,8 +1209,11 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
     let open_label = format!("Open {}", current_env.app_display_name());
     let open_i = MenuItem::with_id(app, "open", &open_label, true, None::<&str>)?;
 
-    let db = app.state::<Arc<DbState>>();
-    let is_incog = db.get_setting("incognito").unwrap_or_default() == "true";
+    let is_incog = app
+        .try_state::<Arc<VaultManager>>()
+        .and_then(|vm| vm.db().ok())
+        .map(|db| db.get_setting("incognito").unwrap_or_default() == "true")
+        .unwrap_or(false);
 
     let tracking_active = app.state::<Arc<std::sync::atomic::AtomicBool>>();
     let is_track = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
@@ -1147,12 +1255,17 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
                 }
             }
             "tracking" => {
+                let Some(vm) = app.try_state::<Arc<VaultManager>>() else {
+                    return;
+                };
+                let Ok(db) = vm.db() else {
+                    return;
+                };
                 let tracking_active = app.state::<Arc<std::sync::atomic::AtomicBool>>();
                 let current = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
                 let new_tracking = !current;
                 tracking_active.store(new_tracking, std::sync::atomic::Ordering::SeqCst);
 
-                let db = app.state::<Arc<DbState>>();
                 let _ = db.set_setting("tracking_active", if new_tracking { "true" } else { "false" });
 
                 let tray_state = app.state::<TrayMenuState>();
@@ -1199,21 +1312,30 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
     })
 }
 
-#[tauri::command]
-async fn pull_ai_model(
+pub async fn pull_ai_model_impl(
     app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<DbState>>,
-    purpose: String,
+    vm: &VaultManager,
+    purpose: &str,
 ) -> Result<(), String> {
     use crate::inference::{get_inference_provider, ModelPurpose};
-    
-    let model_purpose = match purpose.as_str() {
+    let db = vm.db()?;
+
+    let model_purpose = match purpose {
         "embedding" => ModelPurpose::Embedding,
         _ => ModelPurpose::TextGeneration,
     };
 
-    let provider = get_inference_provider(state.inner().clone());
+    let provider = get_inference_provider(db);
     provider.pull_model(model_purpose, app).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pull_ai_model(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    purpose: String,
+) -> Result<(), String> {
+    pull_ai_model_impl(app, state.inner(), &purpose).await
 }
 
 #[tauri::command]
@@ -1225,11 +1347,9 @@ async fn test_cloud_connection(
     crate::inference::cloud::CloudProvider::test_connection(&base_url, &api_key, &model).await
 }
 
-#[tauri::command]
-fn get_recent_preview_payload(
-    state: tauri::State<'_, Arc<DbState>>,
-) -> Result<serde_json::Value, String> {
-    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+pub fn get_recent_preview_payload_impl(vm: &VaultManager) -> Result<serde_json::Value, String> {
+    let db = vm.db()?;
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
             "SELECT app_name, window_title, duration FROM activity_logs 
@@ -1282,26 +1402,43 @@ fn get_recent_preview_payload(
 }
 
 #[tauri::command]
-fn clear_cloud_ai_key(
-    state: tauri::State<'_, Arc<DbState>>,
-) -> Result<(), String> {
-    state.set_setting("cloud_api_key", "").map_err(|e| e.to_string())?;
-    state.set_setting("cloud_disclosure_accepted", "false").map_err(|e| e.to_string())?;
-    state.set_setting("ai_provider", "off").map_err(|e| e.to_string())?;
-    let _ = state.reset_failed_memory_nodes();
+fn get_recent_preview_payload(
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<serde_json::Value, String> {
+    get_recent_preview_payload_impl(state.inner())
+}
+
+pub fn clear_cloud_ai_key_impl(vm: &VaultManager) -> Result<(), String> {
+    let db = vm.db()?;
+    db.set_setting("cloud_api_key", "").map_err(|e| e.to_string())?;
+    db.set_setting("cloud_disclosure_accepted", "false").map_err(|e| e.to_string())?;
+    db.set_setting("ai_provider", "off").map_err(|e| e.to_string())?;
+    let _ = db.reset_failed_memory_nodes();
     crate::memory_engine::queue::reset_stage_pauses();
     crate::inference::cloud::reset_cloud_circuit_breaker();
     Ok(())
 }
 
 #[tauri::command]
-fn retry_failed_memory_nodes(
-    state: tauri::State<'_, Arc<DbState>>,
-) -> Result<usize, String> {
-    let reset_count = state.reset_failed_memory_nodes().map_err(|e| e.to_string())?;
+fn clear_cloud_ai_key(
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<(), String> {
+    clear_cloud_ai_key_impl(state.inner())
+}
+
+pub fn retry_failed_memory_nodes_impl(vm: &VaultManager) -> Result<usize, String> {
+    let db = vm.db()?;
+    let reset_count = db.reset_failed_memory_nodes().map_err(|e| e.to_string())?;
     crate::memory_engine::queue::reset_stage_pauses();
     crate::inference::cloud::reset_cloud_circuit_breaker();
     Ok(reset_count)
+}
+
+#[tauri::command]
+fn retry_failed_memory_nodes(
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<usize, String> {
+    retry_failed_memory_nodes_impl(state.inner())
 }
 
 #[tauri::command]
@@ -1309,22 +1446,485 @@ fn get_cloud_request_stats() -> crate::inference::cloud::CloudRequestStats {
     crate::inference::cloud::get_cloud_request_stats()
 }
 
-#[tauri::command]
-async fn run_cloud_ai_completion(
-    state: tauri::State<'_, Arc<DbState>>,
-    prompt: String,
+pub async fn run_cloud_ai_completion_impl(
+    vm: &VaultManager,
+    prompt: &str,
 ) -> Result<String, String> {
     use crate::inference::{InferenceOrigin, InferenceProvider};
-    let provider = crate::inference::cloud::CloudProvider::new(state.inner().clone());
+    let db = vm.db()?;
+    let provider = crate::inference::cloud::CloudProvider::new(db);
     provider
-        .prompt(&prompt, InferenceOrigin::Explicit)
+        .prompt(prompt, InferenceOrigin::Explicit)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
+async fn run_cloud_ai_completion(
+    state: tauri::State<'_, Arc<VaultManager>>,
+    prompt: String,
+) -> Result<String, String> {
+    run_cloud_ai_completion_impl(state.inner(), &prompt).await
+}
+
+fn format_vault_error(err: db::VaultError) -> String {
+    match err {
+        db::VaultError::VaultBusy => "VAULT_BUSY".to_string(),
+        db::VaultError::CannotUnlockDatabase => "Incorrect vault passphrase.".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn get_vault_status_impl(vm: &VaultManager) -> vault_manager::VaultStatus {
+    vm.status()
+}
+
+#[tauri::command]
+fn get_vault_status(state: tauri::State<'_, Arc<VaultManager>>) -> vault_manager::VaultStatus {
+    get_vault_status_impl(state.inner())
+}
+
+pub async fn unlock_vault_impl(
+    vm: Arc<VaultManager>,
+    passphrase: zeroize::Zeroizing<String>,
+) -> Result<vault_manager::VaultStatus, String> {
+    if passphrase.is_empty() {
+        return Err("Passphrase cannot be empty.".to_string());
+    }
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    tokio::task::spawn_blocking(move || vm.unlock_with_passphrase(&passphrase))
+        .await
+        .map_err(|_| "Unlock task interrupted.".to_string())?
+        .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn unlock_vault(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    passphrase: String,
+) -> Result<vault_manager::VaultStatus, String> {
+    let status = unlock_vault_impl(
+        state.inner().clone(),
+        zeroize::Zeroizing::new(passphrase),
+    )
+    .await?;
+    if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
+        on_vault_unlocked(&app, state.inner());
+    }
+    let _ = app.emit("vault-status-changed", &status);
+    Ok(status)
+}
+
+pub async fn verify_passphrase_impl(
+    vm: Arc<VaultManager>,
+    passphrase: zeroize::Zeroizing<String>,
+) -> Result<bool, String> {
+    if passphrase.is_empty() {
+        return Err("Passphrase cannot be empty.".to_string());
+    }
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    if !vm.is_unlocked() {
+        return Err("VAULT_LOCKED".to_string());
+    }
+    tokio::task::spawn_blocking(move || vm.verify_passphrase(&passphrase))
+        .await
+        .map_err(|_| "Verification task interrupted.".to_string())?
+        .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn verify_passphrase(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    passphrase: String,
+) -> Result<bool, String> {
+    let matched = verify_passphrase_impl(
+        state.inner().clone(),
+        zeroize::Zeroizing::new(passphrase),
+    )
+    .await?;
+    if matched {
+        let status = state.inner().status();
+        let _ = app.emit("vault-status-changed", &status);
+    }
+    Ok(matched)
+}
+
+pub async fn set_or_rekey_passphrase_impl(
+    vm: Arc<VaultManager>,
+    passphrase: zeroize::Zeroizing<String>,
+) -> Result<vault_manager::VaultStatus, String> {
+    if passphrase.is_empty() {
+        return Err("Passphrase cannot be empty.".to_string());
+    }
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    if !vm.is_unlocked() {
+        return Err("VAULT_LOCKED".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        let (new_meta, new_key) = vault_meta::VaultMeta::new_with_passphrase(
+            &passphrase,
+            true,
+            false,
+        )
+        .map_err(|e| db::VaultError::InvalidMeta(e.to_string()))?;
+        vm.rekey_with_derived_key(new_meta, new_key)?;
+        Ok::<vault_manager::VaultStatus, db::VaultError>(vm.status())
+    })
+    .await
+    .map_err(|_| "Rekey task interrupted.".to_string())?
+    .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn set_or_rekey_passphrase(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    passphrase: String,
+) -> Result<vault_manager::VaultStatus, String> {
+    if state.inner().is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    if !state.inner().is_unlocked() {
+        return Err("VAULT_LOCKED".to_string());
+    }
+
+    let mut busy_snapshot = state.inner().status();
+    busy_snapshot.state = vault_manager::VaultSessionKind::Busy;
+    let _ = app.emit("vault-status-changed", &busy_snapshot);
+
+    let res = set_or_rekey_passphrase_impl(
+        state.inner().clone(),
+        zeroize::Zeroizing::new(passphrase),
+    )
+    .await;
+
+    let final_status = state.inner().status();
+    if matches!(final_status.state, vault_manager::VaultSessionKind::Unlocked) {
+        on_vault_unlocked(&app, state.inner());
+    }
+    let _ = app.emit("vault-status-changed", &final_status);
+    res
+}
+
+pub async fn init_new_vault_impl(
+    vm: Arc<VaultManager>,
+    passphrase: zeroize::Zeroizing<String>,
+) -> Result<vault_manager::VaultStatus, String> {
+    if passphrase.is_empty() {
+        return Err("Passphrase cannot be empty.".to_string());
+    }
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        let config = vault_meta::VaultConfig::load_or_default(vm.db_dir());
+        let (new_meta, new_key) = vault_meta::VaultMeta::new_with_passphrase(
+            &passphrase,
+            false,
+            true,
+        )
+        .map_err(|e| db::VaultError::InvalidMeta(e.to_string()))?;
+        vm.init_new_vault_with_derived_key(new_meta, new_key, &config)
+    })
+    .await
+    .map_err(|_| "Vault setup task interrupted.".to_string())?
+    .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn init_new_vault(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    passphrase: String,
+) -> Result<vault_manager::VaultStatus, String> {
+    let status = init_new_vault_impl(
+        state.inner().clone(),
+        zeroize::Zeroizing::new(passphrase),
+    )
+    .await?;
+    if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
+        on_vault_unlocked(&app, state.inner());
+    }
+    let _ = app.emit("vault-status-changed", &status);
+    Ok(status)
+}
+
+pub async fn start_fresh_archive_impl(
+    vm: Arc<VaultManager>,
+    confirmation: String,
+    passphrase: zeroize::Zeroizing<String>,
+) -> Result<vault_manager::VaultStatus, String> {
+    if confirmation.trim() != "START FRESH" {
+        return Err("Please type START FRESH exactly to confirm archiving the locked vault.".to_string());
+    }
+    if passphrase.is_empty() {
+        return Err("New passphrase cannot be empty.".to_string());
+    }
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        let config = vault_meta::VaultConfig::load_or_default(vm.db_dir());
+        let (new_meta, new_key) = vault_meta::VaultMeta::new_with_passphrase(
+            &passphrase,
+            false,
+            true,
+        )
+        .map_err(|e| db::VaultError::InvalidMeta(e.to_string()))?;
+        vm.start_fresh_archive_with_derived_key(&confirmation, new_meta, new_key, &config)
+    })
+    .await
+    .map_err(|_| "Archive and reset task interrupted.".to_string())?
+    .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn start_fresh_archive(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    confirmation: String,
+    passphrase: String,
+) -> Result<vault_manager::VaultStatus, String> {
+    let status = start_fresh_archive_impl(
+        state.inner().clone(),
+        confirmation,
+        zeroize::Zeroizing::new(passphrase),
+    )
+    .await?;
+    if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
+        on_vault_unlocked(&app, state.inner());
+    }
+    let _ = app.emit("vault-status-changed", &status);
+    Ok(status)
+}
+
+pub fn export_vault_meta_impl(
+    vm: &VaultManager,
+) -> Result<vault_manager::VaultMetaExport, String> {
+    vm.export_vault_meta().map_err(format_vault_error)
+}
+
+#[tauri::command]
+fn export_vault_meta(
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<vault_manager::VaultMetaExport, String> {
+    export_vault_meta_impl(state.inner())
+}
+
+pub fn confirm_cleanup_old_key_artifacts_impl(
+    vm: &VaultManager,
+) -> Result<db::CleanupReport, String> {
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    if !vm.is_unlocked() {
+        return Err("VAULT_LOCKED".to_string());
+    }
+    vm.confirm_cleanup_old_key_artifacts()
+        .map_err(format_vault_error)
+}
+
+#[tauri::command]
+fn confirm_cleanup_old_key_artifacts(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<db::CleanupReport, String> {
+    let report = confirm_cleanup_old_key_artifacts_impl(state.inner())?;
+    let status = state.inner().status();
+    let _ = app.emit("vault-status-changed", &status);
+    Ok(report)
+}
+
+#[tauri::command]
 fn get_app_environment(app: tauri::AppHandle) -> String {
     format!("{:?}", env::AppEnvironment::detect(Some(&app)))
+}
+
+/// Starts/resumes background vault services once the vault transitions to `Unlocked`.
+/// Uses `VaultManager::try_claim_on_unlock()` so repeated lock/unlock cycles never spawn duplicate threads.
+pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
+    let Ok(db) = vm.db() else {
+        return;
+    };
+
+    // Always sync incognito / tracking atomics and tray state on unlock
+    let is_incognito_init = db
+        .get_setting("incognito")
+        .unwrap_or_else(|_| "false".to_string())
+        == "true";
+    let initial_tracking = if is_incognito_init {
+        false
+    } else {
+        db.get_setting("tracking_active")
+            .unwrap_or_else(|_| "true".to_string())
+            == "true"
+    };
+
+    if let Some(incognito) = app.try_state::<IncognitoState>() {
+        incognito
+            .0
+            .store(is_incognito_init, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some(tracking_active) = app.try_state::<Arc<std::sync::atomic::AtomicBool>>() {
+        tracking_active.store(initial_tracking, std::sync::atomic::Ordering::SeqCst);
+        if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+            let _ = tray_state.tracking_item.set_text(if initial_tracking {
+                "Pause Tracking"
+            } else {
+                "Resume Tracking"
+            });
+        }
+    }
+    update_tray_icon_by_state(app);
+
+    // Initialize Knowledge Vault directory & sync once unlocked
+    let db_vault_sync = db.clone();
+    std::thread::spawn(move || {
+        let vault_path = vault::resolve_vault_path(&db_vault_sync);
+        let _ = vault::ensure_vault_initialized(&vault_path);
+        let _ = vault::sync_projects_to_vault(&db_vault_sync, &vault_path);
+        let _ = vault::sync_recent_sessions_to_vault(&db_vault_sync, &vault_path);
+    });
+    drop(db);
+
+    if !vm.try_claim_on_unlock() {
+        return;
+    }
+
+    // 1. Run DB daily rollup on unlock
+    let vm_rollup = vm.clone();
+    std::thread::spawn(move || {
+        if let Ok(db) = vm_rollup.db() {
+            if db.run_daily_rollup().is_err() {
+                logging::log_category_err("rollup", "daily_rollup_failed");
+            }
+        }
+    });
+
+    // 2. Backfill: classify existing nodes into projects if projects table is empty
+    let vm_backfill = vm.clone();
+    tauri::async_runtime::spawn(async move {
+        let nodes = {
+            let Ok(db) = vm_backfill.db() else {
+                return;
+            };
+            let needs_backfill = if let Ok(conn) = db.conn.lock() {
+                let count: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                    .unwrap_or(0);
+                count == 0
+            } else {
+                false
+            };
+            if !needs_backfill {
+                return;
+            }
+            logging::log_event("Backfill", "starting_project_classification");
+            let nodes_vec = if let Ok(conn) = db.conn.lock() {
+                let Ok(mut stmt) = conn.prepare(
+                    "SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp FROM memory_nodes",
+                ) else {
+                    return;
+                };
+                let Ok(iter) = stmt.query_map([], |row| {
+                    Ok(crate::db::MemoryNode {
+                        id: Some(row.get(0)?),
+                        title: row.get(1)?,
+                        summary: row.get(2)?,
+                        node_type: row.get(3)?,
+                        importance_score: row.get(4)?,
+                        confidence: row.get(5)?,
+                        embedding_id: row.get(6)?,
+                        status: row.get(7)?,
+                        timestamp: row.get(8)?,
+                        activities: None,
+                        sub_events: None,
+                    })
+                }) else {
+                    return;
+                };
+                iter.filter_map(Result::ok).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            nodes_vec
+        };
+
+        for node in nodes {
+            let Ok(db) = vm_backfill.db() else {
+                break;
+            };
+            let classifier = memory_engine::project_classifier::ProjectClassifier::new(db);
+            let _ = classifier.classify_node(node).await;
+        }
+        logging::log_event("Backfill", "project_classification_complete");
+    });
+
+    // 3. Background idle state AI daily reflection builder
+    ai::start_idle_ai_summarizer(vm.clone());
+
+    // 4. Memory Engine Background Queue
+    crate::memory_engine::queue::MemoryQueue::new(vm.clone()).start();
+
+    // 5. Local AI embedding model health check (only in Local + Continuous mode)
+    let app_handle_health = app.clone();
+    let vm_health = vm.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(db_for_setup) = vm_health.db() else {
+            return;
+        };
+        if db_for_setup.get_ai_provider_mode() != AiProviderMode::Local {
+            return;
+        }
+        if db_for_setup.get_ai_processing_mode() != AiProcessingMode::Continuous {
+            return;
+        }
+        let provider = crate::inference::get_inference_provider(db_for_setup.clone());
+        let check_res = provider
+            .check_health(
+                crate::inference::ModelPurpose::Embedding,
+                crate::inference::InferenceOrigin::Background,
+            )
+            .await;
+        match check_res {
+            Ok(true) => {}
+            Ok(false) => {
+                let model = db_for_setup
+                    .get_setting_opt("ollama_embedding_model")
+                    .unwrap_or_else(|| "nomic-embed-text".to_string());
+                let _ = app_handle_health.emit(
+                    "embedding-model-missing",
+                    serde_json::json!({ "model": model }),
+                );
+            }
+            Err(_) => {
+                logging::log_category_err("Startup", "ollama_embedding_check_failed");
+            }
+        }
+    });
+
+    // 6. OS window focus tracker background loop
+    if let (Some(incog), Some(track), Some(act)) = (
+        app.try_state::<IncognitoState>(),
+        app.try_state::<Arc<std::sync::atomic::AtomicBool>>(),
+        app.try_state::<Arc<std::sync::Mutex<Option<ActivityLog>>>>(),
+    ) {
+        tracker::start_window_tracker(
+            vm.clone(),
+            incog.0.clone(),
+            track.inner().clone(),
+            act.inner().clone(),
+            app.clone(),
+        );
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1390,202 +1990,27 @@ pub fn run() {
             install_native_host_manifest();
 
             let db_path = get_db_path();
-            let db_state = loop {
-                let err = match DbState::init_or_migrate(&db_path, &db::OsKeyStore::new()) {
-                    Ok(db) => break db,
-                    Err(e) => {
-                        logging::log_category_err("vault", "init_or_unlock_failed");
-                        e
-                    }
-                };
+            let vm = Arc::new(VaultManager::new(db_path, Arc::new(db::OsKeyStore::new())));
+            let status = vm.startup();
 
-                let action = show_vault_locked_dialog(&db_path, &err);
-                match action {
-                    VaultLockAction::Retry => {
-                        logging::log_event("vault", "retrying_unlock");
-                        continue;
-                    }
-                    VaultLockAction::OpenFolder => {
-                        if let Some(parent) = db_path.parent() {
-                            #[cfg(target_os = "linux")]
-                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-                            #[cfg(target_os = "windows")]
-                            let _ = std::process::Command::new("explorer").arg(parent).spawn();
-                            #[cfg(target_os = "macos")]
-                            let _ = std::process::Command::new("open").arg(parent).spawn();
-                        }
-                        continue;
-                    }
-                    VaultLockAction::ArchiveAndStartFresh => {
-                        if confirm_archive_and_start_fresh(&db_path) {
-                            logging::log_event("vault", "archiving_and_creating_fresh_vault");
-                            match DbState::archive_and_start_fresh(&db_path, &db::OsKeyStore::new()) {
-                                Ok(fresh_db) => {
-                                    logging::log_event("vault", "fresh_vault_initialized");
-                                    break fresh_db;
-                                }
-                                Err(_) => {
-                                    logging::log_category_err("vault", "archive_fresh_failed");
-                                    continue;
-                                }
-                            }
-                        } else {
-                            logging::log_event("vault", "fresh_vault_cancelled");
-                            continue;
-                        }
-                    }
-                    VaultLockAction::Exit => {
-                        logging::log_event("vault", "exiting_vault_untouched");
-                        app.handle().exit(0);
-                        return Ok(());
-                    }
-                }
-            };
-            let db_arc = Arc::new(db_state);
+            // Manage all core states unconditionally so commands never panic when locked/uninitialized
+            let incognito_state = IncognitoState(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let active_activity: Arc<std::sync::Mutex<Option<ActivityLog>>> =
+                Arc::new(std::sync::Mutex::new(None));
 
-            // Run DB daily rollup on startup
-            let db_rollup_clone = db_arc.clone();
-            std::thread::spawn(move || {
-                if db_rollup_clone.run_daily_rollup().is_err() {
-                    logging::log_category_err("rollup", "daily_rollup_failed");
-                }
-            });
-
-            // Temp Backfill: Reclassify all existing nodes to populate projects (only if projects table is empty)
-            let db_backfill = db_arc.clone();
-            tauri::async_runtime::spawn(async move {
-                let needs_backfill = {
-                    if let Ok(conn) = db_backfill.conn.lock() {
-                        let count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0)).unwrap_or(0);
-                        count == 0
-                    } else {
-                        false
-                    }
-                };
-                if !needs_backfill {
-                    return;
-                }
-
-                logging::log_event("Backfill", "starting_project_classification");
-                let classifier = memory_engine::project_classifier::ProjectClassifier::new(db_backfill.clone());
-
-                // Scope the database lock strictly to avoid Send errors across the await boundary
-                let nodes = {
-                    if let Ok(conn) = db_backfill.conn.lock() {
-                        let mut stmt = conn.prepare("SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp FROM memory_nodes").unwrap();
-                        let iter = stmt.query_map([], |row| {
-                            Ok(crate::db::MemoryNode {
-                                id: Some(row.get(0)?),
-                                title: row.get(1)?,
-                                summary: row.get(2)?,
-                                node_type: row.get(3)?,
-                                importance_score: row.get(4)?,
-                                confidence: row.get(5)?,
-                                embedding_id: row.get(6)?,
-                                status: row.get(7)?,
-                                timestamp: row.get(8)?,
-                                activities: None,
-                                sub_events: None,
-                            })
-                        }).unwrap();
-                        iter.filter_map(Result::ok).collect::<Vec<_>>()
-                    } else {
-                        Vec::new()
-                    }
-                }; // conn and stmt are completely dropped here
-
-                for node in nodes {
-                    let _ = classifier.classify_node(node).await;
-                }
-                logging::log_event("Backfill", "project_classification_complete");
-            });
-
-            // Load initial configuration safely keeping radio logic intact
-            let is_incognito_init = db_arc
-                .get_setting("incognito")
-                .unwrap_or_else(|_| "false".to_string())
-                == "true";
-
-            let initial_tracking = if is_incognito_init {
-                false // If incognito is active, tracking cannot be active on launch
-            } else {
-                db_arc
-                    .get_setting("tracking_active")
-                    .unwrap_or_else(|_| "true".to_string())
-                    == "true"
-            };
-
-            let incognito_state = IncognitoState(Arc::new(std::sync::atomic::AtomicBool::new(is_incognito_init)));
-            let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(initial_tracking));
-            let active_activity = Arc::new(std::sync::Mutex::new(None));
-
-            // Spawn background idle state AI daily reflection builder
-            ai::start_idle_ai_summarizer(db_arc.clone());
-
-            // Spawn Memory Engine Background Queue
-            crate::memory_engine::queue::MemoryQueue::new(db_arc.clone()).start();
-
-            // Initialize Knowledge Vault directory if needed
-            let vault_path = vault::resolve_vault_path(&db_arc);
-            let _ = vault::ensure_vault_initialized(&vault_path);
-            let _ = vault::sync_projects_to_vault(&db_arc, &vault_path);
-            let _ = vault::sync_recent_sessions_to_vault(&db_arc, &vault_path);
-
-            app.manage(db_arc.clone());
-            app.manage(incognito_state.clone());
-            app.manage(tracking_active.clone());
-            app.manage(active_activity.clone());
-
-            let db_arc_setup = db_arc.clone();
-            let incognito_state_tracker = incognito_state.clone();
+            app.manage(vm.clone());
+            app.manage(incognito_state);
+            app.manage(tracking_active);
+            app.manage(active_activity);
 
             // Setup system tray menu and states
             let tray_menu_state = setup_system_tray(app)?;
             app.manage(tray_menu_state);
 
-            let app_handle = app.handle().clone();
-            let db_for_setup = db_arc_setup.clone();
-            tauri::async_runtime::spawn(async move {
-                if db_for_setup.get_ai_provider_mode() != AiProviderMode::Local {
-                    return;
-                }
-                if db_for_setup.get_ai_processing_mode() != AiProcessingMode::Continuous {
-                    // In On-Demand mode (default), startup is 100% silent and dormant.
-                    // Do not probe Ollama or emit missing model warnings on boot.
-                    return;
-                }
-                let provider = crate::inference::get_inference_provider(db_for_setup.clone());
-                match provider
-                    .check_health(
-                        crate::inference::ModelPurpose::Embedding,
-                        crate::inference::InferenceOrigin::Background,
-                    )
-                    .await
-                {
-                    Ok(true) => {},
-                    Ok(false) => {
-                        let model = db_for_setup
-                            .get_setting_opt("ollama_embedding_model")
-                            .unwrap_or_else(|| "nomic-embed-text".to_string());
-                        let _ = app_handle.emit("embedding-model-missing", serde_json::json!({
-                            "model": model
-                        }));
-                    },
-                    Err(_) => {
-                        logging::log_category_err("Startup", "ollama_embedding_check_failed");
-                    }
-                }
-            });
-
-            let app_handle = app.handle().clone();
-            // Spawn OS window focus tracker background loop
-            tracker::start_window_tracker(
-                db_arc.clone(),
-                incognito_state_tracker.0.clone(),
-                tracking_active.clone(),
-                active_activity.clone(),
-                app_handle,
-            );
+            if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
+                on_vault_unlocked(app.handle(), &vm);
+            }
 
             #[cfg(target_os = "windows")]
             let _ = fix_autostart_registry_path();
@@ -1610,16 +2035,19 @@ pub fn run() {
 
                 let app = window.app_handle();
                 let current_env = env::AppEnvironment::detect(Some(app));
-                let db = app.state::<Arc<DbState>>();
-                let has_shown = db.get_setting("has_shown_close_notification").unwrap_or_default() == "true";
-                if !has_shown {
-                    let _ = db.set_setting("has_shown_close_notification", "true");
-                    let title = current_env.app_display_name();
-                    #[cfg(target_os = "linux")]
-                    {
-                        let _ = std::process::Command::new("notify-send")
-                            .args([title, &format!("{title} is still running in the background. You can quit from the system tray icon.")])
-                            .status();
+                if let Some(vm) = app.try_state::<Arc<VaultManager>>() {
+                    if let Ok(db) = vm.db() {
+                        let has_shown = db.get_setting("has_shown_close_notification").unwrap_or_default() == "true";
+                        if !has_shown {
+                            let _ = db.set_setting("has_shown_close_notification", "true");
+                            let _title = current_env.app_display_name();
+                            #[cfg(target_os = "linux")]
+                            {
+                                let _ = std::process::Command::new("notify-send")
+                                    .args([_title, &format!("{_title} is still running in the background. You can quit from the system tray icon.")])
+                                    .status();
+                            }
+                        }
                     }
                 }
             }
@@ -1627,6 +2055,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             log_debug,
+            get_vault_status,
+            unlock_vault,
+            verify_passphrase,
+            set_or_rekey_passphrase,
+            init_new_vault,
+            start_fresh_archive,
+            export_vault_meta,
+            confirm_cleanup_old_key_artifacts,
             hide_overlay,
             get_activities,
             search_activities,
@@ -1811,6 +2247,434 @@ mod tests {
             .is_err()
         );
 
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_stage4_all_db_commands_across_unlocked_locked_busy() {
+        use std::sync::atomic::AtomicBool;
+        use vault_manager::{BusyReason, VaultSession};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage4_cmds_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let vault_dir = temp_dir.join("knowledge_vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+
+        let cfg = crate::vault_meta::VaultConfig::default();
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        let status = vm.init_new_vault("stage4-pass-123", &cfg).unwrap();
+        assert_eq!(status.state, vault_manager::VaultSessionKind::Unlocked);
+
+        // Spin up tiny local HTTP server for local Ollama-backed commands
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = socket.read(&mut buf).await;
+                    let body = r#"{"response":"Concise mock summary.","models":[{"name":"nomic-embed-text:latest"}]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let incog = AtomicBool::new(false);
+        let track = AtomicBool::new(true);
+
+        // 1. Unlocked: all DB-backed commands work
+        vault::set_vault_directory_cmd_impl(&vm, vault_dir.to_str().unwrap()).unwrap();
+        set_db_setting_impl(&vm, "ai_provider", "local").unwrap();
+        set_db_setting_impl(&vm, "ollama_url", &format!("http://127.0.0.1:{}", addr.port())).unwrap();
+        assert_eq!(get_db_setting_impl(&vm, "ai_provider").unwrap(), "local");
+
+        let jid = add_journal_impl(&vm, "Stage 4 reflection", None, None).unwrap();
+        assert!(jid > 0);
+        assert_eq!(get_journals_impl(&vm, 10).unwrap().len(), 1);
+        assert!(get_unattached_journal_notes_impl(&vm).unwrap().len() >= 1);
+
+        assert!(get_activities_impl(&vm, 10).is_ok());
+        assert!(search_activities_impl(&vm, "test", 10).is_ok());
+        assert!(get_daily_activities_impl(&vm, "2026-12-16").is_ok());
+        assert!(delete_activity_log_impl(&vm, 999_999).is_ok());
+        assert!(delete_sub_session_event_impl(&vm, 999_999).is_ok());
+        assert!(delete_distraction_event_impl(&vm, 999_999).is_ok());
+
+        let inc_new = toggle_incognito_db_impl(&vm, &incog, &track).unwrap();
+        assert!(inc_new);
+        let trk_new = toggle_tracking_db_impl(&vm, &incog, &track).unwrap();
+        assert!(trk_new);
+
+        assert!(get_memory_nodes_for_day_impl(&vm, "2026-12-16").is_ok());
+        assert!(search_memory_nodes_cmd_impl(&vm, "Rust", 10).await.is_ok());
+        assert!(update_memory_node_summary_impl(&vm, 999_999, "s").is_ok());
+        assert!(delete_memory_node_impl(&vm, 999_999).is_ok());
+
+        assert!(get_sub_session_events_for_day_impl(&vm, "2026-12-16").is_ok());
+        assert!(get_distraction_events_for_day_impl(&vm, "2026-12-16").is_ok());
+        add_distraction_rule_impl(&vm, "regex", "example.com").unwrap();
+        let rules = get_distraction_rules_list_impl(&vm).unwrap();
+        assert!(!rules.is_empty());
+        delete_distraction_rule_impl(&vm, rules[0].id).unwrap();
+
+        assert!(validate_open_system_path_for_vault(&vm, vault_dir.to_str().unwrap()).is_ok());
+
+        add_excluded_domain_impl(&vm, "secret.example", true, false).unwrap();
+        assert_eq!(get_excluded_domains_impl(&vm).unwrap().len(), 1);
+        assert!(!get_excluded_entries_impl(&vm).unwrap().is_empty());
+        assert!(preview_domain_purge_impl(&vm, "secret.example", true).is_ok());
+        remove_excluded_domain_impl(&vm, "secret.example").unwrap();
+
+        assert!(get_weekly_summary_impl(&vm, "2026-12-01", "2026-12-16").is_ok());
+        assert!(get_monthly_summary_impl(&vm, "2026-12-01", "2026-12-31").is_ok());
+        assert!(get_hourly_heatmap_impl(&vm, "2026-12-01", "2026-12-16").is_ok());
+        assert!(get_mirror_insights_impl(&vm, Some(7)).is_ok());
+
+        assert!(add_chat_message_impl(&vm, "2026-12-16", "user", "hi").unwrap() > 0);
+        assert_eq!(get_chat_history_impl(&vm, "2026-12-16").unwrap().len(), 1);
+        clear_chat_history_impl(&vm, "2026-12-16").unwrap();
+
+        assert!(get_recent_preview_payload_impl(&vm).is_ok());
+        assert!(retry_failed_memory_nodes_impl(&vm).is_ok());
+        assert!(ai::generate_chat_suggestions_impl(&vm).await.is_ok());
+        assert!(sync_day_memories_impl(&vm).await.is_ok());
+        {
+            let db_seed = vm.db().unwrap();
+            let conn = db_seed.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO projects (name, description, created_at) VALUES ('lifemirror-desktop', 'test', '2026-12-16T10:00:00Z');",
+                [],
+            )
+            .unwrap();
+            let pid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO memory_nodes (title, summary, node_type, importance_score, confidence, status, timestamp) VALUES ('Session', 'Worked on Stage 4', 'session', 0.9, 0.9, 'summarized', '2026-12-16T10:00:00Z');",
+                [],
+            )
+            .unwrap();
+            let nid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO node_projects (node_id, project_id) VALUES (?1, ?2);",
+                rusqlite::params![nid, pid],
+            )
+            .unwrap();
+        }
+        assert!(generate_resume_context_impl(&vm, None).await.is_ok());
+
+        // Vault commands
+        assert!(vault::get_vault_directory_impl(&vm).is_ok());
+        assert!(vault::sync_vault_all_impl(&vm).await.is_ok());
+        assert!(vault::list_vault_files_impl(&vm).await.is_ok());
+        vault::write_vault_file_impl(&vm, "topics/test.md", "# Test").unwrap();
+        assert_eq!(vault::read_vault_file_impl(&vm, "topics/test.md").unwrap(), "# Test");
+        let saved = vault::save_session_to_vault_impl(&vm, "s1.md", "# S1", "S1").unwrap();
+        assert!(!saved.is_empty());
+        assert!(vault::enrich_session_note_impl(&vm, "S1", "details").await.is_ok());
+        assert!(vault::compile_period_note_cmd_impl(&vm, "day", "2026-12-16", Some(true)).await.is_ok());
+        vault::delete_vault_file_impl(&vm, "topics/test.md").unwrap();
+        assert!(vault::clear_and_archive_vault_impl(&vm).is_ok());
+
+        // Cloud/clear commands pass vm.db() gate when Unlocked
+        let cloud_res = run_cloud_ai_completion_impl(&vm, "hi").await;
+        assert!(!matches!(
+            cloud_res.as_ref().map_err(|e| e.as_str()),
+            Err("VAULT_LOCKED") | Err("VAULT_BUSY")
+        ));
+        clear_cloud_ai_key_impl(&vm).unwrap();
+
+        // 2. Locked & Busy: EVERY DB-backed command returns exact VAULT_LOCKED / VAULT_BUSY
+        let states = [
+            (
+                VaultSession::Locked {
+                    reason: db::VaultLockReason::PassphraseRequired,
+                    has_pending_meta: false,
+                },
+                "VAULT_LOCKED",
+            ),
+            (VaultSession::Busy(BusyReason::Rekeying), "VAULT_BUSY"),
+        ];
+
+        for (session_state, expected_err) in states {
+            vm.set_session_for_test(session_state);
+
+            assert_eq!(get_activities_impl(&vm, 10).unwrap_err(), expected_err);
+            assert_eq!(search_activities_impl(&vm, "q", 10).unwrap_err(), expected_err);
+            assert_eq!(get_journals_impl(&vm, 10).unwrap_err(), expected_err);
+            assert_eq!(delete_activity_log_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(delete_sub_session_event_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(delete_distraction_event_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(add_journal_impl(&vm, "n", None, None).unwrap_err(), expected_err);
+            assert_eq!(toggle_incognito_db_impl(&vm, &incog, &track).unwrap_err(), expected_err);
+            assert_eq!(get_db_setting_impl(&vm, "k").unwrap_err(), expected_err);
+            assert_eq!(set_db_setting_impl(&vm, "k", "v").unwrap_err(), expected_err);
+            assert_eq!(toggle_tracking_db_impl(&vm, &incog, &track).unwrap_err(), expected_err);
+            assert_eq!(get_daily_activities_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(update_memory_node_summary_impl(&vm, 1, "s").unwrap_err(), expected_err);
+            assert_eq!(delete_memory_node_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(get_memory_nodes_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(search_memory_nodes_cmd_impl(&vm, "q", 5).await.unwrap_err(), expected_err);
+            assert_eq!(get_sub_session_events_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(get_distraction_events_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(get_distraction_rules_list_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(add_distraction_rule_impl(&vm, "regex", "x").unwrap_err(), expected_err);
+            assert_eq!(delete_distraction_rule_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(validate_open_system_path_for_vault(&vm, vault_dir.to_str().unwrap()).unwrap_err(), expected_err);
+            assert_eq!(get_excluded_domains_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(get_excluded_entries_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(preview_domain_purge_impl(&vm, "a.com", true).unwrap_err(), expected_err);
+            assert_eq!(add_excluded_domain_impl(&vm, "a.com", true, false).unwrap_err(), expected_err);
+            assert_eq!(remove_excluded_domain_impl(&vm, "a.com").unwrap_err(), expected_err);
+            assert_eq!(get_unattached_journal_notes_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(get_weekly_summary_impl(&vm, "2026-12-01", "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(get_monthly_summary_impl(&vm, "2026-12-01", "2026-12-31").unwrap_err(), expected_err);
+            assert_eq!(get_hourly_heatmap_impl(&vm, "2026-12-01", "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(get_mirror_insights_impl(&vm, None).unwrap_err(), expected_err);
+            assert_eq!(get_chat_history_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(add_chat_message_impl(&vm, "2026-12-16", "user", "hi").unwrap_err(), expected_err);
+            assert_eq!(clear_chat_history_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(generate_resume_context_impl(&vm, None).await.unwrap_err(), expected_err);
+            assert_eq!(sync_day_memories_impl(&vm).await.unwrap_err(), expected_err);
+            assert_eq!(get_recent_preview_payload_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(clear_cloud_ai_key_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(retry_failed_memory_nodes_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(run_cloud_ai_completion_impl(&vm, "hi").await.unwrap_err(), expected_err);
+            assert_eq!(ai::generate_chat_suggestions_impl(&vm).await.unwrap_err(), expected_err);
+            assert_eq!(vault::get_vault_directory_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(vault::set_vault_directory_cmd_impl(&vm, vault_dir.to_str().unwrap()).unwrap_err(), expected_err);
+            assert_eq!(vault::sync_vault_all_impl(&vm).await.unwrap_err(), expected_err);
+            assert_eq!(vault::list_vault_files_impl(&vm).await.unwrap_err(), expected_err);
+            assert_eq!(vault::read_vault_file_impl(&vm, "index.md").unwrap_err(), expected_err);
+            assert_eq!(vault::write_vault_file_impl(&vm, "topics/t.md", "x").unwrap_err(), expected_err);
+            assert_eq!(vault::save_session_to_vault_impl(&vm, "s.md", "x", "t").unwrap_err(), expected_err);
+            assert_eq!(vault::enrich_session_note_impl(&vm, "t", "x").await.unwrap_err(), expected_err);
+            assert_eq!(vault::compile_period_note_cmd_impl(&vm, "day", "2026-12-16", Some(true)).await.unwrap_err(), expected_err);
+            assert_eq!(vault::delete_vault_file_impl(&vm, "topics/t.md").unwrap_err(), expected_err);
+            assert_eq!(vault::clear_and_archive_vault_impl(&vm).unwrap_err(), expected_err);
+        }
+
+        srv.abort();
+        drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_stage4_vault_manager_mid_rekey_busy_and_on_unlock_guard() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage4_rekey_busy_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let cfg = crate::vault_meta::VaultConfig::default();
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store));
+        vm.init_new_vault("initial-pass-1", &cfg).unwrap();
+        set_db_setting_impl(&vm, "stage4_rekey_marker", "alive").unwrap();
+
+        // on_unlock guard fires exactly once
+        assert!(vm.try_claim_on_unlock());
+        assert!(!vm.try_claim_on_unlock());
+
+        // Hold shared VaultLock so rekey enters Busy(Rekeying) and retries ~500ms before returning VaultBusy
+        let shared = crate::db::VaultLock::try_shared(&temp_dir).unwrap();
+        let vm_bg = vm.clone();
+        let handle = std::thread::spawn(move || vm_bg.rekey_with_passphrase("new-pass-2"));
+
+        // Poll briefly until VaultManager transitions into Busy(Rekeying)
+        let mut saw_busy = false;
+        for _ in 0..40 {
+            if vm.is_busy() {
+                assert_eq!(get_activities_impl(&vm, 10).unwrap_err(), "VAULT_BUSY");
+                saw_busy = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(saw_busy, "Expected VaultManager to enter Busy(Rekeying) mid-rekey");
+
+        let fail_res = handle.join().unwrap();
+        assert!(matches!(fail_res, Err(db::VaultError::VaultBusy)));
+
+        // After rekey failure, VaultManager automatically reopened old DB and returned to Unlocked
+        assert!(vm.is_unlocked());
+        assert_eq!(get_db_setting_impl(&vm, "stage4_rekey_marker").unwrap(), "alive");
+
+        // Release shared lock -> rekey succeeds and returns to Unlocked with new key
+        drop(shared);
+        let new_meta = vm.rekey_with_passphrase("new-pass-2").unwrap();
+        assert!(!new_meta.rekey_in_progress);
+        assert!(vm.is_unlocked());
+        assert_eq!(get_db_setting_impl(&vm, "stage4_rekey_marker").unwrap(), "alive");
+
+        drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_stage6_verify_passphrase_and_keyring_relaunch() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage6_verify_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = Arc::new(crate::db::MockKeyStore::new());
+
+        // 1. Initialize legacy DB, simulate startup unlock & rekey
+        {
+            let _legacy = db::DbState::init_or_migrate(&db_path, store.as_ref()).unwrap();
+        }
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        assert_eq!(vm.startup().state, vault_manager::VaultSessionKind::Unlocked);
+        let rekeyed = set_or_rekey_passphrase_impl(
+            vm.clone(),
+            zeroize::Zeroizing::new("stage6-strong-pass-1".to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(!rekeyed.rekey_confirmed);
+        drop(vm);
+
+        // 2. Simulated keyring relaunch leaves rekey_confirmed == false
+        let vm_relaunch = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        let relaunched = vm_relaunch.startup();
+        assert_eq!(relaunched.state, vault_manager::VaultSessionKind::Unlocked);
+        assert!(!relaunched.rekey_confirmed);
+
+        // Cleanup is blocked before verify_passphrase
+        assert!(confirm_cleanup_old_key_artifacts_impl(&vm_relaunch).is_err());
+
+        // 3. Wrong passphrase leaves rekey_confirmed == false
+        assert!(
+            !verify_passphrase_impl(
+                vm_relaunch.clone(),
+                zeroize::Zeroizing::new("wrong-passphrase".to_string()),
+            )
+            .await
+            .unwrap()
+        );
+        assert!(!get_vault_status_impl(&vm_relaunch).rekey_confirmed);
+
+        // 4. Correct passphrase flips rekey_confirmed == true
+        assert!(
+            verify_passphrase_impl(
+                vm_relaunch.clone(),
+                zeroize::Zeroizing::new("stage6-strong-pass-1".to_string()),
+            )
+            .await
+            .unwrap()
+        );
+        assert!(get_vault_status_impl(&vm_relaunch).rekey_confirmed);
+
+        // 5. Cleanup now deletes .vault_key + prerekey backup while preserving manual archives
+        std::fs::write(temp_dir.join(".vault_key.archive.test"), "keep").unwrap();
+        std::fs::write(temp_dir.join("lifemirror-desktop.locked.bak"), "keep2").unwrap();
+        let report = confirm_cleanup_old_key_artifacts_impl(&vm_relaunch).unwrap();
+        assert!(!temp_dir.join(".vault_key").exists());
+        assert!(temp_dir.join(".vault_key.archive.test").exists());
+        assert!(temp_dir.join("lifemirror-desktop.locked.bak").exists());
+        assert!(!report.deleted.is_empty());
+        assert_eq!(report.remaining_manual.len(), 2);
+
+        drop(vm_relaunch);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_stage6_start_fresh_archive_confirmation_and_preserves_files() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_stage6_fresh_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let cfg = crate::vault_meta::VaultConfig {
+            require_password_on_launch: true,
+            ..Default::default()
+        };
+        cfg.save_atomic(&vault_meta::VaultConfig::config_path(&temp_dir))
+            .unwrap();
+
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        init_new_vault_impl(
+            vm.clone(),
+            zeroize::Zeroizing::new("initial-secret-123".to_string()),
+        )
+        .await
+        .unwrap();
+        set_db_setting_impl(&vm, "marker", "old-vault-data").unwrap();
+        drop(vm);
+
+        // Restart Locked
+        let vm_locked = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        assert_eq!(vm_locked.startup().state, vault_manager::VaultSessionKind::Locked);
+
+        // Wrong / empty confirmations must fail cleanly without altering DB
+        assert!(start_fresh_archive_impl(
+            vm_locked.clone(),
+            "".to_string(),
+            zeroize::Zeroizing::new("new-secret-456".to_string()),
+        )
+        .await
+        .is_err());
+        assert!(start_fresh_archive_impl(
+            vm_locked.clone(),
+            "start fresh".to_string(),
+            zeroize::Zeroizing::new("new-secret-456".to_string()),
+        )
+        .await
+        .is_err());
+        assert_eq!(vm_locked.status().state, vault_manager::VaultSessionKind::Locked);
+
+        // Exact "START FRESH" archives old DB/meta and opens fresh vault unlocked
+        let fresh_status = start_fresh_archive_impl(
+            vm_locked.clone(),
+            "START FRESH".to_string(),
+            zeroize::Zeroizing::new("new-secret-456".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fresh_status.state, vault_manager::VaultSessionKind::Unlocked);
+        assert_eq!(get_db_setting_impl(&vm_locked, "marker").unwrap(), "false");
+
+        // Export meta returns valid JSON without keys/passphrase
+        let exported = export_vault_meta_impl(&vm_locked).unwrap();
+        assert!(exported.json.contains("\"argon2id\""));
+        assert!(!exported.json.contains("new-secret-456"));
+        assert!(!fresh_status.manual_archive_files.is_empty());
+
+        // Unlock check after restart requires new passphrase
+        drop(vm_locked);
+        let vm_next = Arc::new(VaultManager::new(db_path.clone(), store));
+        assert_eq!(vm_next.startup().state, vault_manager::VaultSessionKind::Locked);
+        assert!(unlock_vault_impl(
+            vm_next.clone(),
+            zeroize::Zeroizing::new("initial-secret-123".to_string()),
+        )
+        .await
+        .is_err());
+        let unlocked = unlock_vault_impl(
+            vm_next.clone(),
+            zeroize::Zeroizing::new("new-secret-456".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unlocked.state, vault_manager::VaultSessionKind::Unlocked);
+
+        drop(vm_next);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

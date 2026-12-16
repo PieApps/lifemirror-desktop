@@ -20,6 +20,8 @@ import TimelineSidebar from "./components/TimelineSidebar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { calculateNonOverlappingDuration } from "./utils/formatDuration";
 import { logger } from "./utils/logger";
+import { VaultUnlockModal } from "./components/VaultUnlockModal";
+import type { VaultStatus } from "./types/vault";
 
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const JournalModal = lazy(() => import("./components/JournalModal").then((m) => ({ default: m.JournalModal })));
@@ -146,7 +148,12 @@ function createTimelineNodeFromSearchResult(
   };
 }
 
-function App() {
+interface UnlockedDashboardProps {
+  vaultStatus: VaultStatus;
+  onVaultStatusChange: (next: VaultStatus) => void;
+}
+
+function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboardProps) {
   const settings = useSettings();
   const focus = useFocus();
 
@@ -188,8 +195,12 @@ function App() {
   const isZenModeRef = useRef(isZenMode);
   isZenModeRef.current = isZenMode;
 
+  const isVaultInteractiveRef = useRef(vaultStatus.state === "unlocked");
+  isVaultInteractiveRef.current = vaultStatus.state === "unlocked";
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isVaultInteractiveRef.current) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
         const target = e.target as HTMLElement;
         if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
@@ -221,6 +232,7 @@ function App() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isVaultInteractiveRef.current) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setIsSpotlightOpen((prev) => !prev);
@@ -518,6 +530,12 @@ function App() {
 
   return (
     <div className="min-h-screen sm:h-screen sm:overflow-hidden bg-[var(--bg-color)] text-[var(--text-color)] flex flex-col transition-colors duration-300">
+      {vaultStatus.state === "busy" && (
+        <div className="bg-violet-500/15 border-b border-violet-500/30 text-violet-300 px-4 py-2 text-xs font-medium text-center flex items-center justify-center gap-2 shrink-0">
+          <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+          <span>Rekeying encrypted vault... background updates paused briefly.</span>
+        </div>
+      )}
       {!isZenMode && (
         <Header
           theme={settings.theme}
@@ -528,7 +546,11 @@ function App() {
           activeAppName={data.activeActivity?.app_name}
           showSettings={settings.showSettings}
           setShowSettings={settings.setShowSettings}
-          onOpenSpotlight={() => setIsSpotlightOpen(true)}
+          onOpenSpotlight={() => {
+            if (vaultStatus.state === "unlocked") {
+              setIsSpotlightOpen(true);
+            }
+          }}
         />
       )}
 
@@ -696,6 +718,8 @@ function App() {
                     cloudDisclosureAccepted={settings.cloudDisclosureAccepted}
                     onSaveCloudConfig={settings.saveCloudConfig}
                     onRevokeCloudAccess={settings.revokeCloudAccess}
+                    vaultStatus={vaultStatus}
+                    onVaultStatusChange={onVaultStatusChange}
                   />
                   </Suspense>
                 </ErrorBoundary>
@@ -928,6 +952,89 @@ function App() {
 
       <FirstLogCelebration activityCount={data.activities.length} />
     </div>
+  );
+}
+
+function App() {
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const saved = localStorage.getItem("theme");
+      const resolved =
+        saved === "dark" || saved === "light"
+          ? saved
+          : media.matches
+          ? "dark"
+          : "light";
+      document.documentElement.setAttribute("data-theme", resolved);
+      document.documentElement.classList.toggle("dark", resolved === "dark");
+    };
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+    window.addEventListener("storage", applyTheme);
+    return () => {
+      media.removeEventListener("change", applyTheme);
+      window.removeEventListener("storage", applyTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    invoke<VaultStatus>("get_vault_status")
+      .then((status) => {
+        if (mounted) setVaultStatus(status);
+      })
+      .catch(() => {
+        if (mounted) {
+          setVaultStatus({
+            state: "fatal_error",
+            lock_reason: null,
+            has_pending_meta: false,
+            is_legacy: false,
+            rekey_confirmed: false,
+            recovery_notice: null,
+            error: "Unable to query local vault status.",
+            has_legacy_key_files: false,
+            cleanable_artifacts: [],
+            manual_archive_files: [],
+          });
+        }
+      });
+
+    const unlisten = listen<VaultStatus>("vault-status-changed", (event) => {
+      setVaultStatus(event.payload);
+    });
+
+    return () => {
+      mounted = false;
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  if (!vaultStatus) {
+    return (
+      <div className="min-h-screen w-screen bg-[var(--bg-color)] text-[var(--text-color)] flex items-center justify-center">
+        <div className="w-6 h-6 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (vaultStatus.state !== "unlocked" && vaultStatus.state !== "busy") {
+    return (
+      <VaultUnlockModal
+        status={vaultStatus}
+        onUnlocked={(next) => setVaultStatus(next)}
+      />
+    );
+  }
+
+  return (
+    <UnlockedDashboard
+      vaultStatus={vaultStatus}
+      onVaultStatusChange={setVaultStatus}
+    />
   );
 }
 

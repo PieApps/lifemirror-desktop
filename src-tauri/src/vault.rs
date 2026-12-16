@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use chrono::Datelike;
 use crate::db::DbState;
+use crate::vault_manager::VaultManager;
 
 pub const DEFAULT_VAULT_SETTING_KEY: &str = "vault_directory";
 
@@ -541,21 +542,30 @@ pub fn set_vault_directory_impl(db: &DbState, path: &str) -> Result<String, Stri
     Ok(p.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub fn get_vault_directory(db: State<'_, Arc<DbState>>) -> Result<String, String> {
+pub fn get_vault_directory_impl(vm: &VaultManager) -> Result<String, String> {
+    let db = vm.db()?;
     let p = resolve_vault_path(&db);
     let _ = ensure_vault_initialized(&p);
     Ok(p.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-pub fn set_vault_directory(db: State<'_, Arc<DbState>>, path: String) -> Result<String, String> {
-    set_vault_directory_impl(&db, &path)
+pub fn get_vault_directory(vm: State<'_, Arc<VaultManager>>) -> Result<String, String> {
+    get_vault_directory_impl(vm.inner())
+}
+
+pub fn set_vault_directory_cmd_impl(vm: &VaultManager, path: &str) -> Result<String, String> {
+    let db = vm.db()?;
+    set_vault_directory_impl(&db, path)
 }
 
 #[tauri::command]
-pub async fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String> {
-    let db_arc = db.inner().clone();
+pub fn set_vault_directory(vm: State<'_, Arc<VaultManager>>, path: String) -> Result<String, String> {
+    set_vault_directory_cmd_impl(vm.inner(), &path)
+}
+
+pub async fn sync_vault_all_impl(vm: &VaultManager) -> Result<usize, String> {
+    let db_arc = vm.db()?;
     tauri::async_runtime::spawn_blocking(move || {
         let vault_path = resolve_vault_path(&db_arc);
         ensure_vault_initialized(&vault_path)?;
@@ -568,8 +578,12 @@ pub async fn sync_vault_all(db: State<'_, Arc<DbState>>) -> Result<usize, String
 }
 
 #[tauri::command]
-pub async fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStructure, String> {
-    let db_arc = db.inner().clone();
+pub async fn sync_vault_all(vm: State<'_, Arc<VaultManager>>) -> Result<usize, String> {
+    sync_vault_all_impl(vm.inner()).await
+}
+
+pub async fn list_vault_files_impl(vm: &VaultManager) -> Result<VaultStructure, String> {
+    let db_arc = vm.db()?;
     tauri::async_runtime::spawn_blocking(move || {
         let vault_path = resolve_vault_path(&db_arc);
         ensure_vault_initialized(&vault_path)?;
@@ -648,9 +662,14 @@ pub async fn list_vault_files(db: State<'_, Arc<DbState>>) -> Result<VaultStruct
 }
 
 #[tauri::command]
-pub fn read_vault_file(db: State<'_, Arc<DbState>>, relative_path: String) -> Result<String, String> {
+pub async fn list_vault_files(vm: State<'_, Arc<VaultManager>>) -> Result<VaultStructure, String> {
+    list_vault_files_impl(vm.inner()).await
+}
+
+pub fn read_vault_file_impl(vm: &VaultManager, relative_path: &str) -> Result<String, String> {
+    let db = vm.db()?;
     let vault_path = resolve_vault_path(&db);
-    let full_path = resolve_safe_vault_path(&vault_path, &relative_path)?;
+    let full_path = resolve_safe_vault_path(&vault_path, relative_path)?;
 
     if !full_path.exists() {
         return Err(format!("File does not exist: {relative_path}"));
@@ -660,15 +679,29 @@ pub fn read_vault_file(db: State<'_, Arc<DbState>>, relative_path: String) -> Re
 }
 
 #[tauri::command]
+pub fn read_vault_file(vm: State<'_, Arc<VaultManager>>, relative_path: String) -> Result<String, String> {
+    read_vault_file_impl(vm.inner(), &relative_path)
+}
+
+pub fn write_vault_file_impl(
+    vm: &VaultManager,
+    relative_path: &str,
+    content: &str,
+) -> Result<(), String> {
+    let db = vm.db()?;
+    let vault_path = resolve_vault_path(&db);
+    let full_path = ensure_safe_vault_target(&vault_path, relative_path, true)?;
+
+    std::fs::write(&full_path, content).map_err(|e| format!("Failed to write file: {e}"))
+}
+
+#[tauri::command]
 pub fn write_vault_file(
-    db: State<'_, Arc<DbState>>,
+    vm: State<'_, Arc<VaultManager>>,
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
-    let vault_path = resolve_vault_path(&db);
-    let full_path = ensure_safe_vault_target(&vault_path, &relative_path, true)?;
-
-    std::fs::write(&full_path, content).map_err(|e| format!("Failed to write file: {e}"))
+    write_vault_file_impl(vm.inner(), &relative_path, &content)
 }
 
 /// Compiles a deterministic, structured Markdown session note from session data.
@@ -784,20 +817,19 @@ pub fn compile_session_markdown(
     Ok(md)
 }
 
-/// Saves or updates a session markdown note in the vault and updates index.md and log.md.
-#[tauri::command]
-pub fn save_session_to_vault(
-    db: State<'_, Arc<DbState>>,
-    relative_filename: String,
-    content: String,
-    title: String,
+pub fn save_session_to_vault_impl(
+    vm: &VaultManager,
+    relative_filename: &str,
+    content: &str,
+    title: &str,
 ) -> Result<String, String> {
+    let db = vm.db()?;
     let vault_path = resolve_vault_path(&db);
     ensure_vault_initialized(&vault_path)?;
 
     // Ensure it is placed in sessions/ folder
     let clean_name = if relative_filename.starts_with("sessions/") {
-        relative_filename
+        relative_filename.to_string()
     } else {
         format!("sessions/{relative_filename}")
     };
@@ -805,7 +837,7 @@ pub fn save_session_to_vault(
     let safe_rel = sanitize_relative_path(&clean_name)?;
     let full_path = ensure_safe_vault_target(&vault_path, &clean_name, true)?;
 
-    std::fs::write(&full_path, &content).map_err(|e| format!("Failed to save session note: {e}"))?;
+    std::fs::write(&full_path, content).map_err(|e| format!("Failed to save session note: {e}"))?;
 
     // Append to log.md
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
@@ -821,15 +853,25 @@ pub fn save_session_to_vault(
     Ok(clean_name)
 }
 
-/// Enriches a session with AI synthesis using the currently active inference provider (Ollama or Cloud).
+/// Saves or updates a session markdown note in the vault and updates index.md and log.md.
 #[tauri::command]
-pub async fn enrich_session_note(
-    state: State<'_, Arc<DbState>>,
-    session_title: String,
-    activities_summary: String,
+pub fn save_session_to_vault(
+    vm: State<'_, Arc<VaultManager>>,
+    relative_filename: String,
+    content: String,
+    title: String,
+) -> Result<String, String> {
+    save_session_to_vault_impl(vm.inner(), &relative_filename, &content, &title)
+}
+
+pub async fn enrich_session_note_impl(
+    vm: &VaultManager,
+    session_title: &str,
+    activities_summary: &str,
 ) -> Result<String, String> {
     use crate::inference::{get_inference_provider, InferenceOrigin};
-    let provider = get_inference_provider(state.inner().clone());
+    let db = vm.db()?;
+    let provider = get_inference_provider(db);
     let prompt = format!(
         "You are an observant biographer of human focus and craft. Analyze this chapter of work: '{}'.\n\
         Timeline Journey:\n{}\n\n\
@@ -837,6 +879,16 @@ pub async fn enrich_session_note(
         session_title, activities_summary
     );
     provider.prompt(&prompt, InferenceOrigin::Explicit).await.map_err(|e| e.to_string())
+}
+
+/// Enriches a session with AI synthesis using the currently active inference provider (Ollama or Cloud).
+#[tauri::command]
+pub async fn enrich_session_note(
+    vm: State<'_, Arc<VaultManager>>,
+    session_title: String,
+    activities_summary: String,
+) -> Result<String, String> {
+    enrich_session_note_impl(vm.inner(), &session_title, &activities_summary).await
 }
 
 /// Format duration seconds into a human-friendly short string like "5h 24m" or "45m".
@@ -1578,22 +1630,31 @@ pub async fn compile_period_note_impl(
     .map_err(|e| format!("Period note write task failed: {e}"))?
 }
 
+pub async fn compile_period_note_cmd_impl(
+    vm: &VaultManager,
+    period_type: &str,
+    date_key: &str,
+    skip_ai: Option<bool>,
+) -> Result<String, String> {
+    let db = vm.db()?;
+    compile_period_note_impl(&db, period_type, date_key, skip_ai).await
+}
+
 /// Compiles a periodic review note (day, week, or month), saves it to periodic/, and returns its relative path.
 #[tauri::command]
 pub async fn compile_period_note(
-    db: State<'_, Arc<DbState>>,
+    vm: State<'_, Arc<VaultManager>>,
     period_type: String,
     date_key: String,
     skip_ai: Option<bool>,
 ) -> Result<String, String> {
-    compile_period_note_impl(db.inner(), &period_type, &date_key, skip_ai).await
+    compile_period_note_cmd_impl(vm.inner(), &period_type, &date_key, skip_ai).await
 }
 
-/// Moves a vault note to .trash/ and cleanly removes references to it from index.md and log.md.
-#[tauri::command]
-pub fn delete_vault_file(db: State<'_, Arc<DbState>>, relative_path: String) -> Result<(), String> {
+pub fn delete_vault_file_impl(vm: &VaultManager, relative_path: &str) -> Result<(), String> {
+    let db = vm.db()?;
     let vault_path = resolve_vault_path(&db);
-    let target_path = resolve_safe_vault_path(&vault_path, &relative_path)?;
+    let target_path = resolve_safe_vault_path(&vault_path, relative_path)?;
 
     if !target_path.exists() {
         return Err(format!("File '{}' does not exist in vault", relative_path));
@@ -1619,10 +1680,16 @@ pub fn delete_vault_file(db: State<'_, Arc<DbState>>, relative_path: String) -> 
     std::fs::rename(&target_path, &dest_path).map_err(|e| format!("Failed to move file to .trash: {e}"))?;
 
     // Reference scrubbing from index.md and log.md (handles both exact and aliased links)
-    scrub_references_from_file(&vault_path.join("index.md"), &relative_path);
-    scrub_references_from_file(&vault_path.join("log.md"), &relative_path);
+    scrub_references_from_file(&vault_path.join("index.md"), relative_path);
+    scrub_references_from_file(&vault_path.join("log.md"), relative_path);
 
     Ok(())
+}
+
+/// Moves a vault note to .trash/ and cleanly removes references to it from index.md and log.md.
+#[tauri::command]
+pub fn delete_vault_file(vm: State<'_, Arc<VaultManager>>, relative_path: String) -> Result<(), String> {
+    delete_vault_file_impl(vm.inner(), &relative_path)
 }
 
 fn scrub_references_from_file(file_path: &Path, rel_path: &str) {
@@ -1671,8 +1738,8 @@ fn scrub_references_from_file(file_path: &Path, rel_path: &str) {
 /// Moves all existing notes in projects/, topics/, sessions/, and periodic/ to .trash/vault_archive_<timestamp>/
 /// and restores clean baseline index.md and log.md files.
 /// The encrypted SQLite tracking database is 100% untouched.
-#[tauri::command]
-pub fn clear_and_archive_vault(db: State<'_, Arc<DbState>>) -> Result<String, String> {
+pub fn clear_and_archive_vault_impl(vm: &VaultManager) -> Result<String, String> {
+    let db = vm.db()?;
     let vault_path = resolve_vault_path(&db);
     ensure_vault_initialized(&vault_path)?;
 
@@ -1723,6 +1790,11 @@ Welcome to your personal LifeMirror Knowledge Vault. This directory is automatic
     let _ = std::fs::write(&log_file, baseline_log);
 
     Ok(format!(".trash/{}", archive_dir_name))
+}
+
+#[tauri::command]
+pub fn clear_and_archive_vault(vm: State<'_, Arc<VaultManager>>) -> Result<String, String> {
+    clear_and_archive_vault_impl(vm.inner())
 }
 
 #[cfg(test)]

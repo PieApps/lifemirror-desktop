@@ -12,6 +12,8 @@ import { CATEGORIES, ActivityCategory, getCategoryOverrides, saveCategoryOverrid
 import { ExclusionEntry, PurgePreview, PurgeReport, JournalEntry } from "../types";
 import { normalizeDomain } from "../utils/domainRules";
 import { logger } from "../utils/logger";
+import { VaultSecuritySection } from "./VaultSecuritySection";
+import type { VaultStatus } from "../types/vault";
 
 type SettingsTab = "general" | "focus" | "ai" | "about";
 
@@ -53,6 +55,8 @@ interface SettingsPanelProps {
   cloudDisclosureAccepted?: boolean;
   onSaveCloudConfig?: (provider: "gemini" | "groq" | "openai" | "openrouter" | "custom", apiKey: string, baseUrl: string, model: string) => Promise<void>;
   onRevokeCloudAccess?: () => Promise<void>;
+  vaultStatus?: VaultStatus | null;
+  onVaultStatusChange?: (next: VaultStatus) => void;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -92,6 +96,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   cloudModel = "llama-3.3-70b-versatile",
   onSaveCloudConfig,
   onRevokeCloudAccess,
+  vaultStatus,
+  onVaultStatusChange,
 }) => {
   const [activeTab, setActiveTab] = React.useState<SettingsTab>(initialTab);
   const [soundEnabled, setSoundEnabled] = React.useState<boolean>(sound.getEnabled());
@@ -1212,6 +1218,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               SEALED
             </span>
           </div>
+
+          <VaultSecuritySection
+            vaultStatus={vaultStatus}
+            onVaultStatusChange={onVaultStatusChange}
+          />
           {/* Deep Work & Distractions */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-muted)] uppercase tracking-wider">

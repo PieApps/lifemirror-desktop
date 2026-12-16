@@ -55,16 +55,16 @@ pub fn reset_stage_pauses() {
 // Background state machine queue for memory node processing
 // States: raw -> processed -> summarized -> archived (or *_failed after MAX_STAGE_ATTEMPTS)
 pub struct MemoryQueue {
-    db: Arc<DbState>,
+    vault_manager: Arc<crate::vault_manager::VaultManager>,
 }
 
 impl MemoryQueue {
-    pub fn new(db: Arc<DbState>) -> Self {
-        Self { db }
+    pub fn new(vault_manager: Arc<crate::vault_manager::VaultManager>) -> Self {
+        Self { vault_manager }
     }
 
     pub fn start(&self) {
-        let db_clone = self.db.clone();
+        let vm = self.vault_manager.clone();
         
         tauri::async_runtime::spawn(async move {
             let collector = Collector::new();
@@ -79,42 +79,41 @@ impl MemoryQueue {
                 // to let the OS boot and background daemons stabilize before starting heavy inference.
                 if is_first_run {
                     is_first_run = false;
-                    if db_clone.get_ai_processing_mode() == AiProcessingMode::Continuous {
+                    let should_delay = vm
+                        .db()
+                        .map(|db| db.get_ai_processing_mode() == AiProcessingMode::Continuous)
+                        .unwrap_or(false);
+                    if should_delay {
                         sleep(Duration::from_secs(180)).await;
                     }
                 }
 
-                // 1. Ingest raw events into sessions (Zero-cost pure SQLite & Rust grouping, always runs)
-                if let Ok(raw_events) = collector.collect_all(&db_clone) {
-                    let sessions = session_builder.build_sessions(raw_events);
-                    if !sessions.is_empty() {
-                        let _ = session_builder.persist_sessions(&db_clone, sessions);
+                if let Ok(db_clone) = vm.db() {
+                    // 1. Ingest raw events into sessions (Zero-cost pure SQLite & Rust grouping, always runs)
+                    if let Ok(raw_events) = collector.collect_all(&db_clone) {
+                        let sessions = session_builder.build_sessions(raw_events);
+                        if !sessions.is_empty() {
+                            let _ = session_builder.persist_sessions(&db_clone, sessions);
+                        }
                     }
-                }
 
-                // In On-Demand mode (default), when AI is deactivated ("off"), or in Cloud mode,
-                // background LLM/embedding forward passes are paused so no activity data is sent
-                // to cloud providers in the background and local fans stay quiet.
-                let ai_provider = db_clone.get_ai_provider_mode();
-                if ai_provider == AiProviderMode::Off || ai_provider == AiProviderMode::Cloud {
-                    sleep(Duration::from_secs(60)).await;
-                    continue;
+                    // In On-Demand mode (default), when AI is deactivated ("off"), or in Cloud mode,
+                    // background LLM/embedding forward passes are paused so no activity data is sent
+                    // to cloud providers in the background and local fans stay quiet.
+                    let ai_provider = db_clone.get_ai_provider_mode();
+                    let ai_processing = db_clone.get_ai_processing_mode();
+                    if ai_provider != AiProviderMode::Off
+                        && ai_provider != AiProviderMode::Cloud
+                        && ai_processing != AiProcessingMode::OnDemand
+                    {
+                        // If continuous mode is active, check if Local AI is reachable before attempting processing.
+                        let provider = crate::inference::get_inference_provider(db_clone.clone());
+                        if provider.is_available().await {
+                            let _ = Self::run_stages_with_clock(&db_clone, 10, &clock, pauses).await;
+                        }
+                    }
+                    drop(db_clone);
                 }
-
-                if db_clone.get_ai_processing_mode() == AiProcessingMode::OnDemand {
-                    sleep(Duration::from_secs(60)).await;
-                    continue;
-                }
-
-                // If continuous mode is active, check if Local AI is reachable before attempting processing.
-                // Fail-fast circuit breaker: if offline, do not spam or hang on socket timeouts.
-                let provider = crate::inference::get_inference_provider(db_clone.clone());
-                if !provider.is_available().await {
-                    sleep(Duration::from_secs(60)).await;
-                    continue;
-                }
-
-                let _ = Self::run_stages_with_clock(&db_clone, 10, &clock, pauses).await;
 
                 sleep(Duration::from_secs(60)).await;
             }

@@ -43,9 +43,15 @@ npm install
 npm run tauri dev
 ```
 
-### Window Behavior & Zero-Log Privacy
+### Window Behavior, Vault Passphrase & Zero-Log Privacy
 * **Single-Instance Focus (Windows / Desktop)**: Launching LifeMirror again while it is minimized or hidden in the system tray brings the existing window back to the foreground cleanly without starting duplicate background work.
-* **Zero-Log Runtime Diagnostics**: LifeMirror does not write application logs containing your window titles, URLs, search queries, SQL queries, or encryption keys to disk or console output.
+* **Vault Passphrase Protection (Argon2id + SQLCipher)**:
+  * **First Launch**: New vaults require creating a local vault passphrase (with an explicit **No Passphrase Recovery** acknowledgment—LifeMirror has no cloud servers or backdoors to reset forgotten passphrases).
+  * **Legacy Vault Upgrade / Overwrite**: Open **Settings → Privacy & Distractions → Vault Passphrase & Recovery** and click **Set / Overwrite Vault Passphrase** to re-encrypt your existing database with Argon2id without losing any data.
+  * **Verify Before Cleanup & Metadata Export**: Use **Verify my passphrase** in Settings to confirm you remember your passphrase before removing old legacy `.vault_key` or pre-rekey backup files, and click **Export `.vault_meta.json`** to keep a backup copy of your non-secret salt and KDF parameters. Leftover archive/locked files (`.vault_key.archive.*`, `*.locked.bak`, `.archive.*`) are listed read-only in Settings and are never auto-deleted.
+  * **If Browser Extension Holds a Lock**: Close open Chrome/Chromium/Edge/Brave windows temporarily if prompted with `VAULT_BUSY` during a passphrase change, then retry.
+  * **Never-Reset Recovery Guarantee**: Wrong passphrases or missing `.vault_meta.json` never overwrite or erase your database. If you permanently lose access and need to start over, expand **"Start fresh (archive existing files)"** on the unlock screen and type `START FRESH` to safely archive existing files before creating a new vault.
+* **Zero-Log Runtime Diagnostics**: LifeMirror does not write application logs containing your window titles, URLs, search queries, SQL queries, passphrases, or encryption keys to disk or console output.
 
 ---
 
@@ -80,8 +86,8 @@ For local unpacked extension development:
 
 LifeMirror is **private by default and local-first**. You have complete control over whether and how artificial intelligence processes your activity logs.
 
-### Zero-Interruption Launch
-When you open LifeMirror for the first time, you are never blocked by a required setup wizard. You land directly on your timeline dashboard. When you are ready to configure AI reflections, you can click **"Set Up AI for Reflections"** on the dashboard or open **Settings** (gear icon) → **AI Settings**.
+### Zero-Interruption AI Setup
+When you enter your unlocked LifeMirror timeline, you are never blocked by a mandatory AI setup wizard. You can configure AI reflections whenever you like by clicking **"Set Up AI for Reflections"** on the dashboard or opening **Settings** (gear icon) → **AI Settings**.
 
 ### Guided 3-Option Setup
 The setup dialog offers three clear choices tailored to your preferences and hardware:

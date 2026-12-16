@@ -1,14 +1,19 @@
 use std::thread;
 use std::time::Duration;
 use std::sync::Arc;
-use crate::db::{AiProcessingMode, AiProviderMode, DbState};
+use crate::db::{AiProcessingMode, AiProviderMode};
+use crate::vault_manager::VaultManager;
 use chrono::{DateTime, Utc};
 
-pub fn start_idle_ai_summarizer(db: Arc<DbState>) {
+pub fn start_idle_ai_summarizer(vault_manager: Arc<VaultManager>) {
     thread::spawn(move || {
         loop {
             // Check idle state every 30 seconds
             thread::sleep(Duration::from_secs(30));
+
+            let Ok(db) = vault_manager.db() else {
+                continue;
+            };
 
             // Check if incognito mode is active; if so, skip AI generation
             let is_incognito = db.get_setting("incognito").unwrap_or_else(|_| "false".to_string()) == "true";
@@ -59,8 +64,8 @@ pub fn start_idle_ai_summarizer(db: Arc<DbState>) {
                             // Update immediately to prevent duplicate concurrent generation attempts
                             let now_str = Utc::now().to_rfc3339();
                             let _ = db.set_setting("last_ai_reflection_time", &now_str);
-                            
-                            trigger_background_reflection(db.clone());
+                            drop(db);
+                            trigger_background_reflection(vault_manager.clone());
                         }
                     }
                 }
@@ -69,13 +74,17 @@ pub fn start_idle_ai_summarizer(db: Arc<DbState>) {
     });
 }
 
-fn trigger_background_reflection(db: Arc<DbState>) {
+fn trigger_background_reflection(vault_manager: Arc<VaultManager>) {
     thread::spawn(move || {
         // Lower thread priority to the minimum (nice 19) on Linux
         #[cfg(target_os = "linux")]
         unsafe {
             libc::setpriority(libc::PRIO_PROCESS, 0, 19);
         }
+
+        let Ok(db) = vault_manager.db() else {
+            return;
+        };
 
         crate::logging::log_event("BackgroundAI", "generating_daily_reflection");
 
@@ -90,6 +99,7 @@ fn trigger_background_reflection(db: Arc<DbState>) {
         }
 
         let excluded = db.get_excluded_domains().unwrap_or_default();
+        drop(db);
         let safe_logs: Vec<_> = logs
             .into_iter()
             .filter(|node| {
@@ -120,14 +130,19 @@ fn trigger_background_reflection(db: Arc<DbState>) {
             summary_text
         );
 
-        let db_arc = db.clone();
+        let vm_async = vault_manager.clone();
         tauri::async_runtime::spawn(async move {
             use crate::inference::{get_inference_provider, InferenceOrigin};
-            let provider = get_inference_provider(db_arc.clone());
+            let Ok(db_arc) = vm_async.db() else {
+                return;
+            };
+            let provider = get_inference_provider(db_arc);
             
             match provider.prompt(&prompt, InferenceOrigin::Background).await {
                 Ok(reflection) => {
-                    let _ = db_arc.set_setting("last_ai_reflection", &reflection);
+                    if let Ok(db_save) = vm_async.db() {
+                        let _ = db_save.set_setting("last_ai_reflection", &reflection);
+                    }
                     crate::logging::log_event("BackgroundAI", "reflection_generated");
                 }
                 Err(_) => {
@@ -139,9 +154,14 @@ fn trigger_background_reflection(db: Arc<DbState>) {
 }
 
 #[tauri::command]
-pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) -> Result<Vec<String>, String> {
-    let raw_logs = state.get_activity_logs(200).unwrap_or_default();
-    let excluded = state.get_excluded_domains().unwrap_or_default();
+pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<VaultManager>>) -> Result<Vec<String>, String> {
+    generate_chat_suggestions_impl(state.inner()).await
+}
+
+pub async fn generate_chat_suggestions_impl(vm: &VaultManager) -> Result<Vec<String>, String> {
+    let db = vm.db()?;
+    let raw_logs = db.get_activity_logs(200).unwrap_or_default();
+    let excluded = db.get_excluded_domains().unwrap_or_default();
 
     let logs: Vec<_> = raw_logs
         .into_iter()
@@ -189,7 +209,7 @@ pub async fn generate_chat_suggestions(state: tauri::State<'_, Arc<DbState>>) ->
     );
 
     use crate::inference::{get_inference_provider, InferenceOrigin};
-    let provider = get_inference_provider(state.inner().clone());
+    let provider = get_inference_provider(db);
     
     if let Ok(text) = provider.prompt(&prompt, InferenceOrigin::Explicit).await {
         if let Some(parsed_arr) = extract_json_array_from_text(&text) {

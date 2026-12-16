@@ -4,13 +4,46 @@ import { invoke } from "@tauri-apps/api/core";
 import { Sparkles, Clock, Compass, Settings } from "lucide-react";
 import { sound } from "../utils/sound";
 import { logger } from "../utils/logger";
+import type { VaultStatus } from "../types/vault";
 
 export function DistractionToast() {
   const [distractingTitle, setDistractingTitle] = useState("");
   const [durationSecs, setDurationSecs] = useState(0);
   const [customImage, setCustomImage] = useState<string | null>(null);
   const [customQuote, setCustomQuote] = useState<string | null>(null);
+  const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const chimePlayedRef = useRef(false);
+
+  useEffect(() => {
+    let mounted = true;
+    invoke<VaultStatus>("get_vault_status")
+      .then((status) => {
+        if (mounted) {
+          setVaultUnlocked(status.state === "unlocked");
+          if (status.state !== "unlocked") {
+            invoke("hide_toast").catch(() => {});
+          }
+        }
+      })
+      .catch(() => {
+        if (mounted) setVaultUnlocked(false);
+      });
+
+    const unlistenStatus = listen<VaultStatus>("vault-status-changed", (event) => {
+      const unlocked = event.payload.state === "unlocked";
+      setVaultUnlocked(unlocked);
+      if (!unlocked) {
+        chimePlayedRef.current = false;
+        setDistractingTitle("");
+        invoke("hide_toast").catch(() => {});
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unlistenStatus.then((fn) => fn());
+    };
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -30,6 +63,7 @@ export function DistractionToast() {
   }, []);
 
   useEffect(() => {
+    if (!vaultUnlocked) return;
     // Listen for the distraction event from Rust
     const unlisten = listen<{ title: string; duration: number; custom_image?: string; custom_quote?: string }>("distraction-tick", (event) => {
       setDistractingTitle(event.payload.title);
@@ -55,7 +89,11 @@ export function DistractionToast() {
     return () => {
       unlisten.then(fn => fn());
     };
-  }, []);
+  }, [vaultUnlocked]);
+
+  if (!vaultUnlocked) {
+    return null;
+  }
 
   const handleReturnToFlow = async () => {
     try {
