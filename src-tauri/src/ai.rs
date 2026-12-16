@@ -77,7 +77,7 @@ fn trigger_background_reflection(db: Arc<DbState>) {
             libc::setpriority(libc::PRIO_PROCESS, 0, 19);
         }
 
-        println!("[Background AI] System idle threshold exceeded. Generating daily reflection card at low priority...");
+        crate::logging::log_event("BackgroundAI", "generating_daily_reflection");
 
         // Retrieve latest 10 activities for context
         let logs = match db.get_activity_logs(20) {
@@ -128,10 +128,10 @@ fn trigger_background_reflection(db: Arc<DbState>) {
             match provider.prompt(&prompt, InferenceOrigin::Background).await {
                 Ok(reflection) => {
                     let _ = db_arc.set_setting("last_ai_reflection", &reflection);
-                    println!("[Background AI] Successfully generated reflection card: \"{}\"", reflection);
+                    crate::logging::log_event("BackgroundAI", "reflection_generated");
                 }
-                Err(e) => {
-                    eprintln!("[Background AI] Failed to generate reflection: {}", e);
+                Err(_) => {
+                    crate::logging::log_category_err("BackgroundAI", "reflection_generation_failed");
                 }
             }
         });

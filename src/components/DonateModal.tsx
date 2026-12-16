@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { logger } from "../utils/logger";
 import { 
   Heart, 
   Coffee, 
@@ -45,7 +46,7 @@ export const DonateModal: React.FC<DonateModalProps> = ({ isOpen, onClose }) => 
       setStatusMessage(`Opening ${name}...`);
       setTimeout(() => setStatusMessage(null), 3500);
     } catch (err) {
-      console.error(`Failed to open ${name}:`, err);
+      logger.error("DonateModal", "open_external_link_failed");
     }
   };
 
@@ -65,7 +66,7 @@ Keep up the fantastic work!
       setStatusMessage("Opening email client to send encouragement...");
       setTimeout(() => setStatusMessage(null), 3500);
     } catch (err) {
-      console.error("Failed to open mail client for motivation:", err);
+      logger.error("DonateModal", "open_mail_client_failed");
       handleCopyEmail();
     }
   };
@@ -76,7 +77,7 @@ Keep up the fantastic work!
       setCopiedEmail(true);
       setTimeout(() => setCopiedEmail(false), 2500);
     } catch (err) {
-      console.error("Failed to copy email:", err);
+      logger.error("DonateModal", "copy_email_failed");
     }
   };
 

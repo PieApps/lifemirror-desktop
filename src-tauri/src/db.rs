@@ -427,7 +427,7 @@ impl KeyStore for OsKeyStore {
     fn get_key(&self) -> VaultResult<String> {
         let entry = keyring::Entry::new(&self.service, &self.user)
             .map_err(|e| {
-                eprintln!("[vault][keyring] Entry::new failed: {e:?}");
+                crate::logging::log_category_err("vault.keyring", "entry_init_failed");
                 VaultError::KeyStore(format!("Failed to create keyring entry: {e:?}"))
             })?;
         match entry.get_password() {
@@ -440,11 +440,11 @@ impl KeyStore for OsKeyStore {
                 }
             }
             Err(keyring::Error::NoEntry) => {
-                eprintln!("[vault][keyring] No entry found in OS keyring");
+                crate::logging::log_category_err("vault.keyring", "no_entry");
                 Err(VaultError::KeyStore("No entry in keyring".to_string()))
             }
             Err(e) => {
-                eprintln!("[vault][keyring] get_password error: {e:?}");
+                crate::logging::log_category_err("vault.keyring", "get_password_failed");
                 Err(VaultError::KeyStore(format!("Keyring get_password failed: {e:?}")))
             }
         }
@@ -453,11 +453,11 @@ impl KeyStore for OsKeyStore {
     fn set_key(&self, key: &str) -> VaultResult<()> {
         let entry = keyring::Entry::new(&self.service, &self.user)
             .map_err(|e| {
-                eprintln!("[vault][keyring] Entry::new failed during set: {e:?}");
+                crate::logging::log_category_err("vault.keyring", "entry_init_failed_set");
                 VaultError::KeyStore(format!("Failed to create keyring entry: {e:?}"))
             })?;
         entry.set_password(key).map_err(|e| {
-            eprintln!("[vault][keyring] set_password error: {e:?}");
+            crate::logging::log_category_err("vault.keyring", "set_password_failed");
             VaultError::KeyStore(format!("Failed to set keyring password: {e:?}"))
         })
     }
@@ -650,8 +650,8 @@ fn probe_candidate_keys(db_path: &Path, candidates: &[String]) -> VaultResult<St
 
         let conn = match conn_res {
             Ok(c) => c,
-            Err(e) => {
-                eprintln!("[vault][probe] Could not open database file read-only: {e}");
+            Err(_) => {
+                crate::logging::log_category_err("vault.probe", "open_readonly_failed");
                 continue;
             }
         };
@@ -690,9 +690,7 @@ fn check_first_launch_guardrail<K: KeyStore>(db_dir: &Path, key_store: &K) -> Va
     };
 
     if has_keyring_key || has_mirror_key || has_backups {
-        eprintln!(
-            "[vault][first_launch] Refusing to initialize fresh DB: DB missing but credentials or backups exist! (keyring: {has_keyring_key}, mirror: {has_mirror_key}, backups: {has_backups})"
-        );
+        crate::logging::log_category_err("vault.first_launch", "anomalous_missing_db");
         return Err(VaultError::AnomalousMissingDb);
     }
 
@@ -787,8 +785,8 @@ fn atomic_staged_rekey<K: KeyStore>(
     // 4. Verify staged copy independently with new key
     {
         let staged_conn = DbState::open_and_verify(&staged_path, new_key)?;
-        let count: u32 = staged_conn.query_row("SELECT count(*) FROM sqlite_master;", [], |r| r.get(0))?;
-        eprintln!("[vault][rekey] Staged rekey succeeded with {count} verified schema objects");
+        let _count: u32 = staged_conn.query_row("SELECT count(*) FROM sqlite_master;", [], |r| r.get(0))?;
+        crate::logging::log_event("vault.rekey", "staged_rekey_verified");
     }
 
     // 5. Checkpoint active connection, drop it, and clean up sidecars
@@ -918,7 +916,7 @@ impl DbState {
             let winning_key = probe_candidate_keys(db_path, &candidates)?;
 
             let (conn, active_key) = if winning_key == LEGACY_DEFAULT_KEY {
-                eprintln!("[vault] Database is encrypted with legacy key. Initiating atomic staged rekey...");
+                crate::logging::log_event("vault", "initiating_legacy_staged_rekey");
                 let new_key = generate_secure_key();
                 let c = atomic_staged_rekey(db_path, &winning_key, &new_key, key_store)?;
                 (c, new_key)
@@ -960,10 +958,7 @@ impl DbState {
         if db_path.exists() {
             let archive_db_path = db_dir.join(format!("lifemirror.archive.{}.db", timestamp));
             std::fs::rename(db_path, &archive_db_path)?;
-            eprintln!(
-                "[vault] Archived locked database to {}",
-                archive_db_path.display()
-            );
+            crate::logging::log_event("vault", "archived_locked_database");
 
             // Clean up sidecars by archiving them too if present
             let wal = db_path.with_extension("db-wal");
@@ -1013,7 +1008,7 @@ impl DbState {
         state.run_migrations().map_err(VaultError::Sqlite)?;
         state.sync_excluded_version_from_db();
 
-        eprintln!("[vault] Fresh vault initialized successfully with secure new key.");
+        crate::logging::log_event("vault", "fresh_vault_initialized");
         Ok(state)
     }
 
@@ -3913,7 +3908,6 @@ impl DbState {
 
     pub fn get_recent_active_project(&self) -> Result<Option<Project>> {
         let conn = self.conn.lock().unwrap();
-        eprintln!("[DbState] get_recent_active_project query starting");
         let mut stmt = conn.prepare(
             "SELECT p.id, p.name, p.description, p.created_at 
              FROM projects p 
@@ -3934,10 +3928,8 @@ impl DbState {
 
         if let Some(res) = iter.next() {
             let p = res?;
-            eprintln!("[DbState] get_recent_active_project returning project: {:?}", p);
             Ok(Some(p))
         } else {
-            eprintln!("[DbState] get_recent_active_project returned None");
             Ok(None)
         }
     }

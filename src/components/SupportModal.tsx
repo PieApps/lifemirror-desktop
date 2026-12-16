@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
+import { logger } from "../utils/logger";
 import { 
   Mail, 
   Copy, 
@@ -82,7 +83,7 @@ System & App Information:
       setLaunchStatus("Opening your default mail client...");
       setTimeout(() => setLaunchStatus(null), 4000);
     } catch (err) {
-      console.error("Failed to open mail client:", err);
+      logger.error("SupportModal", "open_mail_client_failed");
       setLaunchStatus("Could not open default mail client. Please use Gmail Web or copy email below.");
     }
   };
@@ -96,7 +97,7 @@ System & App Information:
       setLaunchStatus("Opening Gmail in your browser...");
       setTimeout(() => setLaunchStatus(null), 4000);
     } catch (err) {
-      console.error("Failed to open Gmail in browser:", err);
+      logger.error("SupportModal", "open_gmail_failed");
       handleCopyEmail();
     }
   };
@@ -107,7 +108,7 @@ System & App Information:
       setCopiedEmail(true);
       setTimeout(() => setCopiedEmail(false), 2500);
     } catch (err) {
-      console.error("Failed to copy email:", err);
+      logger.error("SupportModal", "copy_email_failed");
     }
   };
 
@@ -121,7 +122,7 @@ ${getBody()}`;
       setCopiedTemplate(true);
       setTimeout(() => setCopiedTemplate(false), 2500);
     } catch (err) {
-      console.error("Failed to copy template:", err);
+      logger.error("SupportModal", "copy_template_failed");
     }
   };
 

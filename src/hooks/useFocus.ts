@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { logger } from "../utils/logger";
 
 export function useFocus() {
   const [activeIntention, setActiveIntention] = useState("");
@@ -12,8 +13,8 @@ export function useFocus() {
       await invoke("set_db_setting", { key: "active_intention", value: target });
       setActiveIntention(target);
       setIntentionInput("");
-    } catch (err) {
-      console.error(err);
+    } catch {
+      logger.error("useFocus", "set_intention_failed");
     }
   };
 
@@ -21,8 +22,8 @@ export function useFocus() {
     try {
       await invoke("set_db_setting", { key: "active_intention", value: "false" });
       setActiveIntention("");
-    } catch (err) {
-      console.error(err);
+    } catch {
+      logger.error("useFocus", "clear_intention_failed");
     }
   };
 
@@ -34,7 +35,7 @@ export function useFocus() {
         setActiveIntention(intent);
       }
     } catch (e) {
-      console.error("Failed to load intention:", e);
+      logger.error("useFocus", "load_intention_failed");
     }
   };
 

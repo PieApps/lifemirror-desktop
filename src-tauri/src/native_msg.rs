@@ -120,8 +120,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
     let _lock = match VaultLock::try_shared(db_dir) {
         Ok(l) => l,
         Err(VaultError::VaultBusy) => {
-            
-            eprintln!("[native-host] Vault is busy (migration/backup in progress)");
+            crate::logging::log_event("native-host", "vault_busy");
             send_native_error_response(
                 "vault_busy",
                 "LifeMirror vault is busy (migration or backup in progress). Please wait.",
@@ -129,7 +128,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             return Ok(());
         }
         Err(e) => {
-            eprintln!("[native-host] Failed to acquire lock: {e}");
+            crate::logging::log_category_err("native-host", "lock_failed");
             send_native_error_response("vault_error", &format!("Lock error: {e}"));
             return Ok(());
         }
@@ -140,7 +139,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
     let db = match DbState::open_existing(&db_path, &key_store) {
         Ok(state) => Arc::new(state),
         Err(VaultError::CannotUnlockDatabase) => {
-            eprintln!("[native-host] Cannot unlock database with available credentials");
+            crate::logging::log_event("native-host", "vault_locked");
             send_native_error_response(
                 "vault_locked",
                 "LifeMirror vault is locked. Please open the desktop application.",
@@ -148,7 +147,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             return Ok(());
         }
         Err(VaultError::VaultNotFound(_)) => {
-            eprintln!("[native-host] Database file does not exist yet");
+            crate::logging::log_event("native-host", "vault_missing");
             send_native_error_response(
                 "vault_missing",
                 "LifeMirror database not found. Please open the desktop application.",
@@ -156,7 +155,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             return Ok(());
         }
         Err(VaultError::NeedsUpgrade) => {
-            eprintln!("[native-host] Database requires migration by the desktop application");
+            crate::logging::log_event("native-host", "vault_needs_upgrade");
             send_native_error_response(
                 "vault_needs_upgrade",
                 "LifeMirror database requires upgrade. Please open the desktop application.",
@@ -164,7 +163,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             return Ok(());
         }
         Err(e) => {
-            eprintln!("[native-host] Database open error: {e}");
+            crate::logging::log_category_err("native-host", "db_open_error");
             send_native_error_response("vault_error", &format!("Database error: {e}"));
             return Ok(());
         }
@@ -419,8 +418,8 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
                     if let Some(prev) = prev_event.take() {
                         let duration = (now - prev_time.unwrap()).num_seconds();
                         if duration >= min_sub_session_duration {
-                            if let Err(e) = db_clone.insert_sub_session_event(&prev) {
-                                eprintln!("Failed to insert sub session event: {:?}", e);
+                            if db_clone.insert_sub_session_event(&prev).is_err() {
+                                crate::logging::log_category_err("native-host", "insert_sub_session_failed");
                             }
                         }
                     }
@@ -437,8 +436,8 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             if let Some(prev) = prev_event.take() {
                 let domain = extract_domain(prev.primary_uri.as_deref().unwrap_or(""));
                 if !db_clone.is_domain_excluded(&domain) {
-                    if let Err(e) = db_clone.insert_sub_session_event(&prev) {
-                        eprintln!("Failed to insert final sub session event: {:?}", e);
+                    if db_clone.insert_sub_session_event(&prev).is_err() {
+                        crate::logging::log_category_err("native-host", "insert_final_sub_session_failed");
                     }
                 }
             }
@@ -455,7 +454,7 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
             continue;
         }
         if message_length > MAX_NATIVE_MSG_SIZE {
-            eprintln!("[native-host] Frame length {} exceeds maximum allowed limit", message_length);
+            crate::logging::log_category_err("native-host", "frame_exceeds_max_size");
             break;
         }
         
@@ -519,8 +518,8 @@ pub fn run_native_host_loop(db_path: PathBuf) -> io::Result<()> {
     drop(tx);
 
     // Wait for the consumer thread to finish writing all queued events
-    if let Err(e) = consumer_handle.join() {
-        eprintln!("Consumer thread panicked on shutdown: {:?}", e);
+    if consumer_handle.join().is_err() {
+        crate::logging::log_category_err("native-host", "consumer_thread_panicked");
     }
 
     Ok(())

@@ -4,6 +4,7 @@ import { X, Copy, Check, BookOpen, Download, CheckCheck } from "lucide-react";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { sound } from "../utils/sound";
 import { getLocalDateString } from "../hooks/useActivityData";
+import { logger } from "../utils/logger";
 import type { VaultFileItem } from "./WikiVaultView";
 
 interface MemoirModalProps {
@@ -130,7 +131,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
-      console.error("Failed to copy memoir:", err);
+      logger.error("MemoirModal", "copy_memoir_failed");
     }
   };
 
@@ -145,7 +146,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
     } catch (err) {
-      console.error("Failed to save memoir to vault:", err);
+      logger.error("MemoirModal", "save_memoir_failed");
     } finally {
       setIsSaving(false);
     }

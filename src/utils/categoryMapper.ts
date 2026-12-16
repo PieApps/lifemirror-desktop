@@ -1,3 +1,5 @@
+import { logger } from "./logger";
+
 export type ActivityCategory = "development" | "communication" | "browser" | "entertainment" | "other";
 
 export interface CategoryInfo {
@@ -61,7 +63,7 @@ export function saveCategoryOverrides(overrides: CategoryOverrides) {
     localStorage.setItem("category_overrides", JSON.stringify(overrides));
     window.dispatchEvent(new Event("category_overrides_changed"));
   } catch (e) {
-    console.error("Failed to save category overrides", e);
+    logger.error("categoryMapper", "save_category_overrides_failed");
   }
 }
 

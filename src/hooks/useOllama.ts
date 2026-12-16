@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, SubSessionEvent, ChatMessage, DailySummary } from "../types";
+import { logger } from "../utils/logger";
 
 // ─── Helpers ────────────────────────────────────────────────
 
@@ -68,7 +69,7 @@ export function useOllama({
       const reflection = await invoke<string>("get_db_setting", { key: "last_ai_reflection" });
       if (reflection && reflection !== "false") setAiReflection(reflection);
     } catch (e) {
-      console.error("Failed to load reflection:", e);
+      logger.error("useOllama", "load_reflection_failed");
     }
   };
 
@@ -234,7 +235,7 @@ Insights (exactly 3 lines):`;
       const data = await response.json();
       setAiReflection(data.response || "No response received.");
     } catch (err: any) {
-      console.error(err);
+      logger.error("useOllama", "generate_reflection_failed");
       setAiReflection(`Mindfulness engine failed: ${err.message || err}. Check that Ollama is running locally (${ollamaUrl}) and that you ran 'ollama pull ${ollamaModel}' first.`);
     } finally {
       setAiLoading(false);
@@ -263,7 +264,7 @@ Insights (exactly 3 lines):`;
       const suggestions = await invoke<string[]>("generate_chat_suggestions");
       setChatSuggestions(suggestions);
     } catch (e) {
-      console.error("Failed to generate chat suggestions:", e);
+      logger.error("useOllama", "generate_chat_suggestions_failed");
     } finally {
       setLoadingSuggestions(false);
     }
@@ -307,9 +308,7 @@ Insights (exactly 3 lines):`;
       return;
     }
 
-    const prepMsg = `[DEBUG Chat Flow] Preparing to send request. URL: ${ollamaUrl}, Model: ${ollamaModel}`;
-    console.log(prepMsg);
-    invoke("log_debug", { msg: prepMsg }).catch(console.error);
+    logger.debug("useOllama", "preparing_chat_request");
     setChatLoading(true);
     setChatInput("");
     abortControllerRef.current?.abort();
@@ -337,8 +336,8 @@ Insights (exactly 3 lines):`;
           { date: selectedDate, role: "assistant", content: "", timestamp: new Date().toISOString() }
         ]);
         currentHistory = history;
-      } catch (err: any) {
-        console.error(err);
+      } catch {
+        logger.error("useOllama", "save_user_chat_message_failed");
         setChatLoading(false);
         return;
       }
@@ -347,16 +346,11 @@ Insights (exactly 3 lines):`;
     scrollToBottom();
 
     try {
-      console.log("[DEBUG Chat Flow] Compiling messages for context...");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Compiling messages for context..." }).catch(console.error);
+      logger.debug("useOllama", "compiling_context");
       const systemContext = compileMessagesForOllama(currentHistory);
-      const ctxMsg = `[DEBUG Chat Flow] Context generated with ${systemContext.length} messages.`;
-      console.log(ctxMsg);
-      invoke("log_debug", { msg: ctxMsg }).catch(console.error);
+      logger.debug("useOllama", "context_compiled");
 
-      const fetchMsg = `[DEBUG Chat Flow] Executing fetch request to ${ollamaUrl}/api/chat`;
-      console.log(fetchMsg);
-      invoke("log_debug", { msg: fetchMsg }).catch(console.error);
+      logger.debug("useOllama", "executing_fetch");
       const response = await fetch(`${ollamaUrl}/api/chat`, {
         method: "POST",
         headers: {
@@ -373,9 +367,7 @@ Insights (exactly 3 lines):`;
         signal: abortControllerRef.current.signal,
       });
 
-      const resMsg = `[DEBUG Chat Flow] Fetch response received. Status: ${response.status} ${response.statusText}`;
-      console.log(resMsg);
-      invoke("log_debug", { msg: resMsg }).catch(console.error);
+      logger.debug("useOllama", "fetch_response_received");
 
       if (!response.ok) {
         let errorMsg = `HTTP status ${response.status}`;
@@ -394,13 +386,11 @@ Insights (exactly 3 lines):`;
       }
 
       if (!response.body) {
-        console.error("[DEBUG Chat Flow] Response body is null.");
-        invoke("log_debug", { msg: "[DEBUG Chat Flow] Error: Response body is null." }).catch(console.error);
+        logger.error("useOllama", "empty_response_body");
         throw new Error("No response body received from Ollama server.");
       }
 
-      console.log("[DEBUG Chat Flow] Starting to read response stream.");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Starting to read response stream." }).catch(console.error);
+      logger.debug("useOllama", "reading_response_stream");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -410,15 +400,13 @@ Insights (exactly 3 lines):`;
       while (true) {
         const { value, done } = await reader.read();
         if (done) {
-          console.log("[DEBUG Chat Flow] Stream reading completed.");
-          invoke("log_debug", { msg: "[DEBUG Chat Flow] Stream reading completed." }).catch(console.error);
+          logger.debug("useOllama", "stream_reading_completed");
           break;
         }
 
         chunkCount++;
         if (chunkCount === 1) {
-          console.log("[DEBUG Chat Flow] First data chunk received from stream.");
-          invoke("log_debug", { msg: "[DEBUG Chat Flow] First data chunk received from stream." }).catch(console.error);
+          logger.debug("useOllama", "first_chunk_received");
         }
 
         buffer += decoder.decode(value, { stream: true });
@@ -456,29 +444,25 @@ Insights (exactly 3 lines):`;
               });
             }
           } catch (jsonErr) {
-            console.warn("Failed to parse stream chunk:", jsonErr);
+            logger.warn("useOllama", "parse_stream_chunk_failed");
           }
         }
       }
 
       // Finalize non-incognito message in SQLite
       if (!isIncognito) {
-        console.log("[DEBUG Chat Flow] Finalizing message to local database.");
-        invoke("log_debug", { msg: "[DEBUG Chat Flow] Finalizing message to local database." }).catch(console.error);
+        logger.debug("useOllama", "finalizing_chat_message");
         await invoke("add_chat_message", { date: selectedDate, role: "assistant", content: accumulatedResponse });
         const finalizedHistory = await invoke<ChatMessage[]>("get_chat_history", { date: selectedDate });
         setChatMessages(finalizedHistory);
       }
-      console.log("[DEBUG Chat Flow] Chat request finished successfully.");
-      invoke("log_debug", { msg: "[DEBUG Chat Flow] Chat request finished successfully." }).catch(console.error);
+      logger.debug("useOllama", "chat_request_finished");
     } catch (err: any) {
-      console.error("[DEBUG Chat Flow] Caught error during request:", err);
-      invoke("log_debug", { msg: `[DEBUG Chat Flow] Caught error during request: ${err.message || err}` }).catch(console.error);
+      logger.error("useOllama", "chat_request_failed");
       if (err.name === "AbortError") {
-        console.log("Chat stream request aborted.");
+        logger.info("useOllama", "chat_stream_aborted");
         return;
       }
-      console.error(err);
       const errText = `Failed to get response: ${err.message || err}. Ensure Ollama is running at ${ollamaUrl} and '${ollamaModel}' model is pulled.`;
       
       if (isIncognito) {
@@ -522,7 +506,7 @@ Insights (exactly 3 lines):`;
         await invoke("clear_chat_history", { date: selectedDate });
         setChatMessages([]);
       } catch (err) {
-        console.error("Failed to clear chat history from database:", err);
+        logger.error("useOllama", "clear_chat_history_failed");
       }
     }
   };

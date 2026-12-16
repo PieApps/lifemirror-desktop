@@ -1,4 +1,5 @@
 import React from "react";
+import { logger } from "../utils/logger";
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -19,8 +20,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     return { hasError: true };
   }
 
-  componentDidCatch(error: unknown) {
-    console.error("UI boundary caught error:", error);
+  componentDidCatch(_error: unknown) {
+    logger.error("ErrorBoundary", "ui_boundary_caught_error");
   }
 
   render() {

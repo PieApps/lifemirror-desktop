@@ -499,15 +499,12 @@ async fn send_cloud_request(
     clock: &dyn Clock,
     req: CloudRequest<'_>,
 ) -> Result<(u16, Value), InferenceError> {
-    let safe_endpoint = req.endpoint.split('?').next().unwrap_or(req.endpoint);
+    let _safe_endpoint = req.endpoint.split('?').next().unwrap_or(req.endpoint);
 
     // 1. Origin Gate (never perform network I/O for Background calls in Cloud mode)
     if req.origin == InferenceOrigin::Background {
         CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
-        println!(
-            "[CloudAI] blocked origin=Background purpose={} endpoint={} (zero network I/O)",
-            req.purpose, safe_endpoint
-        );
+        crate::logging::log_event("CloudAI", "blocked_background_request");
         return Err(InferenceError::BackgroundBlocked);
     }
 
@@ -542,7 +539,7 @@ async fn send_cloud_request(
     let response = match builder.send().await {
         Ok(r) => r,
         Err(e) => {
-            let latency_ms = started.elapsed().as_millis();
+            let _latency_ms = started.elapsed().as_millis();
             let net_cat = if e.is_timeout() {
                 "network_timeout"
             } else if e.is_connect() {
@@ -550,18 +547,7 @@ async fn send_cloud_request(
             } else {
                 "network_error"
             };
-            println!(
-                "{}",
-                format_cloud_log(
-                    seq,
-                    req.purpose,
-                    req.origin,
-                    req.model_key,
-                    safe_endpoint,
-                    net_cat,
-                    latency_ms,
-                )
-            );
+            crate::logging::log_category_err("CloudAI", net_cat);
             if !req.bypass_breaker {
                 _probe_guard.disarm();
                 let msg = format!("Cloud AI network error ({net_cat}).");
@@ -588,19 +574,8 @@ async fn send_cloud_request(
         .unwrap_or(60)
         .max(1);
 
-    let status_str = status_u16.to_string();
-    println!(
-        "{}",
-        format_cloud_log(
-            seq,
-            req.purpose,
-            req.origin,
-            req.model_key,
-            safe_endpoint,
-            &status_str,
-            latency_ms,
-        )
-    );
+    let _ = (seq, latency_ms);
+    crate::logging::log_event("CloudAI", "response_received");
 
     if status.is_success() {
         _probe_guard.disarm();
@@ -699,7 +674,7 @@ impl InferenceProvider for CloudProvider {
     async fn prompt(&self, prompt: &str, origin: InferenceOrigin) -> Result<String, InferenceError> {
         if origin == InferenceOrigin::Background {
             CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
-            println!("[CloudAI] blocked origin=Background purpose=prompt (zero network I/O)");
+            crate::logging::log_event("CloudAI", "blocked_background_prompt");
             return Err(InferenceError::BackgroundBlocked);
         }
 
@@ -752,7 +727,7 @@ impl InferenceProvider for CloudProvider {
     ) -> Result<(Vec<f32>, String, String), InferenceError> {
         if origin == InferenceOrigin::Background {
             CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
-            println!("[CloudAI] blocked origin=Background purpose=embed (zero network I/O)");
+            crate::logging::log_event("CloudAI", "blocked_background_embed");
             return Err(InferenceError::BackgroundBlocked);
         }
 
@@ -821,7 +796,7 @@ impl InferenceProvider for CloudProvider {
     ) -> Result<bool, InferenceError> {
         if origin == InferenceOrigin::Background {
             CLOUD_BLOCKED_BG_COUNT.fetch_add(1, Ordering::Relaxed);
-            println!("[CloudAI] blocked origin=Background purpose=check_health (zero network I/O)");
+            crate::logging::log_event("CloudAI", "blocked_background_health");
             return Err(InferenceError::BackgroundBlocked);
         }
 

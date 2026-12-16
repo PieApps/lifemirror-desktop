@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { X, Sparkles, Copy, CheckCheck, BookOpen, Moon, Compass, Award, Check, Play, Camera } from 'lucide-react';
 import { formatDuration } from '../utils/formatDuration';
 import { sound } from '../utils/sound';
+import { logger } from '../utils/logger';
 import { generateFlowPostcard } from '../utils/postcardGenerator';
 
 interface EveningEpilogueModalProps {
@@ -125,7 +126,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       sound.playIgniteFocus();
       setIsSealed(true);
     } catch (err) {
-      console.error('Failed to seal chapter in vault:', err);
+      logger.error("EveningEpilogueModal", "seal_chapter_failed");
     } finally {
       sealInFlightRef.current = false;
       setIsSealing(false);
@@ -186,7 +187,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
-      console.error('Failed to copy epilogue:', err);
+      logger.error("EveningEpilogueModal", "copy_epilogue_failed");
     }
   };
 
@@ -226,7 +227,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
       setPostcardCopied(true);
       setTimeout(() => setPostcardCopied(false), 3000);
     } catch (err) {
-      console.error('Failed to export flow postcard:', err);
+      logger.error("EveningEpilogueModal", "export_postcard_failed");
     } finally {
       setIsExportingPostcard(false);
     }

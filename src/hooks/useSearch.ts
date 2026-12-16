@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode } from "../types";
+import { logger } from "../utils/logger";
 
 export function useSearch() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -37,20 +38,20 @@ export function useSearch() {
         if (rawResultsResult.status === "fulfilled") {
           setSearchResults(rawResultsResult.value);
         } else {
-          console.error("Raw search failed:", rawResultsResult.reason);
+          logger.error("useSearch", "raw_search_failed");
           setSearchResults([]);
         }
 
         if (memoryResultsResult.status === "fulfilled") {
           setMemoryResults(memoryResultsResult.value);
         } else {
-          console.error("Memory search failed:", memoryResultsResult.reason);
+          logger.error("useSearch", "memory_search_failed");
           setMemoryResults([]);
         }
 
       } catch (err) {
         if (requestIdRef.current !== reqId) return;
-        console.error("Search failed:", err);
+        logger.error("useSearch", "search_failed");
       } finally {
         if (requestIdRef.current === reqId) {
           setIsSearching(false);

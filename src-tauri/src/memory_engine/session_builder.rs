@@ -23,8 +23,8 @@ impl SessionBuilder {
         // Parse the first timestamp; skip the entire batch if it is unparseable.
         let first_start = match chrono::DateTime::parse_from_rfc3339(&events[0].timestamp) {
             Ok(t) => t,
-            Err(e) => {
-                eprintln!("session_builder: cannot parse first event timestamp '{}': {}", events[0].timestamp, e);
+            Err(_) => {
+                crate::logging::log_category_err("session_builder", "invalid_first_timestamp");
                 return sessions;
             }
         };
@@ -37,8 +37,8 @@ impl SessionBuilder {
             // create a ~50-year gap and incorrectly split all subsequent sessions.
             let current_time = match chrono::DateTime::parse_from_rfc3339(&event.timestamp) {
                 Ok(t) => t,
-                Err(e) => {
-                    eprintln!("session_builder: skipping event with bad timestamp '{}': {}", event.timestamp, e);
+                Err(_) => {
+                    crate::logging::log_category_err("session_builder", "invalid_event_timestamp");
                     continue;
                 }
             };

@@ -27,7 +27,7 @@ impl ResumeBuilder {
     }
 
     pub async fn generate_context(&self, project_id: Option<i64>) -> Result<ResumeContextResponse, String> {
-        println!("[ResumeContext] generate_context called with project_id: {:?}", project_id);
+        crate::logging::log_event("ResumeContext", "generate_context_started");
         let project = match project_id {
             Some(_id) => {
                 self.db.get_recent_active_project().map_err(|e| e.to_string())?
@@ -35,10 +35,8 @@ impl ResumeBuilder {
             None => self.db.get_recent_active_project().map_err(|e| e.to_string())?,
         };
 
-        if let Some(ref p) = project {
-            println!("[ResumeContext] Found project: {:?}", p);
-        } else {
-            println!("[ResumeContext] No project found!");
+        if project.is_none() {
+            crate::logging::log_event("ResumeContext", "no_recent_project");
         }
 
         let project = project.ok_or("No recent project found to resume.")?;
@@ -47,8 +45,6 @@ impl ResumeBuilder {
         let recent_sessions = self.db.get_recent_sessions_for_project(p_id, 3).unwrap_or_default();
         let recent_files = self.db.get_recent_files_for_project(p_id, 10).unwrap_or_default();
         let recent_journals = self.db.get_journal_entries(5).unwrap_or_default();
-
-        println!("[ResumeContext] Found {} recent sessions, {} recent files, {} recent journals", recent_sessions.len(), recent_files.len(), recent_journals.len());
 
         let session_summaries: String = recent_sessions
             .iter()
@@ -115,10 +111,10 @@ Your output MUST be a single valid JSON object with no comments, no markdown, an
                 };
                 match serde_json::from_str::<ResumeContextResponse>(clean_json) {
                     Ok(parsed) => return Ok(parsed),
-                    Err(e) => eprintln!("[ResumeContext] JSON parse failed: {}\nRaw response: {}", e, response_text),
+                    Err(_) => crate::logging::log_category_err("ResumeContext", "json_parse_failed"),
                 }
             }
-            Err(e) => eprintln!("[ResumeContext] AI inference failed: {}. Using fallback.", e),
+            Err(_) => crate::logging::log_category_err("ResumeContext", "ai_inference_failed"),
         }
 
         // Fallback rule-based context

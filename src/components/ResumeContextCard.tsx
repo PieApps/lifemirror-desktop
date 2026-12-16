@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { ResumeContextResponse } from "../types/resume";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { logger } from "../utils/logger";
 
 interface Props {
   context: ResumeContextResponse;
@@ -31,7 +32,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
         await openPath(path);
       }
     } catch (e) {
-      console.error("Failed to open path:", e);
+      logger.error("ResumeContextCard", "open_path_failed");
     }
   };
 

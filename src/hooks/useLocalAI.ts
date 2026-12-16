@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, SubSessionEvent, ChatMessage, DailySummary } from "../types";
+import { logger } from "../utils/logger";
 
 // ─── Helpers ────────────────────────────────────────────────
 
@@ -84,10 +85,9 @@ export function useLocalAI({
     };
   }, []);
 
-  const debugLog = (msg: string) => {
+  const debugLog = (_msg: string) => {
     if (import.meta.env.DEV && !isIncognitoRef.current) {
-      console.log(msg);
-      invoke("log_debug", { msg }).catch(() => {});
+      logger.debug("useLocalAI", "ai_flow_event");
     }
   };
 
@@ -97,7 +97,7 @@ export function useLocalAI({
       const reflection = await invoke<string>("get_db_setting", { key: "last_ai_reflection" });
       if (reflection && reflection !== "false") setAiReflection(reflection);
     } catch (e) {
-      console.error("Failed to load reflection:", e);
+      logger.error("useLocalAI", "load_reflection_failed");
     }
   };
 
@@ -289,8 +289,8 @@ ${compileContextRollup()}`;
     try {
       // Just-In-Time (JIT) memory indexing only in Local mode (never in Cloud mode)
       if (aiMode === "local") {
-        invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-          console.debug("JIT memory sync notice:", e);
+        invoke("sync_day_memories", { date: selectedDate }).catch(() => {
+          logger.debug("useLocalAI", "jit_memory_sync_notice");
         });
       }
 
@@ -344,7 +344,7 @@ Insights (exactly 3 lines):`;
       const tagged = `[Local: ${aiModel}]\n\n${data.response || "No response received."}`;
       setAiReflection(tagged);
     } catch (err: any) {
-      console.error(err);
+      logger.error("useLocalAI", "generate_reflection_failed");
       if (aiMode === "cloud") {
         setAiReflection(`Cloud AI reflection failed: ${err.message || err}. Check your API key and network connection in Settings.`);
       } else {
@@ -370,7 +370,7 @@ Insights (exactly 3 lines):`;
       const suggestions = await invoke<string[]>("generate_chat_suggestions");
       setChatSuggestions(suggestions);
     } catch (e) {
-      console.error("Failed to generate chat suggestions:", e);
+      logger.error("useLocalAI", "generate_chat_suggestions_failed");
     } finally {
       suggestionsInFlightRef.current = false;
       setLoadingSuggestions(false);
@@ -426,8 +426,8 @@ Insights (exactly 3 lines):`;
 
     // On-Demand JIT memory sync only in Local mode (never in Cloud mode)
     if (aiMode === "local") {
-      invoke("sync_day_memories", { date: selectedDate }).catch((e) => {
-        console.debug("JIT chat sync notice:", e);
+      invoke("sync_day_memories", { date: selectedDate }).catch(() => {
+        logger.debug("useLocalAI", "jit_chat_sync_notice");
       });
     }
 
@@ -459,8 +459,8 @@ Insights (exactly 3 lines):`;
           { date: selectedDate, role: "assistant", content: "", timestamp: new Date().toISOString() }
         ]);
         currentHistory = history;
-      } catch (err: any) {
-        console.error(err);
+      } catch {
+        logger.error("useLocalAI", "save_user_chat_message_failed");
         chatInFlightRef.current = false;
         setChatLoading(false);
         return;
@@ -512,10 +512,10 @@ Insights (exactly 3 lines):`;
               if (next.length > 0) next[next.length - 1].content = replyWithTag;
               return next;
             });
-            invoke("add_chat_message", { date: selectedDate, role: "assistant", content: replyWithTag }).catch(console.error);
+            invoke("add_chat_message", { date: selectedDate, role: "assistant", content: replyWithTag }).catch(() => logger.error("useLocalAI", "save_cloud_chat_reply_failed"));
           }
         } catch (err: any) {
-          console.error("Cloud chat error:", err);
+          logger.error("useLocalAI", "cloud_chat_error");
           const errMsg = `Cloud AI error: ${err.message || err}`;
           if (isIncognito) {
             setVolatileChatHistory(prev => {
@@ -631,7 +631,7 @@ Insights (exactly 3 lines):`;
               });
             }
           } catch (jsonErr) {
-            console.warn("Failed to parse stream chunk:", jsonErr);
+            logger.warn("useLocalAI", "parse_stream_chunk_failed");
           }
         }
       }
@@ -647,10 +647,10 @@ Insights (exactly 3 lines):`;
     } catch (err: any) {
       debugLog(`[DEBUG Chat Flow] Caught error during request: ${err.message || err}`);
       if (err.name === "AbortError") {
-        console.log("Chat stream request aborted.");
+        logger.info("useLocalAI", "chat_stream_aborted");
         return;
       }
-      console.error(err);
+      logger.error("useLocalAI", "chat_stream_failed");
       const errText = `Failed to get response: ${err.message || err}. Ensure AI engine is running at ${aiUrl} and '${aiModel}' model is pulled.`;
       
       if (isIncognito) {
@@ -695,7 +695,7 @@ Insights (exactly 3 lines):`;
         await invoke("clear_chat_history", { date: selectedDate });
         setChatMessages([]);
       } catch (err) {
-        console.error("Failed to clear chat history from database:", err);
+        logger.error("useLocalAI", "clear_chat_history_failed");
       }
     }
   };

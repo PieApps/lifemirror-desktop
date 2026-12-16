@@ -19,6 +19,7 @@ import { type TimelineNode, type SubSessionEvent, formatCleanTitle } from "./com
 import TimelineSidebar from "./components/TimelineSidebar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { calculateNonOverlappingDuration } from "./utils/formatDuration";
+import { logger } from "./utils/logger";
 
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const JournalModal = lazy(() => import("./components/JournalModal").then((m) => ({ default: m.JournalModal })));
@@ -454,7 +455,7 @@ function App() {
       const result = await invoke<ResumeContextResponse>("generate_resume_context", { projectId: null });
       setResumeContext(result);
     } catch (e) {
-      console.error("Failed to generate resume context:", e);
+      logger.error("App", "generate_resume_context_failed");
       setResumeError(typeof e === "string" ? e : "Failed to generate context. Please check if your AI engine is running and you have recent activity.");
     } finally {
       resumeInFlightRef.current = false;

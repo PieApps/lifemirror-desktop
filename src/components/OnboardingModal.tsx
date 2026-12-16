@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { logger } from "../utils/logger";
 import { 
   Sparkles, 
   ShieldCheck, 
@@ -55,7 +56,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         await onSelectAiMode(selectedMode);
       }
     } catch (err) {
-      console.error("Failed to save onboarding AI mode:", err);
+      logger.error("OnboardingModal", "save_ai_mode_failed");
     } finally {
       onClose();
     }

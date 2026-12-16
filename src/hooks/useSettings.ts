@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { logger } from "../utils/logger";
 import {
   enable as enableAutostart,
   disable as disableAutostart,
@@ -104,7 +105,7 @@ export function useSettings() {
       const list = await invoke<ExclusionEntry[]>("get_excluded_domains");
       setExcludedDomains(list);
     } catch (e) {
-      console.error("Failed to load excluded domains:", e);
+      logger.error("useSettings", "load_excluded_domains_failed");
     }
   }, []);
 
@@ -113,7 +114,7 @@ export function useSettings() {
       const notes = await invoke<JournalEntry[]>("get_unattached_journal_notes");
       setUnattachedNotes(notes);
     } catch (e) {
-      console.error("Failed to load unattached notes:", e);
+      logger.error("useSettings", "load_unattached_notes_failed");
     }
   }, []);
 
@@ -238,13 +239,13 @@ export function useSettings() {
           const autostartActive = await isAutostartActive();
           setIsAutostartEnabled(autostartActive);
         } catch (autostartErr) {
-          console.error("Autostart plugin error:", autostartErr);
+          logger.error("useSettings", "autostart_plugin_error");
         }
 
         const active = await invoke<boolean>("is_tracking_active");
         setTrackingActive(active);
       } catch (e) {
-        console.error("Failed to load settings:", e);
+        logger.error("useSettings", "load_settings_failed");
       }
     };
     loadSettings();
@@ -274,7 +275,7 @@ export function useSettings() {
     try {
       await invoke("set_db_setting", { key: "min_log_duration", value: String(clamped) });
     } catch (e) {
-      console.error("Failed to save min_log_duration setting:", e);
+      logger.error("useSettings", "save_min_log_duration_failed");
     }
   };
 
@@ -284,7 +285,7 @@ export function useSettings() {
     try {
       await invoke("set_db_setting", { key: "min_sub_session_duration", value: String(clamped) });
     } catch (e) {
-      console.error("Failed to save min_sub_session_duration setting:", e);
+      logger.error("useSettings", "save_min_sub_session_duration_failed");
     }
   };
 
@@ -300,13 +301,13 @@ export function useSettings() {
         try {
           await invoke("fix_autostart_registry_path");
         } catch (fixErr) {
-          console.error("Failed to fix autostart registry path quoting:", fixErr);
+          logger.error("useSettings", "fix_autostart_registry_failed");
         }
       } else {
         await disableAutostart();
       }
     } catch (e) {
-      console.error("Failed to toggle autostart registry:", e);
+      logger.error("useSettings", "toggle_autostart_failed");
       setIsAutostartEnabled(!nextState);
       throw e;
     }
@@ -324,8 +325,8 @@ export function useSettings() {
     checkAiAvailability(finalUrl);
     try {
       await invoke("set_db_setting", { key: "ollama_url", value: sanitizedUrl });
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("useSettings", "save_ollama_url_failed");
     }
   };
 
@@ -334,8 +335,8 @@ export function useSettings() {
     setOllamaModel(model);
     try {
       await invoke("set_db_setting", { key: "ollama_model", value: sanitizedModel });
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("useSettings", "save_ollama_model_failed");
     }
   };
 
@@ -361,7 +362,7 @@ export function useSettings() {
       const newState = await invoke<boolean>("toggle_incognito");
       setIsIncognito(newState);
     } catch (e) {
-      console.error("Failed to toggle incognito:", e);
+      logger.error("useSettings", "toggle_incognito_failed");
     }
   };
 
@@ -370,7 +371,7 @@ export function useSettings() {
       const newState = await invoke<boolean>("toggle_tracking");
       setTrackingActive(newState);
     } catch (e) {
-      console.error("Failed to toggle tracking:", e);
+      logger.error("useSettings", "toggle_tracking_failed");
     }
   };
 
@@ -379,7 +380,7 @@ export function useSettings() {
     try {
       await invoke("set_db_setting", { key: "ai_processing_mode", value: mode });
     } catch (e) {
-      console.error("Failed to update ai_processing_mode:", e);
+      logger.error("useSettings", "update_ai_processing_mode_failed");
     }
   };
 
@@ -390,7 +391,7 @@ export function useSettings() {
       await invoke("set_db_setting", { key: "ai_setup_completed", value: "true" });
       setHasCompletedAiSetup(true);
     } catch (e) {
-      console.error("Failed to update ai_provider:", e);
+      logger.error("useSettings", "update_ai_provider_failed");
     }
   };
 
@@ -417,7 +418,7 @@ export function useSettings() {
       await invoke("set_db_setting", { key: "cloud_disclosure_accepted", value: "true" });
       await invoke("set_db_setting", { key: "ai_setup_completed", value: "true" });
     } catch (e) {
-      console.error("Failed to save cloud config:", e);
+      logger.error("useSettings", "save_cloud_config_failed");
     }
   };
 
@@ -428,7 +429,7 @@ export function useSettings() {
     try {
       await invoke("clear_cloud_ai_key");
     } catch (e) {
-      console.error("Failed to clear cloud AI key:", e);
+      logger.error("useSettings", "clear_cloud_ai_key_failed");
     }
   };
 
@@ -437,7 +438,7 @@ export function useSettings() {
     try {
       await invoke("set_db_setting", { key: "has_seen_on_demand_notice", value: "true" });
     } catch (e) {
-      console.error("Failed to dismiss on_demand notice:", e);
+      logger.error("useSettings", "dismiss_on_demand_notice_failed");
     }
   };
 

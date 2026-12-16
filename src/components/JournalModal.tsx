@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { X, Save, MessageSquare } from "lucide-react";
 import { ActivityNode, TimelineNode, formatCleanTitle, getGroupedSessionTitle } from "./SCurveTimeline";
+import { logger } from "../utils/logger";
 
 interface JournalModalProps {
   activity: ActivityNode | TimelineNode | any | null;
@@ -37,7 +38,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
       setNotes("");
       onClose();
     } catch (err) {
-      console.error("Failed to save journal:", err);
+      logger.error("JournalModal", "save_journal_failed");
     } finally {
       setSaving(false);
     }

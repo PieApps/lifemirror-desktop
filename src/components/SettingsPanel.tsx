@@ -11,6 +11,7 @@ import { ConfirmModal } from "./ConfirmModal";
 import { CATEGORIES, ActivityCategory, getCategoryOverrides, saveCategoryOverrides, CategoryOverrides } from "../utils/categoryMapper";
 import { ExclusionEntry, PurgePreview, PurgeReport, JournalEntry } from "../types";
 import { normalizeDomain } from "../utils/domainRules";
+import { logger } from "../utils/logger";
 
 type SettingsTab = "general" | "focus" | "ai" | "about";
 
@@ -143,7 +144,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setTimeout(() => setVaultSaveMessage(null), 5000);
       setIsClearVaultModalOpen(false);
     } catch (err) {
-      console.error("Failed to clear vault:", err);
+      logger.error("SettingsPanel", "clear_vault_failed");
     } finally {
       setIsClearingVault(false);
     }
@@ -152,7 +153,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   React.useEffect(() => {
     invoke<string>("get_vault_directory")
       .then((p) => setVaultPathInput(p))
-      .catch((err) => console.error("Failed to get vault dir:", err));
+      .catch(() => logger.error("SettingsPanel", "get_vault_dir_failed"));
   }, []);
 
   const handleSaveVaultPath = async () => {
@@ -164,7 +165,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setVaultSaveMessage("Vault location updated successfully!");
       setTimeout(() => setVaultSaveMessage(null), 3000);
     } catch (err) {
-      console.error("Failed to set vault dir:", err);
+      logger.error("SettingsPanel", "set_vault_dir_failed");
       setVaultSaveMessage("Failed to update vault path");
     } finally {
       setIsSavingVaultPath(false);
@@ -175,7 +176,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     try {
       await openPath(vaultPathInput);
     } catch (err) {
-      console.error("Failed to open vault folder:", err);
+      logger.error("SettingsPanel", "open_vault_folder_failed");
     }
   };
 
@@ -186,7 +187,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setVaultSaveMessage("Reset to default location.");
       setTimeout(() => setVaultSaveMessage(null), 3000);
     } catch (err) {
-      console.error("Failed to reset vault dir:", err);
+      logger.error("SettingsPanel", "reset_vault_dir_failed");
     }
   };
   const [localCloudKey, setLocalCloudKey] = React.useState(cloudApiKey);
@@ -273,7 +274,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setPurgeExistingHistory(true);
       setPurgeModalOpen(true);
     } catch (err: any) {
-      console.error("Failed to preview purge:", err);
+      logger.error("SettingsPanel", "preview_purge_failed");
       setDomainInputError(String(err));
     }
   };
@@ -302,7 +303,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setLocalUnattachedNotes(updatedNotes);
       }
     } catch (err: any) {
-      console.error("Failed to exclude domain:", err);
+      logger.error("SettingsPanel", "exclude_domain_failed");
       setDomainInputError(String(err));
     } finally {
       setIsPurging(false);
@@ -319,7 +320,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setLocalExcludedDomains(updated);
       }
     } catch (err) {
-      console.error("Failed to remove excluded domain:", err);
+      logger.error("SettingsPanel", "remove_excluded_domain_failed");
     }
   };
 
@@ -329,7 +330,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setCopiedNoteId(note.id || -1);
       setTimeout(() => setCopiedNoteId(null), 2000);
     } catch (err) {
-      console.error("Failed to copy note:", err);
+      logger.error("SettingsPanel", "copy_note_failed");
     }
   };
   const [appVersion, setAppVersion] = React.useState<string>("");
@@ -350,7 +351,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setCopiedExtLink(true);
       setTimeout(() => setCopiedExtLink(false), 2500);
     } catch (err) {
-      console.error("Failed to copy extension link", err);
+      logger.error("SettingsPanel", "copy_extension_link_failed");
     }
   };
 
@@ -381,7 +382,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setCustomQuote(quote);
       }
     } catch (e) {
-      console.error("Failed to load toast custom image", e);
+      logger.error("SettingsPanel", "load_custom_image_failed");
     }
   };
 
@@ -390,14 +391,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       const rules = await invoke<Array<{id: number, rule_type: string, value: string, is_active: boolean}>>("get_distraction_rules_list");
       setDistractionRules(rules);
     } catch (err) {
-      console.error("Failed to load distraction rules:", err);
+      logger.error("SettingsPanel", "load_distraction_rules_failed");
     }
   };
 
   React.useEffect(() => {
     loadRules();
     loadSettings();
-    getVersion().then(setAppVersion).catch(console.error);
+    getVersion().then(setAppVersion).catch(() => logger.error("SettingsPanel", "get_version_failed"));
   }, []);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -436,7 +437,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           await invoke("set_db_setting", { key: "toast_custom_image", value: resizedBase64 });
           setCustomImage(resizedBase64);
         } catch (err) {
-          console.error("Failed to save custom image", err);
+          logger.error("SettingsPanel", "save_custom_image_failed");
         }
       };
       img.src = base64String;
@@ -449,7 +450,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       await invoke("set_db_setting", { key: "toast_custom_image", value: "" });
       setCustomImage(null);
     } catch (err) {
-      console.error("Failed to clear custom image", err);
+      logger.error("SettingsPanel", "clear_custom_image_failed");
     }
   };
 
@@ -457,7 +458,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     try {
       await invoke("set_db_setting", { key: "toast_custom_quote", value: customQuote.trim() });
     } catch (err) {
-      console.error("Failed to save custom quote", err);
+      logger.error("SettingsPanel", "save_custom_quote_failed");
     }
   };
 
@@ -502,7 +503,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setNewRuleValue("");
       await loadRules();
     } catch (err) {
-      console.error("Failed to add rule:", err);
+      logger.error("SettingsPanel", "add_rule_failed");
     }
   };
 
@@ -511,7 +512,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       await invoke("delete_distraction_rule", { id });
       await loadRules();
     } catch (err) {
-      console.error("Failed to delete rule:", err);
+      logger.error("SettingsPanel", "delete_rule_failed");
     }
   };
 
@@ -1740,8 +1741,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                             await navigator.clipboard.writeText("ollama run llama3.2");
                             setCopiedOllamaCmd(true);
                             setTimeout(() => setCopiedOllamaCmd(false), 2000);
-                          } catch (e) {
-                            console.error(e);
+                          } catch {
+                            logger.error("SettingsPanel", "clear_cloud_ai_key_failed");
                           }
                         }}
                         className="px-2 py-1 rounded bg-[var(--surface-color)] hover:bg-zinc-500/20 text-[10px] font-medium text-[var(--text-color)] border border-[var(--border-color)] flex items-center gap-1 cursor-pointer shrink-0"
@@ -1757,8 +1758,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         onClick={async () => {
                           try {
                             await openUrl("https://ollama.com");
-                          } catch (err) {
-                            console.error(err);
+                          } catch {
+                            logger.error("SettingsPanel", "retry_failed_memory_nodes_failed");
                           }
                         }}
                         className="text-[11px] text-emerald-400 hover:underline font-medium inline-flex items-center gap-1 cursor-pointer"

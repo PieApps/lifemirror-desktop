@@ -255,11 +255,21 @@ To allow seamless background monitoring and control, the application registers a
 3. **State Management**: The reference to the dynamic tracking action item is managed inside a native Tauri state struct (`TrayMenuState`). When the user toggles tracking or incognito from the React frontend, the Tauri commands update the tray action text ("Pause Tracking" / "Resume Tracking") and swap the tray icon (Normal, Gray/Paused, or Amber/Incognito) dynamically in Rust.
 4. **Events Sync**: When modified directly from the system tray context menu, the backend updates settings in SQLite, dynamically updates the menu item text and tray icon, and emits global events (`"incognito-changed"` and `"tracking-changed"`) to sync the React UI in real time.
 
-### Background Hide & Close Behavior
+### Background Hide, Close & Single-Instance Behavior
 Standard window close requests are intercepted:
 - **Hook**: Intercepted in `lib.rs` inside the `on_window_event` hook for `WindowEvent::CloseRequested`.
 - **Logic**: The handler always prevents window destruction (`api.prevent_close()`) and hides the window (`window.hide()`) to keep the application running in the background.
 - **Background Notification**: On the very first hide trigger, the backend registers the hide action and triggers a native Linux `notify-send` system notification informing the user that the process continues tracking in the background and that they can quit from the tray icon.
+- **Single-Instance Startup Ordering**: In `lib.rs::run()`, `tauri_plugin_single_instance` is registered **first** in `tauri::Builder::default()` (immediately after headless `--native-host` / `chrome-extension://` routing), while `install_native_host_manifest()`, `DbState::init_or_migrate`, rollup, backfill, `MemoryQueue`, and `vault::sync_*` execute inside `.setup()`. A second GUI launch exits immediately without running DB or backfill work and calls `unminimize()`, `show()`, `set_focus()`, and `request_user_attention(Some(UserAttentionType::Informational))` on the existing `"main"` window (matching `show_main` and the tray `"open"` / left-click handlers).
+
+### Redacted Zero-Log Diagnostics (`logging.rs`, `logger.ts`)
+To ensure runtime diagnostics never expose encryption keys, passphrases, SQL statements, URLs, vault paths, or window/app titles (including in development builds):
+- **Rust Backend (`src-tauri/src/logging.rs`)**:
+  - `logging::init_logging()` installs a `RedactedLogger` (`log::LevelFilter::Warn`, suppressing third-party crates such as `reqwest`, `tauri`, `rusqlite`, `hyper`, `tokio`, `tao`, and `wry`) and a location-only panic hook (`[panic] unhandled_panic at <file>:<line>`). No `tauri-plugin-log` or disk log file is configured.
+  - Internal lifecycle and error logs use `logging::log_event` and `logging::log_category_err`, which write static category tags strictly to `stderr` so the native messaging `stdout` 4-byte length-prefixed JSON protocol remains untouched.
+  - The `log_debug` Tauri command is a no-op.
+- **Frontend (`src/utils/logger.ts`)**:
+  - `logger` suppresses `info`/`debug` output and emits only static `[component] category` tags on `warn`/`error` across components, hooks, and utilities.
 
 ### Launch on Startup (Autostart)
 Boot integration is managed natively:

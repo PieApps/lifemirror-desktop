@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Edit2, MessageSquare, Trash2, FileText, Sparkles, Copy, FolderOpen, CheckCheck, Layers, ChevronDown, ChevronUp, Shield } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl, openPath } from '@tauri-apps/plugin-opener';
+import { logger } from '../utils/logger';
 import { TimelineNode, getGroupedSessionTitle, formatCleanTitle } from './SCurveTimeline';
 import AppIcon, { extractDomain } from './AppIcon';
 import { ConfirmModal } from './ConfirmModal';
@@ -169,7 +170,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       await compileMarkdown(summaryText);
       sound.playFocusIgnite();
     } catch (e) {
-      console.error("Failed to update summary", e);
+      logger.error("TimelineSidebar", "update_summary_failed");
     }
   };
 
@@ -218,7 +219,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
             onDeleteLog(activityId);
           }
         } catch (err) {
-          console.error("Failed to add domain exclusion:", err);
+          logger.error("TimelineSidebar", "add_domain_exclusion_failed");
         } finally {
           setConfirmModal(prev => ({ ...prev, isOpen: false }));
         }
@@ -448,11 +449,11 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
         });
         setSavedPath(relPath);
       } catch (saveErr) {
-        console.warn("Could not auto-save session note to vault:", saveErr);
+        logger.warn("TimelineSidebar", "autosave_session_note_failed");
       }
       return md;
     } catch (err) {
-      console.error("Failed to compile session markdown:", err);
+      logger.error("TimelineSidebar", "compile_session_markdown_failed");
       return undefined;
     } finally {
       setIsCompiling(false);
@@ -490,7 +491,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       await compileMarkdown(enriched);
       sound.playFocusIgnite();
     } catch (err) {
-      console.error("AI enrichment failed:", err);
+      logger.error("TimelineSidebar", "ai_enrichment_failed");
     } finally {
       enrichInFlightRef.current = false;
       setIsEnriching(false);
@@ -517,7 +518,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       setSavedPath(relPath);
       sound.playCelebration();
     } catch (err) {
-      console.error("Failed to immortalize session to vault:", err);
+      logger.error("TimelineSidebar", "immortalize_session_failed");
     }
   };
 
@@ -529,7 +530,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       await openPath(fullFilePath);
       sound.playClick();
     } catch (err) {
-      console.error("Failed to open file in editor:", err);
+      logger.error("TimelineSidebar", "open_file_in_editor_failed");
     }
   };
 
@@ -548,7 +549,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       setIsEditingNote(false);
       sound.playClick();
     } catch (err) {
-      console.error("Failed to save edited note:", err);
+      logger.error("TimelineSidebar", "save_edited_note_failed");
     }
   };
 
@@ -917,7 +918,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                                 e.preventDefault();
                                 e.stopPropagation();
                                 if (event.url && isSafeHttpUrl(event.url)) {
-                                  openUrl(event.url).catch((err) => console.warn("Failed to open external url:", err));
+                                  openUrl(event.url).catch(() => logger.warn("TimelineSidebar", "open_external_url_failed"));
                                 }
                               }}
                               className="text-violet-400 hover:underline px-1 py-0.5 rounded hover:bg-violet-500/10 transition-colors cursor-pointer text-[10px]"
@@ -1072,7 +1073,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
             setSavedPath(null);
             setIsDeleteNoteModalOpen(false);
           } catch (err) {
-            console.error("Failed to delete session note:", err);
+            logger.error("TimelineSidebar", "delete_session_note_failed");
           }
         }}
         onCancel={() => setIsDeleteNoteModalOpen(false)}

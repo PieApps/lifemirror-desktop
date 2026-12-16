@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
+import { logger } from "../utils/logger";
 import {
   Folder, FileText, Search, Plus, ExternalLink,
   Edit2, Check, RefreshCw, Copy, CheckCheck, BookOpen,
@@ -288,7 +289,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
         await loadFileContent(targetFile.relative_path);
       }
     } catch (err) {
-      console.error("Failed to list vault structure:", err);
+      logger.error("WikiVaultView", "list_vault_structure_failed");
     } finally {
       setIsLoading(false);
     }
@@ -306,7 +307,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
       }
     } catch (err) {
       if (activeLoadPathRef.current === relativePath) {
-        console.error("Failed to read vault file:", err);
+        logger.error("WikiVaultView", "read_vault_file_failed");
         setContent(`# Error\nCould not load \`${relativePath}\`.`);
       }
     } finally {
@@ -338,7 +339,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
       // Reload structure to update timestamps/size
       loadVaultStructure(selectedFile.relative_path);
     } catch (err) {
-      console.error("Failed to write vault file:", err);
+      logger.error("WikiVaultView", "write_vault_file_failed");
     } finally {
       setIsSaving(false);
     }
@@ -399,7 +400,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
       setNewNoteTitle("");
       await loadVaultStructure(relPath);
     } catch (err) {
-      console.error("Failed to create new note:", err);
+      logger.error("WikiVaultView", "create_note_failed");
     }
   };
 
@@ -413,7 +414,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
         await openPath(vaultPath);
       }
     } catch (err) {
-      console.error("Failed to open external editor:", err);
+      logger.error("WikiVaultView", "open_external_editor_failed");
     }
   };
 
@@ -495,7 +496,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               {vaultPath && (
                 <button
                   type="button"
-                  onClick={() => openPath(vaultPath).catch((err) => console.warn("Failed to open vault directory:", err))}
+                  onClick={() => openPath(vaultPath).catch(() => logger.warn("WikiVaultView", "open_vault_dir_failed"))}
                   className="p-0.5 hover:text-violet-400 transition-colors cursor-pointer ml-1"
                   title={`Open folder: ${vaultPath}`}
                 >
@@ -523,7 +524,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               try {
                 await invoke("sync_vault_all");
               } catch (e) {
-                console.warn("Failed to sync vault:", e);
+                logger.warn("WikiVaultView", "sync_vault_failed");
               }
               await loadVaultStructure(selectedFile?.relative_path);
             }}
@@ -1110,7 +1111,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
             setContent("");
             await loadVaultStructure();
           } catch (err) {
-            console.error("Failed to delete note:", err);
+            logger.error("WikiVaultView", "delete_note_failed");
           }
         }}
         onCancel={() => {
@@ -1132,7 +1133,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
             setContent("");
             await loadVaultStructure();
           } catch (err) {
-            console.error("Failed to clear vault:", err);
+            logger.error("WikiVaultView", "clear_vault_failed");
           }
         }}
         onCancel={() => setIsClearVaultModalOpen(false)}

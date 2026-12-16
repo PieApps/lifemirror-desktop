@@ -4,6 +4,7 @@ pub mod env;
 #[path = "inference/mod.rs"]
 pub mod inference;
 pub mod db;
+pub mod logging;
 pub mod native_msg;
 pub mod providers;
 pub mod tracker;
@@ -189,14 +190,14 @@ if ($res -eq "Retry") { Write-Output "Retry" } elseif ($res -eq "Ignore") { Writ
 fn install_native_host_manifest() {
     let current_env = env::AppEnvironment::detect(None);
     if !current_env.should_register_native_host() {
-        eprintln!("[native-host] Skipping native host manifest registration in {:?} environment", current_env);
+        logging::log_event("native-host", "skipping_manifest_registration");
         return;
     }
 
     let exe_path = match std::env::current_exe() {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("[native-host] Could not determine exe path: {e}");
+        Err(_) => {
+            logging::log_category_err("native-host", "exe_path_unavailable");
             return;
         }
     };
@@ -204,7 +205,7 @@ fn install_native_host_manifest() {
     let home = match get_home_dir() {
         Some(h) => h,
         None => {
-            eprintln!("[native-host] HOME / USERPROFILE not set, cannot install manifest");
+            logging::log_category_err("native-host", "home_dir_unset");
             return;
         }
     };
@@ -220,8 +221,8 @@ fn install_native_host_manifest() {
 
     let manifest = match serde_json::to_string_pretty(&manifest_value) {
         Ok(m) => m,
-        Err(e) => {
-            eprintln!("[native-host] Failed to serialize manifest JSON: {e}");
+        Err(_) => {
+            logging::log_category_err("native-host", "manifest_serialize_failed");
             return;
         }
     };
@@ -260,14 +261,14 @@ fn install_native_host_manifest() {
         if !browser_config.exists() {
             continue;
         }
-        if let Err(e) = std::fs::create_dir_all(dir) {
-            eprintln!("[native-host] Failed to create {}: {e}", dir.display());
+        if std::fs::create_dir_all(dir).is_err() {
+            logging::log_category_err("native-host", "manifest_dir_create_failed");
             continue;
         }
         let manifest_path = dir.join("com.lifemirror.desktop.json");
         match std::fs::write(&manifest_path, &manifest) {
-            Ok(_) => eprintln!("[native-host] Manifest installed: {}", manifest_path.display()),
-            Err(e) => eprintln!("[native-host] Failed to write {}: {e}", manifest_path.display()),
+            Ok(_) => logging::log_event("native-host", "manifest_installed"),
+            Err(_) => logging::log_category_err("native-host", "manifest_write_failed"),
         }
     }
 
@@ -349,11 +350,7 @@ fn get_db_path() -> PathBuf {
 
                 for legacy_path in candidates {
                     if legacy_path.exists() && legacy_path != target_db {
-                        eprintln!(
-                            "[vault] Migrating legacy database from {} to {}",
-                            legacy_path.display(),
-                            target_db.display()
-                        );
+                        logging::log_event("vault", "migrating_legacy_database");
                         if std::fs::copy(&legacy_path, &target_db).is_ok() {
                             let wal = legacy_path.with_extension("db-wal");
                             if wal.exists() {
@@ -1018,15 +1015,17 @@ fn hide_overlay(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn log_debug(msg: String) {
-    println!("[Frontend Chat] {}", msg);
+fn log_debug(_msg: String) {
+    // Redacted: frontend debug messages are intentionally not logged to stdout/stderr.
 }
 
 #[tauri::command]
 fn show_main(app: tauri::AppHandle) {
     if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
         let _ = main_win.show();
         let _ = main_win.set_focus();
+        let _ = main_win.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
 }
 
@@ -1141,8 +1140,10 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => {
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
                     let _ = window.show();
                     let _ = window.set_focus();
+                    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
                 }
             }
             "tracking" => {
@@ -1183,8 +1184,10 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
             } => {
                 let app = tray.app_handle();
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
                     let _ = window.show();
                     let _ = window.set_focus();
+                    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
                 }
             }
             _ => {}
@@ -1326,180 +1329,31 @@ fn get_app_environment(app: tauri::AppHandle) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    logging::init_logging();
     let args: Vec<String> = std::env::args().collect();
-    let db_path = get_db_path();
 
     // Route 1: Headless browser native messaging host execution mode
     if let Some(ext_arg) = args.iter().find(|arg| arg.starts_with("chrome-extension://")) {
         if !ALLOWED_NATIVE_ORIGINS.contains(&ext_arg.as_str()) {
-            eprintln!("[FATAL] Unauthorized native messaging extension origin: {ext_arg}");
+            logging::log_category_err("native-host", "unauthorized_origin");
             return;
         }
-        if let Err(e) = native_msg::run_native_host_loop(db_path) {
-            eprintln!("Native messaging loop exited with error: {:?}", e);
+        let db_path = get_db_path();
+        if native_msg::run_native_host_loop(db_path).is_err() {
+            logging::log_category_err("native-host", "loop_exited_with_error");
         }
         return;
     } else if args.iter().any(|arg| arg == "--native-host") {
-        if let Err(e) = native_msg::run_native_host_loop(db_path) {
-            eprintln!("Native messaging loop exited with error: {:?}", e);
+        let db_path = get_db_path();
+        if native_msg::run_native_host_loop(db_path).is_err() {
+            logging::log_category_err("native-host", "loop_exited_with_error");
         }
         return;
     }
 
     // Route 2: Graphical desktop application execution mode
-
-    // Auto-install native messaging host manifest for Chrome/Chromium.
-    // This runs silently on every launch so the manifest always reflects
-    // the current binary path — no manual setup required for users.
-    install_native_host_manifest();
-
-    let db_state = loop {
-        let err = match DbState::init_or_migrate(&db_path, &db::OsKeyStore::new()) {
-            Ok(db) => break db,
-            Err(e) => {
-                eprintln!("[FATAL] Could not unlock or initialize LifeMirror vault: {e}");
-                e
-            }
-        };
-
-        let action = show_vault_locked_dialog(&db_path, &err);
-        match action {
-            VaultLockAction::Retry => {
-                eprintln!("[vault] Retrying vault unlock...");
-                continue;
-            }
-            VaultLockAction::OpenFolder => {
-                if let Some(parent) = db_path.parent() {
-                    #[cfg(target_os = "linux")]
-                    let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-                    #[cfg(target_os = "windows")]
-                    let _ = std::process::Command::new("explorer").arg(parent).spawn();
-                    #[cfg(target_os = "macos")]
-                    let _ = std::process::Command::new("open").arg(parent).spawn();
-                }
-                continue;
-            }
-            VaultLockAction::ArchiveAndStartFresh => {
-                if confirm_archive_and_start_fresh(&db_path) {
-                    eprintln!("[vault] Creating fresh vault and archiving locked database...");
-                    match DbState::archive_and_start_fresh(&db_path, &db::OsKeyStore::new()) {
-                        Ok(fresh_db) => {
-                            eprintln!("[vault] Fresh vault initialized successfully.");
-                            break fresh_db;
-                        }
-                        Err(archive_err) => {
-                            eprintln!("[FATAL] Failed to archive and create fresh vault: {archive_err}");
-                            continue;
-                        }
-                    }
-                } else {
-                    eprintln!("[vault] User cancelled fresh vault creation.");
-                    continue;
-                }
-            }
-            VaultLockAction::Exit => {
-                eprintln!("[vault] Exiting application. Invariant preserved: database untouched.");
-                return;
-            }
-        }
-    };
-    let db_arc = Arc::new(db_state);
-
-    // Run DB daily rollup on startup
-    let db_rollup_clone = db_arc.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = db_rollup_clone.run_daily_rollup() {
-            eprintln!("Failed to run daily rollup: {:?}", e);
-        }
-    });
-
-    // Temp Backfill: Reclassify all existing nodes to populate projects (only if projects table is empty)
-    let db_backfill = db_arc.clone();
-    tauri::async_runtime::spawn(async move {
-        let needs_backfill = {
-            if let Ok(conn) = db_backfill.conn.lock() {
-                let count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0)).unwrap_or(0);
-                count == 0
-            } else {
-                false
-            }
-        };
-        if !needs_backfill {
-            return;
-        }
-
-        println!("[Backfill] Starting project classification backfill...");
-        let classifier = memory_engine::project_classifier::ProjectClassifier::new(db_backfill.clone());
-        
-        // Scope the database lock strictly to avoid Send errors across the await boundary
-        let nodes = {
-            if let Ok(conn) = db_backfill.conn.lock() {
-                let mut stmt = conn.prepare("SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp FROM memory_nodes").unwrap();
-                let iter = stmt.query_map([], |row| {
-                    Ok(crate::db::MemoryNode {
-                        id: Some(row.get(0)?),
-                        title: row.get(1)?,
-                        summary: row.get(2)?,
-                        node_type: row.get(3)?,
-                        importance_score: row.get(4)?,
-                        confidence: row.get(5)?,
-                        embedding_id: row.get(6)?,
-                        status: row.get(7)?,
-                        timestamp: row.get(8)?,
-                        activities: None,
-                        sub_events: None,
-                    })
-                }).unwrap();
-                iter.filter_map(Result::ok).collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            }
-        }; // conn and stmt are completely dropped here
-        
-        println!("[Backfill] Found {} nodes to reclassify", nodes.len());
-        for node in nodes {
-            let _ = classifier.classify_node(node).await;
-        }
-        println!("[Backfill] Project classification backfill complete.");
-    });
-
-    // Load initial configuration safely keeping radio logic intact
-    let is_incognito_init = db_arc
-        .get_setting("incognito")
-        .unwrap_or_else(|_| "false".to_string())
-        == "true";
-
-    let initial_tracking = if is_incognito_init {
-        false // If incognito is active, tracking cannot be active on launch
-    } else {
-        db_arc
-            .get_setting("tracking_active")
-            .unwrap_or_else(|_| "true".to_string())
-            == "true"
-    };
-    
-    let incognito_state = IncognitoState(Arc::new(std::sync::atomic::AtomicBool::new(is_incognito_init)));
-    let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(initial_tracking));
-    let active_activity = Arc::new(std::sync::Mutex::new(None));
-
-
-
-    // Spawn background idle state AI daily reflection builder
-    ai::start_idle_ai_summarizer(db_arc.clone());
-    
-    // Spawn Memory Engine Background Queue
-    crate::memory_engine::queue::MemoryQueue::new(db_arc.clone()).start();
-
-    // Initialize Knowledge Vault directory if needed
-    let vault_path = vault::resolve_vault_path(&db_arc);
-    let _ = vault::ensure_vault_initialized(&vault_path);
-    let _ = vault::sync_projects_to_vault(&db_arc, &vault_path);
-    let _ = vault::sync_recent_sessions_to_vault(&db_arc, &vault_path);
-
-    let db_arc_setup = db_arc.clone();
-    let incognito_state_tracker = incognito_state.clone();
-
-    // Build and run the Tauri app
+    // Register single-instance FIRST before any DB, backfill, or sidecar work so
+    // a second process immediately focuses the running window and exits.
     let single_instance_id = match env::AppEnvironment::detect(None) {
         env::AppEnvironment::Production => "com.lifemirror.desktop",
         env::AppEnvironment::Development => {
@@ -1521,19 +1375,170 @@ pub fn run() {
                 .dbus_id(single_instance_id)
                 .callback(|app, _args, _cwd| {
                     if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.unminimize();
                         let _ = window.show();
                         let _ = window.set_focus();
+                        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
                     }
                 })
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
-        .manage(db_arc.clone())
-        .manage(incognito_state.clone())
-        .manage(tracking_active.clone())
-        .manage(active_activity.clone())
         .setup(move |app| {
+            // Auto-install native messaging host manifest for Chrome/Chromium.
+            install_native_host_manifest();
+
+            let db_path = get_db_path();
+            let db_state = loop {
+                let err = match DbState::init_or_migrate(&db_path, &db::OsKeyStore::new()) {
+                    Ok(db) => break db,
+                    Err(e) => {
+                        logging::log_category_err("vault", "init_or_unlock_failed");
+                        e
+                    }
+                };
+
+                let action = show_vault_locked_dialog(&db_path, &err);
+                match action {
+                    VaultLockAction::Retry => {
+                        logging::log_event("vault", "retrying_unlock");
+                        continue;
+                    }
+                    VaultLockAction::OpenFolder => {
+                        if let Some(parent) = db_path.parent() {
+                            #[cfg(target_os = "linux")]
+                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+                            #[cfg(target_os = "windows")]
+                            let _ = std::process::Command::new("explorer").arg(parent).spawn();
+                            #[cfg(target_os = "macos")]
+                            let _ = std::process::Command::new("open").arg(parent).spawn();
+                        }
+                        continue;
+                    }
+                    VaultLockAction::ArchiveAndStartFresh => {
+                        if confirm_archive_and_start_fresh(&db_path) {
+                            logging::log_event("vault", "archiving_and_creating_fresh_vault");
+                            match DbState::archive_and_start_fresh(&db_path, &db::OsKeyStore::new()) {
+                                Ok(fresh_db) => {
+                                    logging::log_event("vault", "fresh_vault_initialized");
+                                    break fresh_db;
+                                }
+                                Err(_) => {
+                                    logging::log_category_err("vault", "archive_fresh_failed");
+                                    continue;
+                                }
+                            }
+                        } else {
+                            logging::log_event("vault", "fresh_vault_cancelled");
+                            continue;
+                        }
+                    }
+                    VaultLockAction::Exit => {
+                        logging::log_event("vault", "exiting_vault_untouched");
+                        app.handle().exit(0);
+                        return Ok(());
+                    }
+                }
+            };
+            let db_arc = Arc::new(db_state);
+
+            // Run DB daily rollup on startup
+            let db_rollup_clone = db_arc.clone();
+            std::thread::spawn(move || {
+                if db_rollup_clone.run_daily_rollup().is_err() {
+                    logging::log_category_err("rollup", "daily_rollup_failed");
+                }
+            });
+
+            // Temp Backfill: Reclassify all existing nodes to populate projects (only if projects table is empty)
+            let db_backfill = db_arc.clone();
+            tauri::async_runtime::spawn(async move {
+                let needs_backfill = {
+                    if let Ok(conn) = db_backfill.conn.lock() {
+                        let count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0)).unwrap_or(0);
+                        count == 0
+                    } else {
+                        false
+                    }
+                };
+                if !needs_backfill {
+                    return;
+                }
+
+                logging::log_event("Backfill", "starting_project_classification");
+                let classifier = memory_engine::project_classifier::ProjectClassifier::new(db_backfill.clone());
+
+                // Scope the database lock strictly to avoid Send errors across the await boundary
+                let nodes = {
+                    if let Ok(conn) = db_backfill.conn.lock() {
+                        let mut stmt = conn.prepare("SELECT id, title, summary, node_type, importance_score, confidence, embedding_id, status, timestamp FROM memory_nodes").unwrap();
+                        let iter = stmt.query_map([], |row| {
+                            Ok(crate::db::MemoryNode {
+                                id: Some(row.get(0)?),
+                                title: row.get(1)?,
+                                summary: row.get(2)?,
+                                node_type: row.get(3)?,
+                                importance_score: row.get(4)?,
+                                confidence: row.get(5)?,
+                                embedding_id: row.get(6)?,
+                                status: row.get(7)?,
+                                timestamp: row.get(8)?,
+                                activities: None,
+                                sub_events: None,
+                            })
+                        }).unwrap();
+                        iter.filter_map(Result::ok).collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    }
+                }; // conn and stmt are completely dropped here
+
+                for node in nodes {
+                    let _ = classifier.classify_node(node).await;
+                }
+                logging::log_event("Backfill", "project_classification_complete");
+            });
+
+            // Load initial configuration safely keeping radio logic intact
+            let is_incognito_init = db_arc
+                .get_setting("incognito")
+                .unwrap_or_else(|_| "false".to_string())
+                == "true";
+
+            let initial_tracking = if is_incognito_init {
+                false // If incognito is active, tracking cannot be active on launch
+            } else {
+                db_arc
+                    .get_setting("tracking_active")
+                    .unwrap_or_else(|_| "true".to_string())
+                    == "true"
+            };
+
+            let incognito_state = IncognitoState(Arc::new(std::sync::atomic::AtomicBool::new(is_incognito_init)));
+            let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(initial_tracking));
+            let active_activity = Arc::new(std::sync::Mutex::new(None));
+
+            // Spawn background idle state AI daily reflection builder
+            ai::start_idle_ai_summarizer(db_arc.clone());
+
+            // Spawn Memory Engine Background Queue
+            crate::memory_engine::queue::MemoryQueue::new(db_arc.clone()).start();
+
+            // Initialize Knowledge Vault directory if needed
+            let vault_path = vault::resolve_vault_path(&db_arc);
+            let _ = vault::ensure_vault_initialized(&vault_path);
+            let _ = vault::sync_projects_to_vault(&db_arc, &vault_path);
+            let _ = vault::sync_recent_sessions_to_vault(&db_arc, &vault_path);
+
+            app.manage(db_arc.clone());
+            app.manage(incognito_state.clone());
+            app.manage(tracking_active.clone());
+            app.manage(active_activity.clone());
+
+            let db_arc_setup = db_arc.clone();
+            let incognito_state_tracker = incognito_state.clone();
+
             // Setup system tray menu and states
             let tray_menu_state = setup_system_tray(app)?;
             app.manage(tray_menu_state);
@@ -1566,8 +1571,8 @@ pub fn run() {
                             "model": model
                         }));
                     },
-                    Err(e) => {
-                        println!("[Startup] Failed to check Ollama embedding model: {}", e);
+                    Err(_) => {
+                        logging::log_category_err("Startup", "ollama_embedding_check_failed");
                     }
                 }
             });
@@ -1589,8 +1594,10 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             if !args.contains(&"--hidden".to_string()) {
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
                     let _ = window.show();
                     let _ = window.set_focus();
+                    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
                 }
             }
 

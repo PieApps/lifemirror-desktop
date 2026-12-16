@@ -4,6 +4,7 @@ import { X, Copy, Check, FileText, BookOpen, Sparkles } from "lucide-react";
 import type { ActivityNode, DailySummary } from "../types";
 import type { ProductivityMetrics } from "../services/analytics";
 import { generateMarkdownJournal, generateAggregateJournal } from "../services/reports";
+import { logger } from "../utils/logger";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { sound } from "../utils/sound";
 import { parseLocalDate } from "../utils/formatDuration";
@@ -50,7 +51,7 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
       sound.playCelebration();
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
-      console.error("Failed to copy to clipboard", err);
+      logger.error("ExportJournalModal", "copy_clipboard_failed");
     }
   };
 

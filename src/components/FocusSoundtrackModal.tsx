@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { logger } from "../utils/logger";
 import {
   Headphones, ExternalLink, Radio, FolderOpen, Music, Check, X,
   Play, Compass, HardDrive, Bookmark, Plus, Trash2
@@ -120,7 +121,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
           }
         }
       } catch (err) {
-        console.warn("Failed to load local music tracks:", err);
+        logger.warn("FocusSoundtrackModal", "load_local_tracks_failed");
       } finally {
         if (isMounted) setIsLoadingTracks(false);
       }
@@ -146,7 +147,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
       await invoke("open_system_path", { path: musicDir });
       setLastLaunched("Music Folder");
     } catch (err) {
-      console.warn("Failed to open music directory:", err);
+      logger.warn("FocusSoundtrackModal", "open_music_dir_failed");
     }
   };
 
@@ -163,7 +164,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
       }
       await invoke("open_system_path", { path: track.path });
     } catch (err) {
-      console.warn("Failed to launch local track:", err);
+      logger.warn("FocusSoundtrackModal", "launch_local_track_failed");
     }
   };
 
@@ -178,7 +179,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
 
   const handleLaunchExternal = async (title: string, url: string) => {
     if (!isSafeHttpUrl(url)) {
-      console.warn("Blocked unsafe soundtrack URL:", url);
+      logger.warn("FocusSoundtrackModal", "blocked_unsafe_soundtrack_url");
       return;
     }
     try {
@@ -193,7 +194,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
       }
       await openUrl(url);
     } catch (err) {
-      console.warn("Failed to open external url:", err);
+      logger.warn("FocusSoundtrackModal", "open_external_url_failed");
     }
   };
 
@@ -201,7 +202,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
     if (!customUrl.trim() || !customTitle.trim()) return;
     const trimmedUrl = customUrl.trim();
     if (!isSafeHttpUrl(trimmedUrl)) {
-      console.warn("Blocked unsafe custom soundtrack URL:", trimmedUrl);
+      logger.warn("FocusSoundtrackModal", "blocked_unsafe_custom_soundtrack_url");
       return;
     }
     const bookmark = { title: customTitle.trim(), url: trimmedUrl };

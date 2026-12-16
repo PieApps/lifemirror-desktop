@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { logger } from "../utils/logger";
 import { Shield, Eye, Lock, ExternalLink, AlertTriangle, X, Check, ArrowRight, Loader2 } from "lucide-react";
 
 interface CloudPrivacyDisclosureModalProps {
@@ -50,7 +51,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
           setPreviewSessions(data.sessions);
         }
       } catch (err) {
-        console.error("Failed to load real payload preview:", err);
+        logger.error("CloudPrivacyDisclosureModal", "load_payload_preview_failed");
       } finally {
         setLoadingPreview(false);
       }

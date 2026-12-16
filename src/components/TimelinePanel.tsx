@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { SCurveTimeline, formatCleanTitle, detectProjectContext } from "./SCurveTimeline";
 import { sound } from "../utils/sound";
+import { logger } from "../utils/logger";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, MirrorInsightsData } from "../types";
 import { getWeekRange, getLocalDateString } from "../hooks/useActivityData";
 import type { ProductivityMetrics } from "../services/analytics";
@@ -183,14 +184,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           const vaultContent = await invoke<string>("read_vault_file", { relativePath: relPath });
           setLastSynthesizedMarkdown(vaultContent);
         } catch (readErr) {
-          console.warn("Could not read synthesized note for epilogue:", readErr);
+          logger.warn("TimelinePanel", "read_synthesized_note_failed");
         }
         setIsEpilogueOpen(true);
       } else {
         setMainTab("vault");
       }
     } catch (err) {
-      console.error("Failed to compile periodic note:", err);
+      logger.error("TimelinePanel", "compile_periodic_note_failed");
     } finally {
       compileInFlightRef.current = false;
       setIsGeneratingPeriodNote(false);

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { ShieldAlert, CheckCircle, Settings, X } from "lucide-react";
+import { logger } from "../utils/logger";
 
 export function InterdictionOverlay() {
   const [distractingTitle, setDistractingTitle] = useState("");
@@ -33,8 +34,8 @@ export function InterdictionOverlay() {
   const handleReturnToWork = async () => {
     try {
       await invoke("hide_overlay");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("InterdictionOverlay", "hide_overlay_failed");
     }
   };
 
@@ -43,8 +44,8 @@ export function InterdictionOverlay() {
       // Hide overlay and show main
       await invoke("hide_overlay");
       await invoke("show_main");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("InterdictionOverlay", "show_main_failed");
     }
   };
 

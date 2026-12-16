@@ -2481,6 +2481,7 @@ dependencies = [
  "interprocess",
  "keyring",
  "libc",
+ "log",
  "once_cell",
  "psl",
  "rand",

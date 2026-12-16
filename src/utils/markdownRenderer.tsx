@@ -1,6 +1,7 @@
 import React from "react";
 import { ExternalLink, Tag, ChevronRight, Clock, Rocket, Calendar, Sparkles } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { logger } from "./logger";
 
 interface MarkdownRendererProps {
   content: string;
@@ -23,10 +24,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
         openUrl(url);
       } else {
-        console.warn("Blocked untrusted protocol in markdown link:", parsed.protocol);
+        logger.warn("markdownRenderer", "blocked_untrusted_protocol");
       }
     } catch {
-      console.warn("Invalid or relative URL in markdown link:", url);
+      logger.warn("markdownRenderer", "invalid_or_relative_url");
     }
   };
 

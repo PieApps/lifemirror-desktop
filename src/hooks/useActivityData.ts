@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
+import { logger } from "../utils/logger";
 
 // ─── Date Helpers ───────────────────────────────────────────
 
@@ -220,7 +221,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setSubSessionEvents(prev => areEntitiesEqual(prev, events) ? prev : events);
         } catch (err) {
-          console.error("Failed to load sub session events:", err);
+          logger.error("useActivityData", "load_sub_session_events_failed");
         }
         
         try {
@@ -228,7 +229,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setDistractionEvents(prev => areEntitiesEqual(prev, dEvents) ? prev : dEvents);
         } catch (err) {
-          console.error("Failed to load distraction events:", err);
+          logger.error("useActivityData", "load_distraction_events_failed");
         }
 
         // Preload current week + yesterday summaries so Morning Prelude & WeeklyView have immediate data
@@ -242,7 +243,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setWeeklySummaries(summaries);
         } catch (err) {
-          console.error("Failed to preload weekly summaries:", err);
+          logger.error("useActivityData", "preload_weekly_summaries_failed");
         }
 
         try {
@@ -275,11 +276,11 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setChatMessages(prev => areEntitiesEqual(prev, history) ? prev : history);
         } catch (err) {
-          console.error("Failed to load chat history:", err);
+          logger.error("useActivityData", "load_chat_history_failed");
         }
       }
     } catch (e) {
-      console.error("Failed to load Tauri DB data:", e);
+      logger.error("useActivityData", "load_tauri_db_data_failed");
     }
   };
 
@@ -336,7 +337,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
       }
       await loadData();
     } catch (e) {
-      console.error("Failed to delete log:", e);
+      logger.error("useActivityData", "delete_log_failed");
     }
   };
 
@@ -345,7 +346,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
       await invoke("delete_memory_node", { id });
       await loadData();
     } catch (e) {
-      console.error("Failed to delete memory node:", e);
+      logger.error("useActivityData", "delete_memory_node_failed");
     }
   };
 
@@ -361,7 +362,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
       });
       await loadData();
     } catch (e) {
-      console.error("Failed to save journal entry:", e);
+      logger.error("useActivityData", "save_journal_entry_failed");
     }
   };
 

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { Sparkles, Clock, Compass, Settings } from "lucide-react";
 import { sound } from "../utils/sound";
+import { logger } from "../utils/logger";
 
 export function DistractionToast() {
   const [distractingTitle, setDistractingTitle] = useState("");
@@ -61,8 +62,8 @@ export function DistractionToast() {
       sound.playFocusIgnite();
       chimePlayedRef.current = false;
       await invoke("hide_toast");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("DistractionToast", "hide_toast_failed");
     }
   };
 
@@ -71,8 +72,8 @@ export function DistractionToast() {
       sound.playClick();
       chimePlayedRef.current = false;
       await invoke("hide_toast");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("DistractionToast", "hide_toast_failed");
     }
   };
 
@@ -81,8 +82,8 @@ export function DistractionToast() {
       chimePlayedRef.current = false;
       await invoke("hide_toast");
       await invoke("show_main");
-    } catch (e) {
-      console.error(e);
+    } catch {
+      logger.error("DistractionToast", "show_main_failed");
     }
   };
 

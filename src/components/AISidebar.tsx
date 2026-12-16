@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { logger } from "../utils/logger";
 import {
   ShieldAlert, Sparkles, Send, Trash2, ArrowRight,
   BookOpen, Feather, CheckCheck
@@ -80,7 +81,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
       setReflectionText("");
       setTimeout(() => setReflectionSaved(false), 3000);
     } catch (err) {
-      console.error("Failed to save reflection to vault:", err);
+      logger.error("AISidebar", "save_reflection_failed");
     } finally {
       setIsSavingReflection(false);
     }

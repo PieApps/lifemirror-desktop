@@ -43,6 +43,10 @@ npm install
 npm run tauri dev
 ```
 
+### Window Behavior & Zero-Log Privacy
+* **Single-Instance Focus (Windows / Desktop)**: Launching LifeMirror again while it is minimized or hidden in the system tray brings the existing window back to the foreground cleanly without starting duplicate background work.
+* **Zero-Log Runtime Diagnostics**: LifeMirror does not write application logs containing your window titles, URLs, search queries, SQL queries, or encryption keys to disk or console output.
+
 ---
 
 ## 2. Linking the Chrome Companion Extension
