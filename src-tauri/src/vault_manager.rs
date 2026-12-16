@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -67,10 +67,15 @@ pub struct VaultManager {
     recovery_notice: RwLock<Option<RekeyRecoveryNotice>>,
     key_store: Arc<dyn KeyStore>,
     on_unlock_started: AtomicBool,
+    config: RwLock<VaultConfig>,
 }
 
 impl VaultManager {
     pub fn new(db_path: PathBuf, key_store: Arc<dyn KeyStore>) -> Self {
+        let initial_cfg = {
+            let db_dir = db_path.parent().unwrap_or(&db_path);
+            VaultConfig::load_or_default(db_dir)
+        };
         Self {
             db_path,
             session: RwLock::new(VaultSession::Locked {
@@ -83,6 +88,7 @@ impl VaultManager {
             recovery_notice: RwLock::new(None),
             key_store,
             on_unlock_started: AtomicBool::new(false),
+            config: RwLock::new(initial_cfg),
         }
     }
 
@@ -126,6 +132,172 @@ impl VaultManager {
         self.on_unlock_started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    pub fn vault_config(&self) -> VaultConfig {
+        let cfg = VaultConfig::load_or_default(self.db_dir());
+        if let Ok(mut guard) = self.config.write() {
+            *guard = cfg.clone();
+        }
+        cfg
+    }
+
+    pub fn vault_config_cached(&self) -> VaultConfig {
+        self.config
+            .read()
+            .map(|c| c.clone())
+            .unwrap_or_else(|_| self.vault_config())
+    }
+
+    /// Locks the vault in-memory: acquires `RwLock::write()` (waiting for in-flight read-lock
+    /// queries), transitions `Unlocked` -> `Locked`, zeroizes key buffers, waits briefly for
+    /// any remaining `Arc<DbState>` clones to drop, and closes all SQLite connections.
+    /// Returns `Err(VaultError::VaultBusy)` while `Busy(Rekeying)`.
+    pub fn lock(&self) -> VaultResult<VaultStatus> {
+        let prev_db = {
+            let mut session = self
+                .session
+                .write()
+                .map_err(|_| VaultError::KeyStore("Session lock poisoned".to_string()))?;
+            match &*session {
+                VaultSession::Busy(BusyReason::Rekeying) => {
+                    return Err(VaultError::VaultBusy);
+                }
+                VaultSession::NeedsSetup | VaultSession::FatalError(_) => {
+                    return Err(VaultError::CannotUnlockDatabase);
+                }
+                VaultSession::Locked { .. } => None,
+                VaultSession::Unlocked(_) => {
+                    let pending_exists = VaultMeta::pending_meta_path(self.db_dir()).exists();
+                    let reason = if pending_exists {
+                        VaultLockReason::PendingRekeyRecovery
+                    } else {
+                        VaultLockReason::PassphraseRequired
+                    };
+                    let old = std::mem::replace(
+                        &mut *session,
+                        VaultSession::Locked {
+                            reason,
+                            has_pending_meta: pending_exists,
+                        },
+                    );
+                    match old {
+                        VaultSession::Unlocked(db) => Some(db),
+                        _ => None,
+                    }
+                }
+            }
+        };
+
+        if let Ok(mut k) = self.active_key.lock() {
+            if let Some(mut key) = k.take() {
+                key.zeroize();
+            }
+        }
+        if let Ok(mut m) = self.meta.write() {
+            *m = None;
+        }
+        self.is_legacy.store(false, Ordering::Release);
+        if let Ok(mut n) = self.recovery_notice.write() {
+            *n = None;
+        }
+
+        if let Some(old_db) = prev_db {
+            for _ in 0..400 {
+                if Arc::strong_count(&old_db) <= 1 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            drop(old_db);
+        }
+
+        Ok(self.status())
+    }
+
+    pub fn update_vault_config(
+        &self,
+        require_password_on_launch: bool,
+        idle_lock_minutes: u32,
+        lock_on_sleep: bool,
+        passphrase: Option<&str>,
+    ) -> VaultResult<VaultConfig> {
+        {
+            let session = self
+                .session
+                .read()
+                .map_err(|_| VaultError::KeyStore("Session lock poisoned".to_string()))?;
+            match &*session {
+                VaultSession::Busy(_) => return Err(VaultError::VaultBusy),
+                VaultSession::Unlocked(_) => {}
+                VaultSession::NeedsSetup
+                | VaultSession::Locked { .. }
+                | VaultSession::FatalError(_) => return Err(VaultError::CannotUnlockDatabase),
+            }
+        }
+
+        let prev_cfg = VaultConfig::load_or_default(self.db_dir());
+        let meta_path = VaultMeta::meta_path(self.db_dir());
+
+        if require_password_on_launch {
+            if self.is_legacy.load(Ordering::Acquire) || !meta_path.exists() {
+                return Err(VaultError::InvalidMeta(
+                    "Set a vault passphrase before enabling Require password on launch."
+                        .to_string(),
+                ));
+            }
+            let mut meta = VaultMeta::load_from_path(&meta_path)?;
+            let pass_opt = passphrase.filter(|p| !p.is_empty());
+
+            if let Some(p) = pass_opt {
+                let derived = meta.derive_key(p)?;
+                if !verify_key_check(&meta.key_check, &derived) {
+                    return Err(VaultError::CannotUnlockDatabase);
+                }
+                if !meta.rekey_confirmed {
+                    meta.rekey_confirmed = true;
+                    meta.save_atomic(&meta_path)?;
+                }
+                if let Ok(mut m) = self.meta.write() {
+                    *m = Some(meta);
+                }
+            } else if !meta.rekey_confirmed {
+                return Err(VaultError::InvalidMeta(
+                    "PASSPHRASE_VERIFICATION_REQUIRED".to_string(),
+                ));
+            }
+        } else if prev_cfg.require_password_on_launch || prev_cfg.remember_in_keyring {
+            let active_key = self
+                .active_key
+                .lock()
+                .map_err(|_| VaultError::KeyStore("Active key lock poisoned".to_string()))?
+                .clone();
+            if let Some(key) = active_key {
+                if prev_cfg.require_password_on_launch {
+                    self.key_store.set_key(&key)?;
+                } else {
+                    let _ = self.key_store.set_key(&key);
+                }
+            } else {
+                return Err(VaultError::CannotUnlockDatabase);
+            }
+        }
+
+        let mut cfg = prev_cfg;
+        cfg.require_password_on_launch = require_password_on_launch;
+        cfg.remember_in_keyring = !require_password_on_launch;
+        cfg.idle_lock_minutes = idle_lock_minutes;
+        cfg.lock_on_sleep = lock_on_sleep;
+        cfg.save_atomic(&VaultConfig::config_path(self.db_dir()))?;
+        if let Ok(mut guard) = self.config.write() {
+            *guard = cfg.clone();
+        }
+
+        if require_password_on_launch {
+            self.key_store.delete_key()?;
+        }
+
+        Ok(cfg)
     }
 
     pub fn status(&self) -> VaultStatus {
@@ -245,6 +417,10 @@ impl VaultManager {
     }
 
     pub fn startup(&self) -> VaultStatus {
+        let loaded_cfg = VaultConfig::load_or_default(self.db_dir());
+        if let Ok(mut guard) = self.config.write() {
+            *guard = loaded_cfg;
+        }
         match DbState::startup_vault(&self.db_path, &self.key_store) {
             Ok(outcome) => self.apply_startup_outcome(outcome),
             Err(e) => {
@@ -586,6 +762,7 @@ impl VaultManager {
             recovery_notice: RwLock::new(None),
             key_store,
             on_unlock_started: AtomicBool::new(false),
+            config: RwLock::new(VaultConfig::default()),
         }
     }
 
@@ -594,5 +771,18 @@ impl VaultManager {
         if let Ok(mut s) = self.session.write() {
             *s = session;
         }
+    }
+
+    #[cfg(test)]
+    pub fn read_session_for_test(&self) -> std::sync::RwLockReadGuard<'_, VaultSession> {
+        self.session.read().unwrap()
+    }
+
+    #[cfg(test)]
+    pub fn has_active_key_for_test(&self) -> bool {
+        self.active_key
+            .lock()
+            .map(|k| k.is_some())
+            .unwrap_or(false)
     }
 }

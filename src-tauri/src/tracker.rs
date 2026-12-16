@@ -425,6 +425,11 @@ pub fn start_window_tracker(
                         let _ = toast_win.hide();
                     }
                 }
+                if let Some(overlay_win) = app_handle.get_webview_window("overlay") {
+                    if overlay_win.is_visible().unwrap_or(false) {
+                        let _ = overlay_win.hide();
+                    }
+                }
                 continue;
             };
 

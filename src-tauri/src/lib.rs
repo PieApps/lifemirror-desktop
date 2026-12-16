@@ -4,6 +4,7 @@ pub mod env;
 #[path = "inference/mod.rs"]
 pub mod inference;
 pub mod db;
+pub mod idle_lock;
 pub mod logging;
 pub mod native_msg;
 pub mod providers;
@@ -26,9 +27,76 @@ use tauri::State;
 use tauri_plugin_autostart::MacosLauncher;
 use vault_manager::VaultManager;
 
-pub struct TrayMenuState {
-    pub tracking_item: MenuItem<tauri::Wry>,
+struct TrayMenuInner {
+    tracking_item: MenuItem<tauri::Wry>,
+    app_display_name: String,
 }
+
+pub struct TrayMenuState {
+    inner: std::sync::Mutex<TrayMenuInner>,
+}
+
+impl TrayMenuState {
+    pub fn set_tracking_text(&self, text: &str) {
+        if let Ok(inner) = self.inner.lock() {
+            let _ = inner.tracking_item.set_text(text);
+        }
+    }
+
+    pub fn sync_for_lock_state(&self, app: &tauri::AppHandle, locked: bool, tracking_active: bool) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let Some(tray) = app.tray_by_id("main-tray") else {
+            return;
+        };
+
+        if locked {
+            let Ok(open_i) =
+                MenuItem::with_id(app, "open", "Unlock LifeMirror", true, None::<&str>)
+            else {
+                return;
+            };
+            let Ok(track_i) =
+                MenuItem::with_id(app, "tracking", "Pause Tracking", false, None::<&str>)
+            else {
+                return;
+            };
+            let Ok(quit_i) = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>) else {
+                return;
+            };
+            if let Ok(menu) = Menu::with_items(app, &[&open_i, &quit_i]) {
+                let _ = tray.set_menu(Some(menu));
+                inner.tracking_item = track_i;
+            }
+        } else {
+            let open_label = format!("Open {}", inner.app_display_name);
+            let track_label = if tracking_active {
+                "Pause Tracking"
+            } else {
+                "Resume Tracking"
+            };
+            let Ok(open_i) = MenuItem::with_id(app, "open", &open_label, true, None::<&str>) else {
+                return;
+            };
+            let Ok(track_i) =
+                MenuItem::with_id(app, "tracking", track_label, true, None::<&str>)
+            else {
+                return;
+            };
+            let Ok(quit_i) = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>) else {
+                return;
+            };
+            if let Ok(menu) = Menu::with_items(app, &[&open_i, &track_i, &quit_i]) {
+                let _ = tray.set_menu(Some(menu));
+                inner.tracking_item = track_i;
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SpotlightShortcutState(pub Arc<std::sync::atomic::AtomicBool>);
 
 #[derive(Clone)]
 pub struct IncognitoState(pub Arc<std::sync::atomic::AtomicBool>);
@@ -387,10 +455,10 @@ fn toggle_incognito(
     let new_incognito = toggle_incognito_db_impl(state.inner(), &incognito.0, &tracking_active)?;
 
     if new_incognito {
-        let _ = tray_state.tracking_item.set_text("Resume Tracking");
+        tray_state.set_tracking_text("Resume Tracking");
         let _ = app.emit("tracking-changed", false);
     } else {
-        let _ = tray_state.tracking_item.set_text("Pause Tracking");
+        tray_state.set_tracking_text("Pause Tracking");
         let _ = app.emit("tracking-changed", true);
     }
 
@@ -490,9 +558,11 @@ fn toggle_tracking(
 ) -> Result<bool, String> {
     let new_tracking = toggle_tracking_db_impl(state.inner(), &incognito.0, &tracking_active)?;
 
-    let _ = tray_state
-        .tracking_item
-        .set_text(if new_tracking { "Pause Tracking" } else { "Resume Tracking" });
+    tray_state.set_tracking_text(if new_tracking {
+        "Pause Tracking"
+    } else {
+        "Resume Tracking"
+    });
 
     if new_tracking {
         let _ = app.emit("incognito-changed", false);
@@ -1206,7 +1276,17 @@ async fn sync_day_memories(
 
 fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
     let current_env = env::AppEnvironment::detect(Some(app.handle()));
-    let open_label = format!("Open {}", current_env.app_display_name());
+    let app_display_name = current_env.app_display_name().to_string();
+    let is_unlocked = app
+        .try_state::<Arc<VaultManager>>()
+        .map(|vm| vm.is_unlocked())
+        .unwrap_or(false);
+
+    let open_label = if is_unlocked {
+        format!("Open {app_display_name}")
+    } else {
+        "Unlock LifeMirror".to_string()
+    };
     let open_i = MenuItem::with_id(app, "open", &open_label, true, None::<&str>)?;
 
     let is_incog = app
@@ -1216,24 +1296,28 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
         .unwrap_or(false);
 
     let tracking_active = app.state::<Arc<std::sync::atomic::AtomicBool>>();
-    let is_track = tracking_active.load(std::sync::atomic::Ordering::SeqCst);
+    let is_track = is_unlocked && tracking_active.load(std::sync::atomic::Ordering::SeqCst);
     let track_label = if is_track { "Pause Tracking" } else { "Resume Tracking" };
     let track_i = MenuItem::with_id(
         app,
         "tracking",
         track_label,
-        true,
+        is_unlocked,
         None::<&str>,
     )?;
 
     let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open_i, &track_i, &quit_i])?;
+    let menu = if is_unlocked {
+        Menu::with_items(app, &[&open_i, &track_i, &quit_i])?
+    } else {
+        Menu::with_items(app, &[&open_i, &quit_i])?
+    };
 
-    let default_icon_bytes = if is_incog {
-        include_bytes!("../icons/32x32_incognito.png").as_ref()
-    } else if !is_track {
+    let default_icon_bytes = if !is_unlocked || !is_track {
         include_bytes!("../icons/32x32_paused.png").as_ref()
+    } else if is_incog {
+        include_bytes!("../icons/32x32_incognito.png").as_ref()
     } else {
         include_bytes!("../icons/32x32.png").as_ref()
     };
@@ -1269,9 +1353,11 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
                 let _ = db.set_setting("tracking_active", if new_tracking { "true" } else { "false" });
 
                 let tray_state = app.state::<TrayMenuState>();
-                let _ = tray_state
-                    .tracking_item
-                    .set_text(if new_tracking { "Pause Tracking" } else { "Resume Tracking" });
+                tray_state.set_tracking_text(if new_tracking {
+                    "Pause Tracking"
+                } else {
+                    "Resume Tracking"
+                });
                 let _ = app.emit("tracking-changed", new_tracking);
 
                 // If resuming tracking, turn off incognito mode
@@ -1308,7 +1394,10 @@ fn setup_system_tray(app: &tauri::App) -> Result<TrayMenuState, tauri::Error> {
         .build(app)?;
 
     Ok(TrayMenuState {
-        tracking_item: track_i,
+        inner: std::sync::Mutex::new(TrayMenuInner {
+            tracking_item: track_i,
+            app_display_name,
+        }),
     })
 }
 
@@ -1482,6 +1571,117 @@ pub fn get_vault_status_impl(vm: &VaultManager) -> vault_manager::VaultStatus {
 #[tauri::command]
 fn get_vault_status(state: tauri::State<'_, Arc<VaultManager>>) -> vault_manager::VaultStatus {
     get_vault_status_impl(state.inner())
+}
+
+pub async fn lock_vault_impl(vm: Arc<VaultManager>) -> Result<vault_manager::VaultStatus, String> {
+    tokio::task::spawn_blocking(move || vm.lock())
+        .await
+        .map_err(|_| "Lock task interrupted.".to_string())?
+        .map_err(format_vault_error)
+}
+
+pub fn apply_vault_locked_ui_effects(
+    app: &tauri::AppHandle,
+    status: &vault_manager::VaultStatus,
+) {
+    if let Some(tracking_active) = app.try_state::<Arc<std::sync::atomic::AtomicBool>>() {
+        tracking_active.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some(active_activity) = app.try_state::<Arc<std::sync::Mutex<Option<ActivityLog>>>>() {
+        if let Ok(mut guard) = active_activity.lock() {
+            *guard = None;
+        }
+    }
+    if let Some(spotlight) = app.try_state::<SpotlightShortcutState>() {
+        spotlight
+            .0
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    if let Some(toast_win) = app.get_webview_window("toast") {
+        let _ = toast_win.hide();
+    }
+    if let Some(overlay_win) = app.get_webview_window("overlay") {
+        let _ = overlay_win.hide();
+    }
+    if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+        tray_state.sync_for_lock_state(app, true, false);
+    }
+    update_tray_icon_by_state(app);
+    let _ = app.emit("tracking-changed", false);
+    let _ = app.emit("vault-locked", status);
+    let _ = app.emit("vault-status-changed", status);
+}
+
+#[tauri::command]
+async fn lock_vault(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+) -> Result<vault_manager::VaultStatus, String> {
+    let status = lock_vault_impl(state.inner().clone()).await?;
+    apply_vault_locked_ui_effects(&app, &status);
+    Ok(status)
+}
+
+pub fn get_vault_config_impl(vm: &VaultManager) -> vault_meta::VaultConfig {
+    vm.vault_config()
+}
+
+#[tauri::command]
+fn get_vault_config(state: tauri::State<'_, Arc<VaultManager>>) -> vault_meta::VaultConfig {
+    get_vault_config_impl(state.inner())
+}
+
+#[tauri::command]
+fn get_platform_lock_capabilities() -> idle_lock::PlatformLockCapabilities {
+    idle_lock::platform_lock_capabilities()
+}
+
+pub async fn update_vault_config_impl(
+    vm: Arc<VaultManager>,
+    require_password_on_launch: bool,
+    idle_lock_minutes: u32,
+    lock_on_sleep: bool,
+    passphrase: Option<zeroize::Zeroizing<String>>,
+) -> Result<vault_meta::VaultConfig, String> {
+    if vm.is_busy() {
+        return Err("VAULT_BUSY".to_string());
+    }
+    if !vm.is_unlocked() {
+        return Err("VAULT_LOCKED".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        vm.update_vault_config(
+            require_password_on_launch,
+            idle_lock_minutes,
+            lock_on_sleep,
+            passphrase.as_deref().map(|s| s.as_str()),
+        )
+    })
+    .await
+    .map_err(|_| "Config update task interrupted.".to_string())?
+    .map_err(format_vault_error)
+}
+
+#[tauri::command]
+async fn update_vault_config(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<VaultManager>>,
+    require_password_on_launch: bool,
+    idle_lock_minutes: u32,
+    lock_on_sleep: bool,
+    passphrase: Option<String>,
+) -> Result<vault_meta::VaultConfig, String> {
+    let cfg = update_vault_config_impl(
+        state.inner().clone(),
+        require_password_on_launch,
+        idle_lock_minutes,
+        lock_on_sleep,
+        passphrase.map(zeroize::Zeroizing::new),
+    )
+    .await?;
+    let status = state.inner().status();
+    let _ = app.emit("vault-status-changed", &status);
+    Ok(cfg)
 }
 
 pub async fn unlock_vault_impl(
@@ -1776,14 +1976,15 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
     if let Some(tracking_active) = app.try_state::<Arc<std::sync::atomic::AtomicBool>>() {
         tracking_active.store(initial_tracking, std::sync::atomic::Ordering::SeqCst);
         if let Some(tray_state) = app.try_state::<TrayMenuState>() {
-            let _ = tray_state.tracking_item.set_text(if initial_tracking {
-                "Pause Tracking"
-            } else {
-                "Resume Tracking"
-            });
+            tray_state.sync_for_lock_state(app, false, initial_tracking);
         }
     }
+    if let Some(spotlight) = app.try_state::<SpotlightShortcutState>() {
+        spotlight.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     update_tray_icon_by_state(app);
+    let _ = app.emit("tracking-changed", initial_tracking);
+    let _ = app.emit("incognito-changed", is_incognito_init);
 
     // Initialize Knowledge Vault directory & sync once unlocked
     let db_vault_sync = db.clone();
@@ -1998,15 +2199,22 @@ pub fn run() {
             let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let active_activity: Arc<std::sync::Mutex<Option<ActivityLog>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let spotlight_shortcut = SpotlightShortcutState(Arc::new(
+                std::sync::atomic::AtomicBool::new(vm.is_unlocked()),
+            ));
 
             app.manage(vm.clone());
             app.manage(incognito_state);
             app.manage(tracking_active);
             app.manage(active_activity);
+            app.manage(spotlight_shortcut);
 
             // Setup system tray menu and states
             let tray_menu_state = setup_system_tray(app)?;
             app.manage(tray_menu_state);
+
+            // Start OS-level idle & session/sleep lock monitors (cross-platform gated)
+            idle_lock::start_idle_and_session_monitors(app.handle().clone(), vm.clone());
 
             if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
                 on_vault_unlocked(app.handle(), &vm);
@@ -2031,9 +2239,18 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                window.hide().unwrap();
+                let _ = window.hide();
 
                 let app = window.app_handle();
+                #[cfg(not(windows))]
+                if window.label() == "main" {
+                    if let Some(vm) = app.try_state::<Arc<VaultManager>>() {
+                        let cfg = vm.vault_config_cached();
+                        if cfg.lock_on_sleep || cfg.idle_lock_minutes > 0 {
+                            idle_lock::trigger_auto_lock_async(app.clone(), vm.inner().clone());
+                        }
+                    }
+                }
                 let current_env = env::AppEnvironment::detect(Some(app));
                 if let Some(vm) = app.try_state::<Arc<VaultManager>>() {
                     if let Ok(db) = vm.db() {
@@ -2056,6 +2273,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             log_debug,
             get_vault_status,
+            lock_vault,
+            get_vault_config,
+            get_platform_lock_capabilities,
+            update_vault_config,
             unlock_vault,
             verify_passphrase,
             set_or_rekey_passphrase,
@@ -2675,6 +2896,364 @@ mod tests {
         assert_eq!(unlocked.state, vault_manager::VaultSessionKind::Unlocked);
 
         drop(vm_next);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_phase3_stage1_lock_waits_for_inflight_queries_and_drops_db() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_p3_s1_lock_wait_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let cfg = crate::vault_meta::VaultConfig::default();
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store));
+        vm.init_new_vault("stage1-lock-pass-1", &cfg).unwrap();
+        set_db_setting_impl(&vm, "stage1_marker", "ok").unwrap();
+
+        let weak_db = {
+            let db_arc = vm.db().unwrap();
+            Arc::downgrade(&db_arc)
+        };
+        assert_eq!(weak_db.strong_count(), 1);
+
+        // Hold VaultManager read lock in a simulated in-flight query
+        let read_guard = vm.read_session_for_test();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_bg = finished.clone();
+        let vm_bg = vm.clone();
+
+        let lock_task = tokio::spawn(async move {
+            let res = lock_vault_impl(vm_bg).await;
+            finished_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+            res
+        });
+
+        // While read_guard is held, lock() must wait and must not drop DbState
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert!(
+            !finished.load(std::sync::atomic::Ordering::SeqCst),
+            "lock() must wait for in-flight read lock"
+        );
+        assert_eq!(weak_db.strong_count(), 1);
+
+        // Release read lock -> lock() completes, zeroizes active_key, and drops Arc<DbState>
+        drop(read_guard);
+        let locked_status = lock_task.await.unwrap().unwrap();
+        assert_eq!(locked_status.state, vault_manager::VaultSessionKind::Locked);
+        assert!(!vm.has_active_key_for_test());
+        assert!(
+            weak_db.upgrade().is_none(),
+            "Arc<DbState> must be dropped after lock()"
+        );
+
+        // Commands return VAULT_LOCKED after lock()
+        assert_eq!(get_activities_impl(&vm, 10).unwrap_err(), "VAULT_LOCKED");
+        assert_eq!(get_db_setting_impl(&vm, "stage1_marker").unwrap_err(), "VAULT_LOCKED");
+        assert_eq!(
+            set_db_setting_impl(&vm, "stage1_marker", "x").unwrap_err(),
+            "VAULT_LOCKED"
+        );
+        assert_eq!(
+            update_vault_config_impl(vm.clone(), false, 15, true, None)
+                .await
+                .unwrap_err(),
+            "VAULT_LOCKED"
+        );
+
+        // Also test waiting when an Arc<DbState> clone is held mid-query
+        unlock_vault_impl(
+            vm.clone(),
+            zeroize::Zeroizing::new("stage1-lock-pass-1".to_string()),
+        )
+        .await
+        .unwrap();
+        let held_db = vm.db().unwrap();
+        let weak_db_2 = Arc::downgrade(&held_db);
+        let finished2 = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished2_bg = finished2.clone();
+        let vm_bg2 = vm.clone();
+        let lock_task2 = tokio::spawn(async move {
+            let res = lock_vault_impl(vm_bg2).await;
+            finished2_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+            res
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert!(
+            !finished2.load(std::sync::atomic::Ordering::SeqCst),
+            "lock() must wait for in-flight Arc<DbState> query"
+        );
+        drop(held_db);
+        let locked_status2 = lock_task2.await.unwrap().unwrap();
+        assert_eq!(locked_status2.state, vault_manager::VaultSessionKind::Locked);
+        assert!(weak_db_2.upgrade().is_none());
+
+        drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_phase3_stage1_repeated_lock_unlock_cycles_no_duplicate_workers() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_p3_s1_cycles_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let cfg = crate::vault_meta::VaultConfig::default();
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store));
+        vm.init_new_vault("stage1-cycle-pass-1", &cfg).unwrap();
+
+        let worker_spawns = std::sync::atomic::AtomicUsize::new(0);
+        let simulate_on_unlock = |vm: &VaultManager| {
+            if vm.db().is_ok() && vm.try_claim_on_unlock() {
+                worker_spawns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        };
+
+        simulate_on_unlock(&vm);
+        assert_eq!(worker_spawns.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        for _ in 0..3 {
+            let locked = lock_vault_impl(vm.clone()).await.unwrap();
+            assert_eq!(locked.state, vault_manager::VaultSessionKind::Locked);
+            assert_eq!(get_activities_impl(&vm, 10).unwrap_err(), "VAULT_LOCKED");
+
+            let unlocked = unlock_vault_impl(
+                vm.clone(),
+                zeroize::Zeroizing::new("stage1-cycle-pass-1".to_string()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(unlocked.state, vault_manager::VaultSessionKind::Unlocked);
+            simulate_on_unlock(&vm);
+            assert_eq!(
+                worker_spawns.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "Repeated lock/unlock cycles must not spawn duplicate workers"
+            );
+            assert!(get_activities_impl(&vm, 10).is_ok());
+        }
+
+        drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_phase3_stage1_lock_during_rekey_rejected_and_config_update() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_p3_s1_rekey_lock_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let cfg = crate::vault_meta::VaultConfig::default();
+        let store = Arc::new(crate::db::MockKeyStore::new());
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store));
+        vm.init_new_vault("stage1-rekey-pass-1", &cfg).unwrap();
+
+        // Test update_vault_config while Unlocked
+        let updated = update_vault_config_impl(vm.clone(), false, 15, true, None)
+            .await
+            .unwrap();
+        assert!(!updated.require_password_on_launch);
+        assert!(updated.remember_in_keyring);
+        assert_eq!(updated.idle_lock_minutes, 15);
+        assert!(updated.lock_on_sleep);
+        assert_eq!(get_vault_config_impl(&vm), updated);
+
+        // Hold shared VaultLock so rekey enters Busy(Rekeying)
+        let shared = crate::db::VaultLock::try_shared(&temp_dir).unwrap();
+        let vm_rekey = vm.clone();
+        let rekey_handle = std::thread::spawn(move || vm_rekey.rekey_with_passphrase("stage1-rekey-pass-2"));
+
+        let mut saw_busy = false;
+        for _ in 0..40 {
+            if vm.is_busy() {
+                assert_eq!(lock_vault_impl(vm.clone()).await.unwrap_err(), "VAULT_BUSY");
+                assert_eq!(
+                    update_vault_config_impl(vm.clone(), false, 30, false, None)
+                        .await
+                        .unwrap_err(),
+                    "VAULT_BUSY"
+                );
+                assert!(vm.is_busy());
+                saw_busy = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(saw_busy);
+
+        let rekey_res = rekey_handle.join().unwrap();
+        assert!(matches!(rekey_res, Err(db::VaultError::VaultBusy)));
+        drop(shared);
+
+        // After rekey failure, vault returned to Unlocked and can now lock cleanly
+        assert!(vm.is_unlocked());
+        let locked = lock_vault_impl(vm.clone()).await.unwrap();
+        assert_eq!(locked.state, vault_manager::VaultSessionKind::Locked);
+
+        drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_phase3_stage2_require_password_safety_rule_and_lifecycle() {
+        use crate::db::KeyStore;
+        use std::io::Cursor;
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_p3_s2_req_pass_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = Arc::new(crate::db::MockKeyStore::new());
+
+        // 1. Legacy DB cannot enable require_password_on_launch before setting a passphrase
+        {
+            let _legacy = db::DbState::init_or_migrate(&db_path, store.as_ref()).unwrap();
+        }
+        let vm = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        assert_eq!(vm.startup().state, vault_manager::VaultSessionKind::Unlocked);
+        assert!(update_vault_config_impl(vm.clone(), true, 0, false, None)
+            .await
+            .is_err());
+
+        // 2. Rekey to Argon2id passphrase (rekey_confirmed == false initially)
+        let rekeyed = set_or_rekey_passphrase_impl(
+            vm.clone(),
+            zeroize::Zeroizing::new("stage2-strong-pass-1".to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(!rekeyed.rekey_confirmed);
+        assert!(store.get_key().is_ok());
+
+        // 3. SAFETY RULE: enabling without verified passphrase or with wrong passphrase is rejected
+        assert!(update_vault_config_impl(vm.clone(), true, 0, false, None)
+            .await
+            .is_err());
+        assert!(!get_vault_config_impl(&vm).require_password_on_launch);
+        assert!(store.get_key().is_ok(), "Keyring must remain intact on rejection");
+
+        assert!(update_vault_config_impl(
+            vm.clone(),
+            true,
+            0,
+            false,
+            Some(zeroize::Zeroizing::new("wrong-passphrase".to_string())),
+        )
+        .await
+        .is_err());
+        assert!(!get_vault_config_impl(&vm).require_password_on_launch);
+        assert!(store.get_key().is_ok());
+
+        // 4. Enabling with verified passphrase succeeds, clears keyring, writes vault_config.json
+        let enabled_cfg = update_vault_config_impl(
+            vm.clone(),
+            true,
+            15,
+            true,
+            Some(zeroize::Zeroizing::new("stage2-strong-pass-1".to_string())),
+        )
+        .await
+        .unwrap();
+        assert!(enabled_cfg.require_password_on_launch);
+        assert!(!enabled_cfg.remember_in_keyring);
+        assert_eq!(enabled_cfg.idle_lock_minutes, 15);
+        assert!(enabled_cfg.lock_on_sleep);
+        assert!(get_vault_status_impl(&vm).rekey_confirmed);
+        assert!(
+            store.get_key().is_err(),
+            "Enabling require_password_on_launch must clear keyring cache"
+        );
+
+        // 5. Native host replies vault_locked while keyring holds no key / setting enabled
+        let req_payload = serde_json::to_vec(&serde_json::json!({
+            "event": "get_desktop_status",
+            "requestId": "s2-req-1"
+        }))
+        .unwrap();
+        let mut req_frame = (req_payload.len() as u32).to_ne_bytes().to_vec();
+        req_frame.extend_from_slice(&req_payload);
+        let mut out_locked = Vec::new();
+        native_msg::run_native_host_with_io(
+            db_path.clone(),
+            store.as_ref(),
+            Cursor::new(req_frame.clone()),
+            &mut out_locked,
+        )
+        .unwrap();
+        let len = u32::from_ne_bytes(out_locked[0..4].try_into().unwrap()) as usize;
+        let parsed: serde_json::Value = serde_json::from_slice(&out_locked[4..4 + len]).unwrap();
+        assert_eq!(parsed["error"], "vault_locked");
+
+        drop(vm);
+
+        // 6. Startup state machine State 4 prompts when require_password_on_launch is enabled
+        let vm_relaunch = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        let launched = vm_relaunch.startup();
+        assert_eq!(launched.state, vault_manager::VaultSessionKind::Locked);
+        assert_eq!(
+            launched.lock_reason,
+            Some(db::VaultLockReason::PassphraseRequired)
+        );
+
+        // Disabling while Locked is rejected with VAULT_LOCKED
+        assert_eq!(
+            update_vault_config_impl(vm_relaunch.clone(), false, 15, true, None)
+                .await
+                .unwrap_err(),
+            "VAULT_LOCKED"
+        );
+
+        // Unlock with passphrase -> still keeps keyring empty while enabled
+        let unlocked = unlock_vault_impl(
+            vm_relaunch.clone(),
+            zeroize::Zeroizing::new("stage2-strong-pass-1".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unlocked.state, vault_manager::VaultSessionKind::Unlocked);
+        assert!(store.get_key().is_err());
+
+        // 7. Disabling re-caches key in keyring and restores keyring auto-unlock
+        let disabled_cfg = update_vault_config_impl(vm_relaunch.clone(), false, 15, true, None)
+            .await
+            .unwrap();
+        assert!(!disabled_cfg.require_password_on_launch);
+        assert!(disabled_cfg.remember_in_keyring);
+        assert!(
+            store.get_key().is_ok(),
+            "Disabling require_password_on_launch must re-cache key in keyring"
+        );
+        drop(vm_relaunch);
+
+        let vm_auto = Arc::new(VaultManager::new(db_path.clone(), store.clone()));
+        let auto_status = vm_auto.startup();
+        assert_eq!(auto_status.state, vault_manager::VaultSessionKind::Unlocked);
+
+        // Native host succeeds again after keyring auto-unlock is restored
+        let mut out_ok = Vec::new();
+        native_msg::run_native_host_with_io(
+            db_path.clone(),
+            store.as_ref(),
+            Cursor::new(req_frame),
+            &mut out_ok,
+        )
+        .unwrap();
+        let ok_len = u32::from_ne_bytes(out_ok[0..4].try_into().unwrap()) as usize;
+        let ok_parsed: serde_json::Value =
+            serde_json::from_slice(&out_ok[4..4 + ok_len]).unwrap();
+        assert_eq!(ok_parsed["event"], "desktop_status_response");
+
+        drop(vm_auto);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

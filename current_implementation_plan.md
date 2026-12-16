@@ -204,7 +204,16 @@
 
 ---
 
-### Phase 3: Rust-Enforced Lock UX (Manual Lock, OS Idle/Session Lock, "Require Password on Launch")
+### Phase 3: Rust-Enforced Lock UX (Manual Lock, OS Idle/Session Lock, "Require Password on Launch") *(Completed)*
+
+> [!NOTE]
+> **Phase 3 Implementation Status (Completed & Verified across Stages 1–5)**
+> - **Stage 1 (`VaultManager::lock()` & Commands)**: Added `VaultManager::lock()` ([vault_manager.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/vault_manager.rs)) taking `RwLock::write()` (waiting for in-flight read-lock queries), dropping `Arc<DbState>` after brief ref-drain, zeroizing `active_key`, and rejecting `Busy(Rekeying)` with `VaultBusy`. Wired `lock_vault`, `get_vault_config`, `update_vault_config`, `TrayMenuState` (`"Unlock LifeMirror"` + `"Quit"` with tracking disabled while locked), `SpotlightShortcutState`, `toast`/`overlay` hiding, `"vault-locked"` emission, and `on_vault_unlocked` single-spawn restoration in [lib.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/lib.rs) and [tracker.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/tracker.rs).
+> - **Stage 2 (`"Require password on launch"`)**: Enforced the safety rule in `VaultManager::update_vault_config` (requiring `rekey_confirmed == true` or verified `passphrase` against `key_check`, rejecting legacy/unverified/wrong passphrases), cleared the OS keyring on enable and re-cached `active_key` on disable while `Unlocked`, honored `require_password_on_launch` in Startup State 4, and failed closed (`vault_locked`) in `DbState::resolve_existing_key` ([db.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/db.rs)) and `CachedNativeVault::with_db` ([native_msg.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/native_msg.rs)).
+> - **Stage 3 (Cross-Platform OS Idle & Session/Sleep Lock)**: Added [idle_lock.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/idle_lock.rs) and `get_platform_lock_capabilities`: `#[cfg(windows)]` runs a `GetLastInputInfo` + `GetTickCount64` (32-bit wraparound-safe) background idle monitor (active in tray) plus a hidden `WS_OVERLAPPED` Win32 message window listening for `WTS_SESSION_LOCK` and `PBT_APMSUSPEND`; `#[cfg(not(windows))]` locks on main window hide/close-to-tray when enabled and leaves OS idle monitoring disabled so the frontend fallback activates. Both paths skip `Busy(Rekeying)` and `idle_lock_minutes == 0`.
+> - **Stage 4 (Frontend Lock UX)**: Updated [vault.ts](file:///e:/work/lifemirror-desktop/src/types/vault.ts), [vaultErrors.ts](file:///e:/work/lifemirror-desktop/src/utils/vaultErrors.ts), [useActivityData.ts](file:///e:/work/lifemirror-desktop/src/hooks/useActivityData.ts), [useSearch.ts](file:///e:/work/lifemirror-desktop/src/hooks/useSearch.ts), [useLocalAI.ts](file:///e:/work/lifemirror-desktop/src/hooks/useLocalAI.ts), [useFocus.ts](file:///e:/work/lifemirror-desktop/src/hooks/useFocus.ts), [useSettings.ts](file:///e:/work/lifemirror-desktop/src/hooks/useSettings.ts), [VaultSecuritySection.tsx](file:///e:/work/lifemirror-desktop/src/components/VaultSecuritySection.tsx), and [App.tsx](file:///e:/work/lifemirror-desktop/src/App.tsx) to clear all React caches, close Spotlight/modals, unmount `UnlockedDashboard`, render `VaultUnlockModal` on `"vault-locked"` / `VAULT_LOCKED`, expose `"Lock App Now"`, `"Require password on launch"` (with honest copy + inline passphrase verification), idle timeout (`Off`, `5m`, `15m`, `30m`, `60m`), and sleep/hide lock toggle, plus the non-Windows DOM idle fallback.
+> - **Stage 5 (Documentation)**: Updated [USER.md](file:///e:/work/lifemirror-desktop/docs/USER.md), [KNOWN_ISSUES.md](file:///e:/work/lifemirror-desktop/docs/KNOWN_ISSUES.md), [database_schema.md](file:///e:/work/lifemirror-desktop/docs/database_schema.md), and [DEVELOPER.md](file:///e:/work/lifemirror-desktop/docs/DEVELOPER.md).
+> - **Verification**: `cargo check` passed (exit `0`); `npm.cmd run build` (`tsc && vite build`) passed (exit `0`); `lifemirror_lib` test binary run with temporary Common-Controls v6 manifest passed **81/81 tests (`0 failed, 0 ignored`)**, including `tests::test_phase3_stage1_*`, `tests::test_phase3_stage2_*`, and `idle_lock::tests::test_phase3_stage3_*`.
 
 #### [MODIFY] `src-tauri/src/vault_manager.rs` & [lib.rs](file:///e:/work/lifemirror-desktop/src-tauri/src/lib.rs)
 - **Rust-Enforced `VaultManager::lock()`**: Acquires `RwLock::write()` (waiting for in-flight DB queries to finish), drops `Arc<DbState>`, zeroizes key buffers, pauses tracking, hides `toast` and `overlay` windows, switches tray menu to `"Unlock LifeMirror"` + `"Quit"` (disabling `"Pause/Resume Tracking"`), and emits `"vault-locked"`.
@@ -220,7 +229,7 @@
 
 ---
 
-### Documentation Updates (After Implementation)
+### Documentation Updates *(Completed)*
 - [USER.md](file:///e:/work/lifemirror-desktop/docs/USER.md), [KNOWN_ISSUES.md](file:///e:/work/lifemirror-desktop/docs/KNOWN_ISSUES.md), [database_schema.md](file:///e:/work/lifemirror-desktop/docs/database_schema.md), [DEVELOPER.md](file:///e:/work/lifemirror-desktop/docs/DEVELOPER.md).
 
 ---
@@ -239,12 +248,12 @@ Run via `cargo check`, `cargo test --lib --no-run` + `lifemirror_lib` test binar
 8. [x] **Native host vs. rekey & `vault_locked` in default mode**: `native_msg::tests::test_stage5_cached_key_reuse_and_rekey_recovery` and `native_msg::tests::test_stage5_vault_locked_and_missing_never_create_or_modify_files` verify `.rekey_pending` fail-closed `vault_locked`, short-lived shared lock + key refresh, and zero file creation/modification when locked.
 9. [x] **Phase 2 standalone completeness**: Phase 2 compiles and runs without Phase 3 code (`74/74` tests passing); `tests::test_stage4_all_db_commands_across_unlocked_locked_busy` verifies all 53 DB-backed commands across `Unlocked`, `Locked` (`VAULT_LOCKED`), and `Busy` (`VAULT_BUSY`).
 10. [x] **Meta parameter bounds rejection**: `vault_meta::tests::test_bounds_rejection_before_argon2` verifies oversized/invalid `m_kib`, `t_cost`, `p_cost`, salt, and version rejection before Argon2 allocation.
-11. [ ] **Locking mid-query (Phase 3)**: Hold `VaultManager` read lock in a simulated background query, call `VaultManager::lock()` → wait for completion, then drop `DbState`. *(Pending Phase 3)*
+11. [x] **Locking mid-query (Phase 3)**: `tests::test_phase3_stage1_lock_waits_for_inflight_queries_and_drops_db` verifies `VaultManager::lock()` waits for both held read locks and in-flight `Arc<DbState>` clones before dropping `DbState`, zeroizes `active_key`, and causes subsequent DB commands to return `VAULT_LOCKED` (alongside `test_phase3_stage1_repeated_lock_unlock_cycles_no_duplicate_workers`, `test_phase3_stage1_lock_during_rekey_rejected_and_config_update`, `test_phase3_stage2_require_password_safety_rule_and_lifecycle`, and `idle_lock::tests::test_phase3_stage3_*`, `81/81` tests passing).
 12. [x] **"Start fresh" escape hatch**: `tests::test_stage6_start_fresh_archive_confirmation_and_preserves_files` rejects missing/mismatched confirmation and archives existing files before creating a fresh vault.
 13. [x] **Mid-rekey `Busy(Rekeying)` state**: `db::tests::test_stage3_rekey_busy_returns_vault_busy_and_usable_old_db` and `tests::test_stage4_vault_manager_mid_rekey_busy_and_on_unlock_guard` verify `VAULT_BUSY` mid-rekey and automatic return to `Unlocked` without prompting.
 14. [x] **Stale `.rekey_pending` recovery**: `db::tests::test_stage2_stale_rekey_pending_and_states_0_2_5_6` and `native_msg::tests::test_stage5_active_vs_stale_rekey_pending` verify stale marker cleanup and PID/timestamp handling.
-15. [ ] **Non-Windows target build check**: Run `cargo check` on a non-Windows target (`linux`/`macOS`) in CI / before Phase 3 cross-platform gating. *(Pending cross-platform check)*
-16. [x] **Frontend build**: `npm.cmd run build` (`tsc && vite build`) succeeded cleanly (`✓ built in 6.13s`).
+15. [ ] **Non-Windows target build check**: Run `cargo check` on a non-Windows target (`linux`/`macOS`) in CI (only `x86_64-pc-windows-msvc` is installed locally; all Win32 APIs are gated behind `#[cfg(windows)]` with `#[cfg(not(windows))]` fallbacks).
+16. [x] **Frontend build**: `npm.cmd run build` (`tsc && vite build`) succeeded cleanly (`✓ built in 11.34s`).
 
 ### Manual Verification
 1. **Phase 1**: Minimize/tray `lifemirror-desktop.exe` on Windows, launch again → existing window unminimizes & focuses; stdout/stderr emits zero window titles, keys, or SQL.

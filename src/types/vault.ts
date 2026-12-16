@@ -40,6 +40,18 @@ export interface CleanupReport {
   remaining_manual: string[];
 }
 
+export interface VaultConfig {
+  require_password_on_launch: boolean;
+  remember_in_keyring: boolean;
+  idle_lock_minutes: number;
+  lock_on_sleep: boolean;
+}
+
+export interface PlatformLockCapabilities {
+  os_idle_monitor: boolean;
+  os_session_lock_monitor: boolean;
+}
+
 export interface PassphraseStrength {
   score: 0 | 1 | 2 | 3 | 4;
   label: "Too short" | "Weak" | "Fair" | "Good" | "Strong";

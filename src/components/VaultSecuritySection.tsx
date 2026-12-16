@@ -5,18 +5,29 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Clock,
   Download,
   KeyRound,
   Loader2,
+  Lock,
+  Moon,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
 import {
   downloadVaultMetaExport,
   type CleanupReport,
+  type PlatformLockCapabilities,
+  type VaultConfig,
   type VaultMetaExport,
   type VaultStatus,
 } from "../types/vault";
+import {
+  handleVaultErrorSignal,
+  isVaultBusyError,
+  VAULT_CONFIG_CHANGED_DOM_EVENT,
+} from "../utils/vaultErrors";
 import { SetPassphraseModal } from "./SetPassphraseModal";
 
 interface VaultSecuritySectionProps {
@@ -49,6 +60,23 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
     text: string;
   } | null>(null);
 
+  // Lock & launch-protection config state
+  const [vaultConfig, setVaultConfig] = useState<VaultConfig>({
+    require_password_on_launch: false,
+    remember_in_keyring: true,
+    idle_lock_minutes: 0,
+    lock_on_sleep: false,
+  });
+  const [platformCaps, setPlatformCaps] = useState<PlatformLockCapabilities>({
+    os_idle_monitor: true,
+    os_session_lock_monitor: true,
+  });
+  const [lockingNow, setLockingNow] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [showEnablePassPrompt, setShowEnablePassPrompt] = useState(false);
+  const [enablePassInput, setEnablePassInput] = useState("");
+
   useEffect(() => {
     if (externalStatus !== undefined) {
       setLocalStatus(externalStatus);
@@ -63,6 +91,18 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           setLocalStatus(s);
           onVaultStatusChange?.(s);
         }
+      })
+      .catch(() => {});
+
+    invoke<VaultConfig>("get_vault_config")
+      .then((cfg) => {
+        if (mounted) setVaultConfig(cfg);
+      })
+      .catch(() => {});
+
+    invoke<PlatformLockCapabilities>("get_platform_lock_capabilities")
+      .then((caps) => {
+        if (mounted) setPlatformCaps(caps);
       })
       .catch(() => {});
 
@@ -160,6 +200,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             : "No old key or pre-rekey backup files needed cleanup.",
       });
     } catch (err) {
+      if (handleVaultErrorSignal(err)) return;
       setActionFeedback({
         ok: false,
         text: typeof err === "string" ? err : "Cleanup failed.",
@@ -168,6 +209,119 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       setCleaning(false);
     }
   };
+
+  const applyVaultConfig = async (
+    next: Pick<
+      VaultConfig,
+      "require_password_on_launch" | "idle_lock_minutes" | "lock_on_sleep"
+    >,
+    passphrase?: string
+  ) => {
+    setSavingConfig(true);
+    setConfigError(null);
+    try {
+      const saved = await invoke<VaultConfig>("update_vault_config", {
+        requirePasswordOnLaunch: next.require_password_on_launch,
+        idleLockMinutes: next.idle_lock_minutes,
+        lockOnSleep: next.lock_on_sleep,
+        passphrase: passphrase ?? null,
+      });
+      setVaultConfig(saved);
+      setShowEnablePassPrompt(false);
+      setEnablePassInput("");
+      window.dispatchEvent(
+        new CustomEvent(VAULT_CONFIG_CHANGED_DOM_EVENT, { detail: saved })
+      );
+      await refreshStatus();
+    } catch (err) {
+      if (handleVaultErrorSignal(err)) return;
+      if (isVaultBusyError(err)) {
+        setConfigError("Vault rekey is in progress. Please wait a moment and try again.");
+      } else {
+        const msg = typeof err === "string" ? err : "Failed to update lock settings.";
+        if (msg.includes("PASSPHRASE_VERIFICATION_REQUIRED")) {
+          setShowEnablePassPrompt(true);
+          setConfigError("Enter your current passphrase to verify before enabling.");
+        } else {
+          setConfigError(msg);
+        }
+      }
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleLockAppNow = async () => {
+    if (status.state === "busy") return;
+    setLockingNow(true);
+    setConfigError(null);
+    try {
+      const locked = await invoke<VaultStatus>("lock_vault");
+      setLocalStatus(locked);
+      onVaultStatusChange?.(locked);
+    } catch (err) {
+      if (isVaultBusyError(err)) {
+        setConfigError("Cannot lock while vault rekey is in progress.");
+      } else {
+        setConfigError(typeof err === "string" ? err : "Failed to lock vault.");
+      }
+    } finally {
+      setLockingNow(false);
+    }
+  };
+
+  const handleToggleRequirePassword = async () => {
+    setConfigError(null);
+    if (!vaultConfig.require_password_on_launch) {
+      if (status.is_legacy) {
+        setConfigError(
+          "Set a vault passphrase below before enabling Require password on launch."
+        );
+        return;
+      }
+      if (!status.rekey_confirmed) {
+        setShowEnablePassPrompt(true);
+        return;
+      }
+      await applyVaultConfig({
+        require_password_on_launch: true,
+        idle_lock_minutes: vaultConfig.idle_lock_minutes,
+        lock_on_sleep: vaultConfig.lock_on_sleep,
+      });
+    } else {
+      setShowEnablePassPrompt(false);
+      setEnablePassInput("");
+      await applyVaultConfig({
+        require_password_on_launch: false,
+        idle_lock_minutes: vaultConfig.idle_lock_minutes,
+        lock_on_sleep: vaultConfig.lock_on_sleep,
+      });
+    }
+  };
+
+  const handleConfirmEnableRequirePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enablePassInput) {
+      setConfigError("Enter your current vault passphrase to continue.");
+      return;
+    }
+    await applyVaultConfig(
+      {
+        require_password_on_launch: true,
+        idle_lock_minutes: vaultConfig.idle_lock_minutes,
+        lock_on_sleep: vaultConfig.lock_on_sleep,
+      },
+      enablePassInput
+    );
+  };
+
+  const IDLE_OPTIONS = [
+    { value: 0, label: "Off" },
+    { value: 5, label: "5m" },
+    { value: 15, label: "15m" },
+    { value: 30, label: "30m" },
+    { value: 60, label: "60m" },
+  ] as const;
 
   const recoveryBannerText =
     status.recovery_notice === "rolled_back_pending_meta"
@@ -221,6 +375,225 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           <span>{recoveryBannerText}</span>
         </div>
       )}
+
+      {/* App Lock & Launch Protection */}
+      <div className="rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)]/60 p-3.5 space-y-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <span className="text-xs font-bold text-[var(--text-color)]">
+              App Lock & Session Protection
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={lockingNow || status.state === "busy"}
+            onClick={handleLockAppNow}
+            className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {lockingNow ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Lock className="w-3.5 h-3.5" />
+            )}
+            <span>{status.state === "busy" ? "Rekeying..." : "Lock App Now"}</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+          {vaultConfig.require_password_on_launch
+            ? "Locking clears the in-memory database key and suspends tracking until you enter your passphrase."
+            : "In-memory lock only: Lock App Now locks the running app, but restarting LifeMirror auto-unlocks from your OS keyring unless Require password on launch is enabled."}
+        </p>
+
+        {/* Require password on launch toggle */}
+        <div className="pt-2.5 border-t border-[var(--border-color)] space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-color)]">
+                Require password on launch
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {vaultConfig.require_password_on_launch
+                  ? "OS keyring cache cleared. Passphrase required every launch."
+                  : "Default keyring mode: anyone in your unlocked OS session can open the app."}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={vaultConfig.require_password_on_launch}
+              disabled={savingConfig || status.state === "busy"}
+              onClick={handleToggleRequirePassword}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                vaultConfig.require_password_on_launch
+                  ? "bg-violet-600"
+                  : "bg-zinc-400 dark:bg-zinc-800"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  vaultConfig.require_password_on_launch ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="rounded-lg bg-[var(--bg-color)]/45 border border-[var(--border-color)] px-2.5 py-2 text-[10.5px] text-[var(--text-muted)] space-y-1 leading-relaxed">
+            <p>
+              <span className="font-semibold text-[var(--text-color)]">Security model:</span>{" "}
+              Default keyring caching only protects against keyring loss and removes plaintext{" "}
+              <code className="font-mono">.vault_key</code> files. Real protection across restarts
+              requires enabling <span className="font-semibold">Require password on launch</span>.
+            </p>
+            <p>
+              <span className="font-semibold text-[var(--text-color)]">Browser extension:</span>{" "}
+              Enabling this clears the OS keyring cache, so the companion extension cannot unlock
+              the database and will show a <code className="font-mono">LOCK</code> badge (browser
+              tab events sent while locked are dropped).
+            </p>
+          </div>
+
+          {/* Inline passphrase verification dialog when enabling with unverified passphrase */}
+          {showEnablePassPrompt && !vaultConfig.require_password_on_launch && (
+            <form
+              onSubmit={handleConfirmEnableRequirePassword}
+              className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-[11px] text-amber-200 leading-relaxed">
+                  <span className="font-semibold block">
+                    Verify your passphrase before clearing the OS keyring
+                  </span>
+                  Forgetting your passphrase after clearing the keyring causes permanent,
+                  unrecoverable data loss. Enter your current passphrase to confirm:
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={enablePassInput}
+                  onChange={(e) => setEnablePassInput(e.target.value)}
+                  placeholder="Enter current passphrase..."
+                  className="flex-1 bg-[var(--bg-color)]/80 border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500"
+                />
+                <button
+                  type="submit"
+                  disabled={savingConfig}
+                  className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {savingConfig ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <span>Verify & Enable</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEnablePassPrompt(false);
+                    setEnablePassInput("");
+                    setConfigError(null);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        {/* Idle timeout selector */}
+        <div className="pt-2.5 border-t border-[var(--border-color)] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <span className="text-xs font-semibold text-[var(--text-color)]">
+                Auto-lock when idle
+              </span>
+            </div>
+            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
+              {IDLE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={savingConfig || status.state === "busy"}
+                  onClick={() =>
+                    applyVaultConfig({
+                      require_password_on_launch: vaultConfig.require_password_on_launch,
+                      idle_lock_minutes: opt.value,
+                      lock_on_sleep: vaultConfig.lock_on_sleep,
+                    })
+                  }
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                    vaultConfig.idle_lock_minutes === opt.value
+                      ? "bg-violet-600 text-white"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-[10.5px] text-[var(--text-muted)]">
+            {platformCaps.os_idle_monitor
+              ? "Monitors system-wide keyboard/mouse idle time even while hidden in the tray."
+              : "Locks after inactivity in the app window or when hidden to the tray."}
+          </p>
+        </div>
+
+        {/* Lock on sleep / session lock toggle */}
+        <div className="pt-2.5 border-t border-[var(--border-color)] flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <Moon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" />
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-color)]">
+                {platformCaps.os_session_lock_monitor
+                  ? "Lock on Windows lock or sleep"
+                  : "Lock when hidden to tray"}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-muted)]">
+                {platformCaps.os_session_lock_monitor
+                  ? "Automatically locks when your Windows session locks (Win+L) or PC sleeps."
+                  : "Automatically locks when closing or hiding the window to the system tray."}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={vaultConfig.lock_on_sleep}
+            disabled={savingConfig || status.state === "busy"}
+            onClick={() =>
+              applyVaultConfig({
+                require_password_on_launch: vaultConfig.require_password_on_launch,
+                idle_lock_minutes: vaultConfig.idle_lock_minutes,
+                lock_on_sleep: !vaultConfig.lock_on_sleep,
+              })
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+              vaultConfig.lock_on_sleep
+                ? "bg-violet-600"
+                : "bg-zinc-400 dark:bg-zinc-800"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                vaultConfig.lock_on_sleep ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        {configError && (
+          <div className="text-[11px] px-2.5 py-1.5 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-300">
+            {configError}
+          </div>
+        )}
+      </div>
 
       {/* Primary actions */}
       <div className="flex flex-wrap items-center gap-2">

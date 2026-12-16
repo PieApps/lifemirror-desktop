@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
 import { logger } from "../utils/logger";
-import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
+import { isVaultBusyError, isVaultBusyOrLockedError, isVaultLockedError, notifyVaultLocked } from "../utils/vaultErrors";
 
 // ─── Date Helpers ───────────────────────────────────────────
 
@@ -205,6 +205,15 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         }
       }, 1000);
     };
+    const handleLockSignal = (err: unknown): boolean => {
+      if (isVaultLockedError(err)) {
+        clearCache();
+        notifyVaultLocked();
+        return true;
+      }
+      return false;
+    };
+
     try {
       const todayStr = getLocalDateString();
       const currentActive = await invoke<ActivityNode | null>("get_current_activity");
@@ -236,6 +245,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setSubSessionEvents(prev => areEntitiesEqual(prev, events) ? prev : events);
         } catch (err) {
+          if (handleLockSignal(err)) return;
           if (isVaultBusyError(err)) {
             scheduleBusyRetry();
             return;
@@ -250,6 +260,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setDistractionEvents(prev => areEntitiesEqual(prev, dEvents) ? prev : dEvents);
         } catch (err) {
+          if (handleLockSignal(err)) return;
           if (isVaultBusyError(err)) {
             scheduleBusyRetry();
             return;
@@ -270,6 +281,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setWeeklySummaries(summaries);
         } catch (err) {
+          if (handleLockSignal(err)) return;
           if (isVaultBusyError(err)) {
             scheduleBusyRetry();
             return;
@@ -284,6 +296,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setMirrorInsights(insights);
         } catch (err) {
+          if (handleLockSignal(err)) return;
           if (isVaultBusyError(err)) {
             scheduleBusyRetry();
             return;
@@ -313,6 +326,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           if (seq !== loadSeqRef.current) return;
           setChatMessages(prev => areEntitiesEqual(prev, history) ? prev : history);
         } catch (err) {
+          if (handleLockSignal(err)) return;
           if (isVaultBusyError(err)) {
             scheduleBusyRetry();
             return;
@@ -323,6 +337,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         }
       }
     } catch (e) {
+      if (handleLockSignal(e)) return;
       if (isVaultBusyError(e)) {
         scheduleBusyRetry();
         return;
@@ -332,6 +347,25 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
       }
     }
   };
+
+  const clearCache = useCallback(() => {
+    loadSeqRef.current += 1;
+    if (busyRetryTimerRef.current) {
+      clearTimeout(busyRetryTimerRef.current);
+      busyRetryTimerRef.current = null;
+    }
+    setMemoryNodes([]);
+    setActivities([]);
+    setSubSessionEvents([]);
+    setDistractionEvents([]);
+    setActiveActivity(null);
+    setWeeklySummaries([]);
+    setMonthlySummaries([]);
+    setHeatmapData([]);
+    setMirrorInsights(null);
+    setChatMessages([]);
+    setSelectedActivity(null);
+  }, []);
 
 
   // Poll database records when visible (8s interval, only re-renders on true database diffs)
@@ -452,6 +486,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
     // Actions
     loadData,
+    clearCache,
     handleDeleteLog,
     handleDeleteMemoryNode,
   };

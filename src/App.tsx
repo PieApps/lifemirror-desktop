@@ -21,7 +21,11 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { calculateNonOverlappingDuration } from "./utils/formatDuration";
 import { logger } from "./utils/logger";
 import { VaultUnlockModal } from "./components/VaultUnlockModal";
-import type { VaultStatus } from "./types/vault";
+import type { PlatformLockCapabilities, VaultConfig, VaultStatus } from "./types/vault";
+import {
+  VAULT_CONFIG_CHANGED_DOM_EVENT,
+  VAULT_LOCKED_DOM_EVENT,
+} from "./utils/vaultErrors";
 
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const JournalModal = lazy(() => import("./components/JournalModal").then((m) => ({ default: m.JournalModal })));
@@ -480,6 +484,32 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     focus.loadIntention();
     localAI.loadReflection();
 
+    const clearAllInMemoryCaches = () => {
+      data.clearCache();
+      search.clearSearch();
+      localAI.clearAICache();
+      focus.clearFocusCache();
+      settings.clearSettingsCache();
+      setIsSpotlightOpen(false);
+      setIsEpilogueOpen(false);
+      setIsSoundtrackOpen(false);
+      setIsMorningPreludeOpen(false);
+      setIsOnboardingOpen(false);
+      setIsAISetupOpen(false);
+      setSearchSelectedTimelineNode(null);
+      setResumeContext(null);
+      setResumeError(null);
+      setMissingModel(null);
+    };
+
+    const unlistenVaultLocked = listen("vault-locked", () => {
+      clearAllInMemoryCaches();
+    });
+    const onDomVaultLocked = () => {
+      clearAllInMemoryCaches();
+    };
+    window.addEventListener(VAULT_LOCKED_DOM_EVENT, onDomVaultLocked);
+
     const unlisten = listen('embedding-model-missing', (event: any) => {
       setMissingModel(event.payload.model);
     });
@@ -510,11 +540,78 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     });
 
     return () => {
+      window.removeEventListener(VAULT_LOCKED_DOM_EVENT, onDomVaultLocked);
+      unlistenVaultLocked.then(f => f());
       unlisten.then(f => f());
       unlistenPull.then(f => f());
       unlistenDistraction.then(f => f());
     };
   }, []);
+
+  // Cross-platform frontend idle fallback when OS-wide GetLastInputInfo is unavailable (#[cfg(not(windows))])
+  const [idleLockMinutes, setIdleLockMinutes] = useState(0);
+  const [hasOsIdleMonitor, setHasOsIdleMonitor] = useState(true);
+  const lastDomActivityRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    let mounted = true;
+    invoke<PlatformLockCapabilities>("get_platform_lock_capabilities")
+      .then((caps) => {
+        if (mounted) setHasOsIdleMonitor(caps.os_idle_monitor);
+      })
+      .catch(() => {});
+    invoke<VaultConfig>("get_vault_config")
+      .then((cfg) => {
+        if (mounted) setIdleLockMinutes(cfg.idle_lock_minutes || 0);
+      })
+      .catch(() => {});
+
+    const onConfigChanged = (event: Event) => {
+      const detail = (event as CustomEvent<VaultConfig>).detail;
+      if (detail && typeof detail.idle_lock_minutes === "number") {
+        setIdleLockMinutes(detail.idle_lock_minutes);
+      }
+    };
+    window.addEventListener(VAULT_CONFIG_CHANGED_DOM_EVENT, onConfigChanged);
+    return () => {
+      mounted = false;
+      window.removeEventListener(VAULT_CONFIG_CHANGED_DOM_EVENT, onConfigChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hasOsIdleMonitor || idleLockMinutes <= 0 || vaultStatus.state !== "unlocked") {
+      return;
+    }
+    lastDomActivityRef.current = Date.now();
+    const bump = () => {
+      lastDomActivityRef.current = Date.now();
+    };
+    const events: (keyof WindowEventMap)[] = [
+      "mousemove",
+      "mousedown",
+      "keydown",
+      "touchstart",
+      "scroll",
+      "wheel",
+    ];
+    events.forEach((ev) => window.addEventListener(ev, bump, { passive: true }));
+
+    const thresholdMs = idleLockMinutes * 60_000;
+    const timer = setInterval(() => {
+      if (!isVaultInteractiveRef.current) return;
+      if (Date.now() - lastDomActivityRef.current >= thresholdMs) {
+        invoke<VaultStatus>("lock_vault")
+          .then((next) => onVaultStatusChange(next))
+          .catch(() => {});
+      }
+    }, 5000);
+
+    return () => {
+      clearInterval(timer);
+      events.forEach((ev) => window.removeEventListener(ev, bump));
+    };
+  }, [hasOsIdleMonitor, idleLockMinutes, vaultStatus.state, onVaultStatusChange]);
 
   const handlePullModel = async () => {
     if (!missingModel) return;
@@ -1003,13 +1100,47 @@ function App() {
         }
       });
 
-    const unlisten = listen<VaultStatus>("vault-status-changed", (event) => {
+    const unlistenStatus = listen<VaultStatus>("vault-status-changed", (event) => {
       setVaultStatus(event.payload);
     });
 
+    const unlistenLocked = listen<VaultStatus>("vault-locked", (event) => {
+      setVaultStatus(event.payload);
+    });
+
+    const onDomVaultLocked = () => {
+      setVaultStatus((prev) =>
+        prev &&
+        (prev.state === "locked" ||
+          prev.state === "needs_setup" ||
+          prev.state === "fatal_error")
+          ? prev
+          : {
+              state: "locked",
+              lock_reason: prev?.lock_reason ?? "passphrase_required",
+              has_pending_meta: prev?.has_pending_meta ?? false,
+              is_legacy: prev?.is_legacy ?? false,
+              rekey_confirmed: prev?.rekey_confirmed ?? false,
+              recovery_notice: prev?.recovery_notice ?? null,
+              error: null,
+              has_legacy_key_files: prev?.has_legacy_key_files ?? false,
+              cleanable_artifacts: prev?.cleanable_artifacts ?? [],
+              manual_archive_files: prev?.manual_archive_files ?? [],
+            }
+      );
+      invoke<VaultStatus>("get_vault_status")
+        .then((status) => {
+          if (mounted) setVaultStatus(status);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(VAULT_LOCKED_DOM_EVENT, onDomVaultLocked);
+
     return () => {
       mounted = false;
-      unlisten.then((fn) => fn());
+      window.removeEventListener(VAULT_LOCKED_DOM_EVENT, onDomVaultLocked);
+      unlistenStatus.then((fn) => fn());
+      unlistenLocked.then((fn) => fn());
     };
   }, []);
 

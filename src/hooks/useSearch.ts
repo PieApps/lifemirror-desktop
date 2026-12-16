@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, MemoryNode } from "../types";
 import { logger } from "../utils/logger";
-import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
+import { isVaultBusyError, isVaultBusyOrLockedError, notifyVaultLocked } from "../utils/vaultErrors";
 
 export function useSearch() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -10,6 +10,14 @@ export function useSearch() {
   const [memoryResults, setMemoryResults] = useState<MemoryNode[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const requestIdRef = useRef(0);
+
+  const clearSearch = useCallback(() => {
+    requestIdRef.current += 1;
+    setSearchQuery("");
+    setSearchResults([]);
+    setMemoryResults([]);
+    setIsSearching(false);
+  }, []);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -36,12 +44,15 @@ export function useSearch() {
         // Discard stale responses if a newer query has been issued
         if (requestIdRef.current !== reqId) return;
 
+        let sawLocked = false;
+
         if (rawResultsResult.status === "fulfilled") {
           setSearchResults(rawResultsResult.value);
         } else if (!isVaultBusyOrLockedError(rawResultsResult.reason)) {
           logger.error("useSearch", "raw_search_failed");
           setSearchResults([]);
         } else if (!isVaultBusyError(rawResultsResult.reason)) {
+          sawLocked = true;
           setSearchResults([]);
         }
 
@@ -51,7 +62,12 @@ export function useSearch() {
           logger.error("useSearch", "memory_search_failed");
           setMemoryResults([]);
         } else if (!isVaultBusyError(memoryResultsResult.reason)) {
+          sawLocked = true;
           setMemoryResults([]);
+        }
+
+        if (sawLocked) {
+          notifyVaultLocked();
         }
 
       } catch (err) {
@@ -73,5 +89,6 @@ export function useSearch() {
     searchResults,
     memoryResults,
     isSearching,
+    clearSearch,
   };
 }

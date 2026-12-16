@@ -267,6 +267,12 @@ impl<'a, K: KeyStore> CachedNativeVault<'a, K> {
             return Err(NativeOpenError::RekeyInProgress);
         }
 
+        // If require_password_on_launch is enabled, drop any cached key and fail closed
+        if crate::vault_meta::VaultConfig::load_or_default(db_dir).require_password_on_launch {
+            self.cached_key = None;
+            return Err(NativeOpenError::VaultLocked);
+        }
+
         // Acquire short-lived shared lock for this request/batch only
         let _lock = VaultLock::try_shared(db_dir).map_err(|e| match e {
             VaultError::VaultBusy => NativeOpenError::VaultBusy,

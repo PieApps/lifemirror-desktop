@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "../utils/logger";
-import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
+import { handleVaultErrorSignal, isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 export function useFocus() {
   const [activeIntention, setActiveIntention] = useState("");
@@ -14,8 +14,10 @@ export function useFocus() {
       await invoke("set_db_setting", { key: "active_intention", value: target });
       setActiveIntention(target);
       setIntentionInput("");
-    } catch {
-      logger.error("useFocus", "set_intention_failed");
+    } catch (e) {
+      if (!handleVaultErrorSignal(e)) {
+        logger.error("useFocus", "set_intention_failed");
+      }
     }
   };
 
@@ -23,8 +25,10 @@ export function useFocus() {
     try {
       await invoke("set_db_setting", { key: "active_intention", value: "false" });
       setActiveIntention("");
-    } catch {
-      logger.error("useFocus", "clear_intention_failed");
+    } catch (e) {
+      if (!handleVaultErrorSignal(e)) {
+        logger.error("useFocus", "clear_intention_failed");
+      }
     }
   };
 
@@ -40,10 +44,15 @@ export function useFocus() {
         setTimeout(loadIntention, 750);
         return;
       }
-      if (!isVaultBusyOrLockedError(e)) {
+      if (!handleVaultErrorSignal(e) && !isVaultBusyOrLockedError(e)) {
         logger.error("useFocus", "load_intention_failed");
       }
     }
+  };
+
+  const clearFocusCache = () => {
+    setActiveIntention("");
+    setIntentionInput("");
   };
 
   return {
@@ -53,5 +62,6 @@ export function useFocus() {
     handleStartFocus,
     handleStopFocus,
     loadIntention,
+    clearFocusCache,
   };
 }

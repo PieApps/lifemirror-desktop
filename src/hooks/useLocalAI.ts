@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ActivityNode, SubSessionEvent, ChatMessage, DailySummary } from "../types";
 import { logger } from "../utils/logger";
-import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
+import { handleVaultErrorSignal, isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 
 // ─── Helpers ────────────────────────────────────────────────
 
@@ -102,11 +102,26 @@ export function useLocalAI({
         setTimeout(loadReflection, 750);
         return;
       }
-      if (!isVaultBusyOrLockedError(e)) {
+      if (!handleVaultErrorSignal(e) && !isVaultBusyOrLockedError(e)) {
         logger.error("useLocalAI", "load_reflection_failed");
       }
     }
   };
+
+  const clearAICache = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    reflectionInFlightRef.current = false;
+    chatInFlightRef.current = false;
+    suggestionsInFlightRef.current = false;
+    setAiReflection("");
+    setAiLoading(false);
+    setChatInput("");
+    setChatLoading(false);
+    setChatSuggestions([]);
+    setLoadingSuggestions(false);
+    setVolatileChatHistory([]);
+  }, []);
 
   // ─── Context Rollup ────────────────────────────────────
 
@@ -729,5 +744,6 @@ Insights (exactly 3 lines):`;
 
     // Context (exposed for potential reuse)
     compileContextRollup,
+    clearAICache,
   };
 }

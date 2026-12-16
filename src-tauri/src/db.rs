@@ -2025,6 +2025,9 @@ impl DbState {
         }
 
         let db_dir = db_path.parent().unwrap_or(db_path);
+        if VaultConfig::load_or_default(db_dir).require_password_on_launch {
+            return Err(VaultError::CannotUnlockDatabase);
+        }
         let candidates = collect_candidate_keys(db_dir, key_store);
         let winning_key = probe_candidate_keys(db_path, &candidates)?;
         Ok(Zeroizing::new(winning_key))

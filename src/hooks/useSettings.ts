@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { logger } from "../utils/logger";
-import { isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
+import { handleVaultErrorSignal, isVaultBusyError, isVaultBusyOrLockedError } from "../utils/vaultErrors";
 import {
   enable as enableAutostart,
   disable as disableAutostart,
@@ -106,6 +106,7 @@ export function useSettings() {
       const list = await invoke<ExclusionEntry[]>("get_excluded_domains");
       setExcludedDomains(list);
     } catch (e) {
+      if (handleVaultErrorSignal(e)) return;
       if (!isVaultBusyOrLockedError(e)) {
         logger.error("useSettings", "load_excluded_domains_failed");
       }
@@ -117,6 +118,7 @@ export function useSettings() {
       const notes = await invoke<JournalEntry[]>("get_unattached_journal_notes");
       setUnattachedNotes(notes);
     } catch (e) {
+      if (handleVaultErrorSignal(e)) return;
       if (!isVaultBusyOrLockedError(e)) {
         logger.error("useSettings", "load_unattached_notes_failed");
       }
@@ -252,6 +254,7 @@ export function useSettings() {
         const active = await invoke<boolean>("is_tracking_active");
         setTrackingActive(active);
       } catch (e) {
+        if (handleVaultErrorSignal(e)) return;
         if (isVaultBusyError(e)) {
           if (!cancelled) {
             busyRetryTimer = setTimeout(loadSettings, 750);
@@ -459,6 +462,13 @@ export function useSettings() {
     }
   };
 
+  const clearSettingsCache = useCallback(() => {
+    setCloudApiKey("");
+    setExcludedDomains([]);
+    setUnattachedNotes([]);
+    setShowSettings(false);
+  }, []);
+
   return {
     theme,
     resolvedTheme,
@@ -509,5 +519,6 @@ export function useSettings() {
     previewDomainPurge,
     addExcludedDomain,
     removeExcludedDomain,
+    clearSettingsCache,
   };
 }
