@@ -82,7 +82,7 @@ export const MorningPreludeModal: React.FC<MorningPreludeModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 text-zinc-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer z-10"
+          className="absolute top-4 right-4 p-2 text-zinc-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer z-20"
           title="Skip"
         >
           <X className="w-4 h-4" />

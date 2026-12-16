@@ -1077,7 +1077,7 @@ fn fix_autostart_registry_path() -> Result<(), String> {
             } else {
                 format!("\"{}\"", current)
             };
-            run_key.set_value(APP_NAME, &fixed).map_err(|e| e.to_string())?;
+            run_key.set_value(app_name, &fixed).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
