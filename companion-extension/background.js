@@ -196,7 +196,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   // Query status for side panel
   if (request.action === "get_status") {
     (async () => {
-      const status = getNativeStatus();
+      let status = getNativeStatus();
       const currentSession = getCurrentSession();
 
       if (status.isNativeConnected && !status.lastVaultError) {
@@ -206,7 +206,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             status.isDesktopTrackingActive = res.tracking_active;
             status.connected = true;
           }
-        } catch {}
+        } catch {
+          status = getNativeStatus();
+        }
       }
 
       sendResponse({

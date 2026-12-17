@@ -248,10 +248,6 @@ impl<'a, K: KeyStore> CachedNativeVault<'a, K> {
         }
     }
 
-    fn db_dir(&self) -> &Path {
-        self.db_path.parent().unwrap_or(self.db_path)
-    }
-
     fn with_db<F, R>(&mut self, f: F) -> Result<R, NativeOpenError>
     where
         F: FnOnce(&DbState) -> R,
@@ -260,17 +256,37 @@ impl<'a, K: KeyStore> CachedNativeVault<'a, K> {
             return Err(NativeOpenError::VaultMissing);
         }
 
-        let db_dir = self.db_dir();
+        let db_dir = self.db_path.parent().unwrap_or(self.db_path);
 
         // Check .rekey_pending (honoring stale PID/timestamp rule) before acquiring/opening
         if is_rekey_pending_active(db_dir) {
             return Err(NativeOpenError::RekeyInProgress);
         }
 
-        // If require_password_on_launch is enabled, drop any cached key and fail closed
-        if crate::vault_meta::VaultConfig::load_or_default(db_dir).require_password_on_launch {
-            self.cached_key = None;
-            return Err(NativeOpenError::VaultLocked);
+        // Query running Desktop GUI session via same-user local IPC:
+        // - Locked / Busy -> clear cached key and fail closed
+        // - Unlocked -> obtain in-memory session key from GUI (fixes retry after unlock even when require_password_on_launch cleared keyring)
+        // - GuiNotRunning -> fail closed if require_password_on_launch is enabled; otherwise fall back to keyring
+        match crate::session_ipc::query_desktop_vault_session(db_dir) {
+            crate::session_ipc::IpcSessionStatus::Busy => {
+                self.cached_key = None;
+                return Err(NativeOpenError::RekeyInProgress);
+            }
+            crate::session_ipc::IpcSessionStatus::Locked => {
+                self.cached_key = None;
+                return Err(NativeOpenError::VaultLocked);
+            }
+            crate::session_ipc::IpcSessionStatus::Unlocked(ipc_key) => {
+                self.cached_key = Some(ipc_key);
+            }
+            crate::session_ipc::IpcSessionStatus::GuiNotRunning => {
+                if crate::vault_meta::VaultConfig::load_or_default(db_dir)
+                    .require_password_on_launch
+                {
+                    self.cached_key = None;
+                    return Err(NativeOpenError::VaultLocked);
+                }
+            }
         }
 
         // Acquire short-lived shared lock for this request/batch only
@@ -1115,6 +1131,79 @@ mod tests {
         after_entries.sort();
         assert_eq!(after_entries, before_entries);
 
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_native_host_unlock_retry_over_session_ipc_with_require_password() {
+        use std::sync::Arc;
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_native_ipc_retry_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = Arc::new(MockKeyStore::new());
+        let cfg = crate::vault_meta::VaultConfig {
+            require_password_on_launch: true,
+            remember_in_keyring: false,
+            idle_lock_minutes: 0,
+            lock_on_sleep: false,
+        };
+        cfg.save_atomic(&crate::vault_meta::VaultConfig::config_path(&temp_dir))
+            .unwrap();
+
+        let vm = Arc::new(crate::vault_manager::VaultManager::new(
+            db_path.clone(),
+            store.clone(),
+        ));
+        vm.init_new_vault("ipc-retry-pass-1", &cfg).unwrap();
+        vm.lock().unwrap();
+        assert!(store.get_key().is_err(), "Keyring must be empty");
+
+        crate::session_ipc::start_session_ipc_server_for_test(vm.clone()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let req_bytes = encode_native_frame(&serde_json::json!({
+            "event": "get_desktop_status",
+            "requestId": "ipc-req-1"
+        }));
+
+        // 1. While GUI is Locked, native host replies vault_locked
+        let mut out_locked = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            store.as_ref(),
+            Cursor::new(req_bytes.clone()),
+            &mut out_locked,
+        )
+        .unwrap();
+        let locked_frames = decode_native_frames(&out_locked);
+        assert_eq!(locked_frames[0]["error"], "vault_locked");
+
+        // 2. User unlocks GUI -> retry over native host now succeeds via same-user session IPC
+        vm.unlock_with_passphrase("ipc-retry-pass-1").unwrap();
+        let mut out_unlocked = Vec::new();
+        run_native_host_with_io(
+            db_path.clone(),
+            store.as_ref(),
+            Cursor::new(req_bytes),
+            &mut out_unlocked,
+        )
+        .unwrap();
+        let unlocked_frames = decode_native_frames(&out_unlocked);
+        assert_eq!(unlocked_frames[0]["event"], "desktop_status_response");
+        assert_eq!(unlocked_frames[0]["requestId"], "ipc-req-1");
+
+        // 3. Re-locking GUI immediately locks an already-connected CachedNativeVault session
+        vm.lock().unwrap();
+        let mut live_session = CachedNativeVault::new(&db_path, store.as_ref());
+        assert!(matches!(
+            live_session.with_db(|_| ()),
+            Err(NativeOpenError::VaultLocked)
+        ));
+
+        drop(vm);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

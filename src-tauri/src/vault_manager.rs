@@ -127,6 +127,28 @@ impl VaultManager {
             .unwrap_or(false)
     }
 
+    /// Returns a short-lived `Zeroizing<String>` copy of the active DB key ONLY while `Unlocked`.
+    /// Used strictly by the same-user local IPC bridge for headless `--native-host` processes.
+    pub fn active_key_for_ipc(&self) -> VaultResult<Zeroizing<String>> {
+        let session = self
+            .session
+            .read()
+            .map_err(|_| VaultError::KeyStore("Session lock poisoned".to_string()))?;
+        match &*session {
+            VaultSession::Busy(_) => Err(VaultError::VaultBusy),
+            VaultSession::Unlocked(_) => {
+                let key_guard = self
+                    .active_key
+                    .lock()
+                    .map_err(|_| VaultError::KeyStore("Active key lock poisoned".to_string()))?;
+                key_guard.clone().ok_or(VaultError::CannotUnlockDatabase)
+            }
+            VaultSession::NeedsSetup
+            | VaultSession::Locked { .. }
+            | VaultSession::FatalError(_) => Err(VaultError::CannotUnlockDatabase),
+        }
+    }
+
     /// Guard ensuring background worker threads are spawned at most once across unlock cycles.
     pub fn try_claim_on_unlock(&self) -> bool {
         self.on_unlock_started

@@ -8,6 +8,7 @@ pub mod idle_lock;
 pub mod logging;
 pub mod native_msg;
 pub mod providers;
+pub mod session_ipc;
 pub mod tracker;
 pub mod window_provider;
 pub mod memory_engine;
@@ -2215,6 +2216,9 @@ pub fn run() {
 
             // Start OS-level idle & session/sleep lock monitors (cross-platform gated)
             idle_lock::start_idle_and_session_monitors(app.handle().clone(), vm.clone());
+
+            // Start same-user local IPC server so headless --native-host can connect when GUI is unlocked
+            session_ipc::start_session_ipc_server(vm.clone());
 
             if matches!(status.state, vault_manager::VaultSessionKind::Unlocked) {
                 on_vault_unlocked(app.handle(), &vm);
