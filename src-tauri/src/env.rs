@@ -124,16 +124,24 @@ impl AppEnvironment {
             AppEnvironment::Testing => "LifeMirror Vault (Test)",
         };
 
-        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-            let docs = PathBuf::from(home).join("Documents");
-            if docs.exists() {
-                docs.join(folder_name)
-            } else {
-                PathBuf::from(folder_name)
+        let home_opt = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()));
+
+        if let Some(home) = home_opt {
+            let home_path = PathBuf::from(home);
+            if home_path.is_absolute() {
+                let docs = home_path.join("Documents");
+                return if docs.exists() {
+                    docs.join(folder_name)
+                } else {
+                    home_path.join(folder_name)
+                };
             }
-        } else {
-            PathBuf::from(folder_name)
         }
+
+        std::env::temp_dir().join(folder_name)
     }
 
     pub fn should_register_native_host(&self) -> bool {
@@ -172,6 +180,9 @@ mod tests {
         assert_ne!(dev.keyring_service(), test.keyring_service());
 
         assert_ne!(prod.default_vault_path(), dev.default_vault_path());
+        assert!(prod.default_vault_path().is_absolute());
+        assert!(dev.default_vault_path().is_absolute());
+        assert!(test.default_vault_path().is_absolute());
     }
 
     #[test]
