@@ -84,16 +84,20 @@ After completing the code modifications, execute compile checks, run tests, veri
 
 ### 1. Delegated Verification Commands
 To prevent duplicate execution and lock conflicts during parallel multi-agent sessions, build checks are strictly delegated:
-* **Frontend/UI Web Agent:** Responsible only for React and Vite production builds.
+* **Frontend/UI Web Agent:** Responsible only for React, TypeScript, and Vite checks:
   ```bash
+  npx tsc --noEmit
   npm run build
   ```
-* **Rust/Tauri Core Agent:** Responsible only for Rust checks and test runners.
+* **Rust/Tauri Core Agent:** Responsible only for Rust checks and test runners:
   ```bash
-  cargo check --manifest-path src-tauri/Cargo.toml
-  cargo test --manifest-path src-tauri/Cargo.toml
+  cargo test --locked --manifest-path src-tauri/Cargo.toml
+  cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
   ```
-* **Orchestrator / Conductor Agent:** Executes the final combined compilation loop (`npm run build && cargo check`) as a final integration test after all specialist tasks finish.
+* **Orchestrator / Conductor Agent:** Executes the full CI parity suite ([`.github/workflows/ci.yml`](file:///var/www/pieapps/lifemirror-desktop/.github/workflows/ci.yml)) after all specialist tasks finish:
+  ```bash
+  npx tsc --noEmit && npm run build && node scripts/check-ipc-parity.mjs && node scripts/test-extension-search.mjs && cargo test --locked --manifest-path src-tauri/Cargo.toml && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+  ```
 
 ### 2. Manual Smoke Tests Checklist
 Depending on what was changed, manually verify the following features:
@@ -123,8 +127,9 @@ Developers and agents can copy the following markdown checklist into their task 
   - [ ] Enforce Incognito checks and privacy guardrails.
   - [ ] Clean up orphan variables and unused imports.
 - [ ] **Phase 3: Verification & Build**
-  - [ ] Confirm `npm run build` runs successfully.
-  - [ ] Confirm `cargo check` and `cargo test` run successfully.
+  - [ ] Confirm `npx tsc --noEmit` and `npm run build` succeed.
+  - [ ] Confirm `node scripts/check-ipc-parity.mjs` and `node scripts/test-extension-search.mjs` pass.
+  - [ ] Confirm `cargo test --locked --manifest-path src-tauri/Cargo.toml` and `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets` succeed.
   - [ ] Verify functionality manually (smoke tests).
   - [ ] Update documentation files (`docs/DEVELOPER.md`, `README.md`).
 ```

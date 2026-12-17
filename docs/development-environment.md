@@ -66,8 +66,10 @@ All persistent state, encryption keys, and SQLite files are strictly partitioned
 | **Key Mirror File** | `.vault_key` in production dir | `.vault_key` in dev dir | `.vault_key` in test dir |
 | **Backups & Staging** | Stored within production dir | Stored within dev dir | Stored within test dir |
 | **OS Keyring Service** | `com.lifemirror.desktop` | `com.lifemirror.desktop.dev` | `com.lifemirror.desktop.test` |
-| **Knowledge Vault (Notes)**| `~/Documents/LifeMirror Vault` | `~/Documents/LifeMirror Vault (Dev)` | `LifeMirror Vault (Test)` |
+| **Knowledge Vault (Notes)**| `~/Documents/LifeMirror Vault` | `~/Documents/LifeMirror Vault (Dev)` | `~/Documents/LifeMirror Vault (Test)` |
 | **Webview Storage / Cache**| `~/.local/share/com.lifemirror.desktop` | `~/.local/share/com.lifemirror.desktop.dev` | `~/.local/share/com.lifemirror.desktop.test` |
+
+> **Vault Path Fallback (Headless / Minimal Systems):** If `~/Documents` does not exist (such as on headless CI runners), `AppEnvironment::default_vault_path()` falls back to `$HOME/LifeMirror Vault*` (or `std::env::temp_dir()` if `HOME`/`USERPROFILE` is unset or relative) so the default vault path always resolves to an absolute path.
 
 ### Keyring Isolation & Guardrail Invariant
 `OsKeyStore` dynamically sets its service name according to `env.keyring_service()`.

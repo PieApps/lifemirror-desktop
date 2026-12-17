@@ -382,65 +382,28 @@ Before running production builds, ensure you configure a unique bundle identifie
 
 ---
 
-## 🌐 Automated CI/CD Builds (GitHub Actions)
+## 🌐 Automated CI/CD Pipelines (GitHub Actions)
 
-To compile for all three platforms in parallel without setting up physical environments, use the official **Tauri Actions** runner. Add the following action workflow file in `.github/workflows/build.yml`:
+The repository splits GitHub Actions into two workflows under `.github/workflows/` to keep branch/PR checks fast and least-privileged while reserving multi-OS packaging and provenance signing for tagged releases:
 
-```yaml
-name: Release LifeMirror
-on:
-  push:
-    tags:
-      - 'v*'
+1. **Continuous Verification ([`.github/workflows/ci.yml`](file:///var/www/pieapps/lifemirror-desktop/.github/workflows/ci.yml))**:
+   - **Triggers:** `push` to `main` and `steve-sight`; `pull_request` to `main`.
+   - **Runner:** Single `ubuntu-22.04` job (`verify`) with Node 20, stable Rust + `clippy`, Rust cache (`workspaces: src-tauri`), and Linux WebKit/XCB system dependencies.
+   - **Checks:**
+     ```bash
+     npm ci
+     npx tsc --noEmit
+     npm run build
+     node scripts/check-ipc-parity.mjs
+     node scripts/test-extension-search.mjs
+     cargo test --locked --manifest-path src-tauri/Cargo.toml
+     cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+     ```
 
-jobs:
-  publish-tauri:
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: 'macos-latest'
-            args: '--target universal-apple-darwin'
-          - platform: 'ubuntu-22.04'
-            args: ''
-          - platform: 'windows-latest'
-            args: ''
-
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: setup node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: install Linux dependencies (Ubuntu only)
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: install frontend packages
-        run: npm install
-
-      - name: build tauri app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: v__VERSION__
-          releaseName: 'LifeMirror v__VERSION__'
-          releaseBody: 'Privacy-first reflection timeline.'
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
-```
+2. **Multi-Platform Release & Provenance ([`.github/workflows/release.yml`](file:///var/www/pieapps/lifemirror-desktop/.github/workflows/release.yml))**:
+   - **Triggers:** Semantic version tags (`v*.*.*`, e.g. `v1.5.0`).
+   - **`release` job:** Matrix build (`fail-fast: false`) across `ubuntu-22.04`, `windows-latest`, and `macos-latest` (Apple Silicon `arm64`) using `tauri-apps/tauri-action` (`v1.0.0`, `releaseDraft: true`, `generateReleaseNotes: true`, `args: -- --locked`).
+   - **`finalize-release` job:** Runs after `release` with `contents: write`, `id-token: write`, and `attestations: write`; downloads all draft release assets, generates unified `SHA256SUMS.txt`, creates SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and uploads `SHA256SUMS.txt` back to the draft release.
 
 > [!TIP]
 > For the complete step-by-step checklist on tagging releases, SLSA provenance attestation, and publishing to WinGet & Homebrew, see [docs/RELEASE_PROCESS.md](file:///var/www/pieapps/lifemirror-desktop/docs/RELEASE_PROCESS.md).
@@ -610,7 +573,7 @@ LifeMirror Desktop integrates a local Markdown Knowledge Vault and Autonomous LL
 ```
 
 ### 1. Storage Location & Safe Directory Initialization
-* **Default Directory:** `resolve_vault_path` retrieves `vault_directory` from the `settings` table, falling back to `~/Documents/LifeMirror Vault/` (created with `0755` permissions).
+* **Default Directory:** `resolve_vault_path` retrieves `vault_directory` from the `settings` table (ignoring blank or relative values), falling back to `AppEnvironment::default_vault_path()` (`~/Documents/LifeMirror Vault/` when `Documents` exists, `$HOME/LifeMirror Vault/` when it does not, or `std::env::temp_dir().join("LifeMirror Vault")` when `HOME`/`USERPROFILE` is unset or relative; created with `0755` permissions).
 * **Initialization (`ensure_vault_initialized`):** Creates the required standard folders (`projects/`, `topics/`, `sessions/`, `periodic/`, `.trash/`) and seeds:
   * `index.md`: Central navigational hub with standard YAML frontmatter and `[[wikilinks]]`.
   * `log.md`: Chronological master append log.
