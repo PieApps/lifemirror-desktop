@@ -336,7 +336,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
     <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-color)]/25 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-400 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
             <KeyRound className="w-4 h-4" />
           </div>
           <div>
@@ -355,10 +355,10 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         <span
           className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border shrink-0 ${
             status.is_legacy
-              ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+              ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
               : status.rekey_confirmed
-              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-              : "bg-violet-500/15 text-violet-300 border-violet-500/30"
+              ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
+              : "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30"
           }`}
         >
           {status.is_legacy
@@ -370,7 +370,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       </div>
 
       {recoveryBannerText && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-300 flex items-center gap-2">
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           <span>{recoveryBannerText}</span>
         </div>
@@ -380,7 +380,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       <div className="rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)]/60 p-3.5 space-y-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            <Lock className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
             <span className="text-xs font-bold text-[var(--text-color)]">
               App Lock & Session Protection
             </span>
@@ -461,8 +461,8 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
               className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2"
             >
               <div className="flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <div className="text-[11px] text-amber-200 leading-relaxed">
+                <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
                   <span className="font-semibold block">
                     Verify your passphrase before clearing the OS keyring
                   </span>
@@ -589,7 +589,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         </div>
 
         {configError && (
-          <div className="text-[11px] px-2.5 py-1.5 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-300">
+          <div className="text-[11px] px-2.5 py-1.5 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300">
             {configError}
           </div>
         )}
@@ -627,11 +627,11 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         >
           <div className="flex items-center justify-between">
             <label className="text-[11px] font-semibold text-[var(--text-color)] flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>Verify my passphrase</span>
             </label>
             {status.rekey_confirmed && (
-              <span className="text-[10px] text-emerald-400 flex items-center gap-1 font-medium">
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
                 <CheckCircle2 className="w-3 h-3" />
                 <span>Confirmed</span>
               </span>
@@ -664,8 +664,8 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             <div
               className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
                 verifyMessage.ok
-                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                  : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                  : "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
               }`}
             >
               {verifyMessage.text}
@@ -674,21 +674,21 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         </form>
       )}
 
-      {/* Delayed cleanup banner */}
-      {status.cleanable_artifacts.length > 0 && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+      {/* Delayed cleanup banner (only shown once a passphrase has been set) */}
+      {!status.is_legacy && status.cleanable_artifacts.length > 0 && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2">
           <div className="flex items-start gap-2">
-            <Trash2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <Trash2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1 flex-1 min-w-0">
-              <div className="text-xs font-semibold text-amber-200">
+              <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                 Old Key & Pre-Rekey Files Available for Cleanup
               </div>
-              <p className="text-[11px] text-amber-200/80 leading-relaxed">
+              <p className="text-[11px] text-amber-800 dark:text-amber-200/80 leading-relaxed">
                 {status.rekey_confirmed
                   ? "Your new passphrase has been verified. You may now remove these legacy key and pre-rekey backup files:"
                   : "Verify your passphrase above first before removing old .vault_key or pre-rekey backup files:"}
               </p>
-              <ul className="text-[10px] font-mono text-amber-100/80 space-y-0.5 max-h-20 overflow-y-auto">
+              <ul className="text-[10px] font-mono text-amber-900/90 dark:text-amber-100/80 space-y-0.5 max-h-20 overflow-y-auto">
                 {status.cleanable_artifacts.map((path) => (
                   <li key={path} className="truncate" title={path}>
                     {path}
@@ -701,7 +701,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             type="button"
             disabled={!status.rekey_confirmed || cleaning}
             onClick={handleConfirmCleanup}
-            className="w-full py-1.5 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            className="w-full py-1.5 px-3 rounded-lg bg-amber-700 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 disabled:opacity-55 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
             {cleaning ? (
               <>
@@ -724,8 +724,8 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         <div
           className={`text-[11px] px-3 py-2 rounded-xl border ${
             actionFeedback.ok
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-              : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+              : "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
           }`}
         >
           {actionFeedback.text}
