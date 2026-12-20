@@ -1358,7 +1358,7 @@ export function SCurveTimeline({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col">
+    <div className="relative w-full flex flex-col">
       {processedNodes.length > 0 && (
         <div className="shrink-0 px-4 py-1.5 border-b border-[var(--border-color)]/50 bg-[var(--card-bg)]/70 backdrop-blur-sm flex items-center justify-between gap-2 z-20">
           <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
@@ -1397,7 +1397,7 @@ export function SCurveTimeline({
       )}
       <div 
         ref={timelineScrollContainerRef}
-        className="flex-1 min-h-0 relative w-full overflow-y-auto py-8 px-4 select-none flex justify-center"
+        className="relative w-full py-8 px-4 select-none flex justify-center"
       >
         {processedNodes.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full min-h-[360px] px-6 py-12 text-center">
