@@ -17,20 +17,20 @@ Designed at the intersection of technology and the liberal arts, LifeMirror repl
   - `J` / `K` to glide down and up the river.
   - `Space` to inspect session journeys.
   - `Escape` to close drawers and modals.
-  - `⌘M` to toggle the tactile Web Audio synthesizer (warm woodblock ticks, golden hour closure chimes, celebration flourishes).
-  - `⌘D` to enter the distraction-free **Zen Sanctum** with ambient floating focus capsule.
+  - `⌘M` to toggle the tactile Web Audio synthesizer (also configurable in **Settings → General → Sound Effects**).
+  - `⌘D` to enter **Focus Mode** with a breathing 90-minute Focus Instrument (`25m` / `50m` / `90m` milestones), Soundtrack picker, and `Pick Up Last Thread`.
 * **⚡ Universal ⌘K Celestial Spotlight**:
-  Global command palette accessible from anywhere—even inside Zen Mode. Jump between today's river, the Morning Prelude, Evening Epilogue, Sound toggle, and search historical chapters and memories with instant arrow navigation.
-* **🌅 The Morning Prelude & Daily Intention Lifeline**:
-  Start every morning with clarity. Set your daily intention using 1-click presets (`⚡ Deep Architecture Refactor`, `🎨 Design & Polish UI`, `🐛 Bug Triage & Hardening`, `📝 Writing & Strategy`) or custom goals. The intention anchors to the river header and floats inside the Zen Sanctum HUD.
+  Global command palette accessible from anywhere—even inside Focus Mode. Jump between today's river, **Wrap Up Day**, **Set Today's Goal**, **Switch Theme**, **Export Markdown**, **Open Notes**, Sound toggle, and search historical chapters and memories with instant arrow navigation.
+* **🌅 Daily Goal & Distraction Blocker**:
+  Type directly into **"What matters today?"** at the top of today's river or use 1-click presets (`⚡ Deep Architecture Refactor`, `🎨 Design & Polish UI`, `🐛 Bug Triage & Hardening`, `📝 Writing & Strategy`). Pair your goal with URL-aware **Distraction Blocker** rules (`With Goal` or `Always` guard modes, automatic goal-keyword exemptions, and 5-minute toast snooze).
 * **📸 "Proof of Craft" High-Resolution Flow Postcard Exporter**:
   Export breathtaking 1200x675 (16:9 Retina) dark-mode visual artifacts of your day and week. Powered by a zero-dependency HTML5 Canvas 2D engine featuring ambient auroras, serpentine milestone paths, purity metrics, top craft chapters, and literary reflections. Includes 1-click clipboard copy and PNG download.
 * **🛡️ 1-Click Privacy Scalpel in Session Drawer**:
   Surgical privacy enforcement without digging through settings. Click the `[ 🛡️ ]` button on any chapter or journey row to instantly add the domain to your SQLCipher exclusion list and physically purge raw logs.
-* **🌟 The Friday Afternoon Tapestry (Weekly Opus)**:
-  Clicking `✨ Synthesize Week` compiles your 7-day journey, reads the synthesis from your Obsidian vault, and inaugurates **The Weekly Opus Tapestry** modal with cinematic weekly reels and weekly flow postcards.
-* **✨ The Semantic Lens (`📖 Story` vs. `🌊 Stream`)**:
-  Toggle between curated, context-aware chapters of craft (`📖 Story`) with focus purity metrics, tool symphonies, and micro-detour tracking, or unbundle into granular ground-truth activities (`🌊 Stream`).
+* **🌙 Daily, Weekly & Monthly Reviews**:
+  Click **Review** (or **Weekly Review** / **Monthly Review**, or **Close the day →** at the bottom of the river) to compile period summaries, add inline **Personal Reflections**, watch the daily playback reel, and save directly to **Notes**.
+* **✨ Context-Aware Chapters & Compact / Expanded Cards**:
+  Groups raw events into meaningful chapters of craft with focus purity metrics, micro-detour absorption, and a **Compact** / **Expanded** card toggle (`more` / `less` inline reflection preview), paired with non-overlapping parent-app attribution in the Session Drawer.
 * **🌱 Day 1 Zero-State Grace & Interactive Studio Demo River**:
   On a fresh morning or upon first launch, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Chrome`) with full keyboard haptics and a non-destructive exit banner.
 * **📅 Fluid Native Date Picker & Calendar Ribbon**:
@@ -178,7 +178,7 @@ LifeMirror is built on a local-first, zero-cloud architecture with comprehensive
   1. *Also delete existing history from LifeMirror (recommended)*: Scrubs past records from `sub_session_events`, related `activity_logs` window titles, and regenerable daily summaries.
   2. *Only stop tracking from now on*: Preserves historical timeline data while blocking all future tracking.
 * **Physical Erasure**: Purging activates SQLite's `PRAGMA secure_delete = ON` and executes a WAL truncation checkpoint (`wal_checkpoint(TRUNCATE)`), physically overwriting freed database pages on disk.
-* **Journal Reflections Safe**: User notes and reflections attached to purged timeline nodes are never lost—they are preserved as unattached entries and remain accessible under Settings → View Unattached Notes.
+* **Journal Reflections Safe**: User notes and reflections attached to purged timeline nodes are never lost—they are preserved as unattached entries and remain accessible under **Settings → Privacy → Excluded Domains → View Notes**.
 * **URL Parameter Stripping**: Query strings (`?token=...`) and hash fragments (`#...`) are stripped by default across the extension and desktop backend to prevent leaking reset tokens, session IDs, or private arguments.
 * **Search Engine Query Masking**: Window and tab titles for major search engines (Google, Bing, DuckDuckGo, Yahoo, Baidu, Yandex, Ecosia, Brave, Qwant, Startpage) are automatically masked (e.g. `"Google Search"` instead of `"symptoms of X - Google Search"`).
 * **Scope Clarification**: LifeMirror manages its own local records and does not alter Chrome's internal history. Third-party authentication portals (OAuth/SAML) and payment gateways redirect through independent domains and should be excluded individually.
@@ -197,7 +197,7 @@ LifeMirror features an abstracted `InferenceProvider` architecture that puts pri
   * **Strict Data Boundaries**: Before any cloud key is saved, you review a **Privacy & Data Impact Review** featuring an interactive **live payload preview** of the exact data being sent.
   * **Never Sent**: Incognito sessions and excluded domains are strictly filtered out before transmission. Keystrokes, passwords, clipboard, screen captures, and local SQLite databases are never transmitted.
   * **Cost Protection**: Background idle reflection summarizers are automatically suspended in Cloud mode to prevent unintended billable calls while AFK.
-  * **One-Click Revocation**: Revoke access and purge the encrypted API key at any time from Settings → AI Settings.
+  * **One-Click Revocation**: Revoke access and purge the encrypted API key at any time from **Settings → AI**.
 * **Track without AI (Skip for now)**:
   * Run LifeMirror purely as an offline activity tracker and focus timer with zero AI configuration required.
 
@@ -205,8 +205,8 @@ LifeMirror features an abstracted `InferenceProvider` architecture that puts pri
 * **Fail-Fast Circuit Breaker**: If local Ollama is offline or unreachable, LifeMirror detects it in sub-second time (600ms probe) and enters complete dormancy—no socket timeout hangs, zero background retry storms, and no CPU throttling.
 
 #### Getting Started with AI:
-1. Open LifeMirror Desktop. AI setup is completely optional and non-intrusive—you can explore your timeline immediately.
-2. When ready, click **"Set Up AI for Reflections"** on the dashboard or open **Settings** (top-right cog) → **AI Settings**.
+1. Open LifeMirror Desktop. AI setup is completely optional and non-intrusive—you land straight on your timeline without blocking popups.
+2. When ready, click **Connect AI →** in the **Ask LifeMirror** sidebar or open **Settings** (top-right gear) → **AI**.
 3. Select your preferred mode:
    - **On-Device (Local)**: Select your local model (e.g. `llama3.2`) and download it with 1 click.
    - **Online Service (Cloud)**: Enter your API key (Groq, OpenAI, or OpenRouter), inspect the live data payload preview, and confirm.
@@ -216,18 +216,19 @@ For cross-OS local setup and model management, see the [Ollama Configuration Gui
 
 ---
 
-## 📚 Knowledge Vault & Autonomous LLM Wiki
+## 📚 Notes & Markdown Knowledge Vault
 
-Inspired by Andrej Karpathy's LLM Wiki philosophy and Steve Krug's *Don't Make Me Think* design principles, LifeMirror transforms ephemeral screen time into a structured, persistent knowledge base stored locally in plain Markdown:
+Inspired by Andrej Karpathy's LLM Wiki philosophy and Steve Krug's *Don't Make Me Think* design principles, LifeMirror transforms ephemeral screen time into a structured, persistent knowledge base stored locally in plain Markdown (accessible via the **Notes** tab):
 
-* **100% Local & Obsidian-Compatible**: Vault stored in `~/Documents/LifeMirror Vault/` with standard YAML frontmatter and bidirectional `[[wikilinks]]`. Open, search, and edit your notes directly inside LifeMirror, Obsidian, Logseq, or VS Code.
+* **100% Local & Obsidian-Compatible**: Vault stored in `~/Documents/LifeMirror Vault/` (configurable under **Settings → General → Notes Folder**) with standard YAML frontmatter and bidirectional `[[wikilinks]]`. Open, search, and edit your notes directly inside LifeMirror, Obsidian, Logseq, or VS Code.
+* **Clean Shelf Filters & Reader**: Browse notes across `All`, `Reviews`, `Projects`, and `General` shelves (with raw `sessions/` and `log.md` hidden unless searching), while YAML frontmatter stays hidden behind the glass.
 * **3-Tier Periodic Notes Hierarchy**:
   * 🗓️ **Monthly Reviews** (`periodic/monthly_YYYY-MM.md`): Executive synthesis summarizing monthly momentum, linking strictly to Weekly reviews with zero cognitive noise.
   * 📅 **Weekly Reviews** (`periodic/weekly_YYYY-Www.md`): Summarizes productivity, top projects, and links strictly to the 7 Daily reviews.
   * ☀️ **Daily Reviews** (`periodic/daily_YYYY-MM-DD.md`): Summarizes daily focus and links to curated key work sessions (>2m) with human-readable timestamps and titles.
 * **Executive KPI Dashboards**: Every periodic note renders a formatted executive KPI strip (Active Time, Top Project, Review Horizon, Coverage) and interactive breadcrumb navigation (`> [[index|🏠 Hub]] > [[weekly|Week 47]] > **Day Review**`).
 * **Deep Work Session Notes**: Click any activity block on your timeline to open the Session Drawer, compile markdown notes, run 1-click AI enrichment, edit inline, or move to `.trash/`.
-* **Flexible Sidepanel Width**: Fluid draggable splitter bars (`cursor-col-resize`) across the Knowledge Vault explorer, main AI/Settings sidepanel, and session activity drawer with persisted width settings.
+* **Flexible Sidepanel Width**: Fluid draggable splitter bars (`cursor-col-resize`) across the Notes explorer, main AI/Settings sidepanel, and session activity drawer with persisted width settings.
 
 ---
 

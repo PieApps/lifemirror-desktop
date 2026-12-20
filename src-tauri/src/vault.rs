@@ -733,18 +733,24 @@ pub fn compile_session_markdown(
     md.push_str("type: session\n");
     md.push_str("---\n\n");
 
+    let started_display = chrono::DateTime::parse_from_rfc3339(&payload.start_time)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%b %d, %Y at %I:%M %p").to_string())
+        .unwrap_or_else(|_| payload.start_time.clone());
+
     // 2. Title & Overview
     md.push_str(&format!("# {}\n\n", payload.title));
     md.push_str(&format!("- **App / Context**: {}\n", payload.app_name));
     md.push_str(&format!("- **Duration**: {}\n", dur_formatted));
     md.push_str(&format!("- **Category**: {}\n", payload.category));
-    md.push_str(&format!("- **Started**: {}\n\n", payload.start_time));
+    md.push_str(&format!("- **Started**: {}\n\n", started_display));
 
-    // 3. User Reflection Notes (if recorded)
+    // 3. User Reflection Notes (if recorded and distinct from AI summary)
+    let ai_summary_trimmed = payload.ai_summary.as_deref().map(str::trim).unwrap_or("");
     if let Some(user_notes) = &payload.notes {
-        if !user_notes.trim().is_empty() {
+        let trimmed_notes = user_notes.trim();
+        if !trimmed_notes.is_empty() && trimmed_notes != ai_summary_trimmed {
             md.push_str("## 💭 Personal Reflections\n\n");
-            md.push_str(user_notes.trim());
+            md.push_str(trimmed_notes);
             md.push_str("\n\n");
         }
     }
@@ -1847,10 +1853,28 @@ mod tests {
         let md = compile_session_markdown(payload).unwrap();
         assert!(md.contains("title: \"Development Session\""));
         assert!(md.contains("duration: \"60m\""));
+        assert!(!md.contains("**Started**: 2026-11-16T04:45:00Z"), "Body should format local human time instead of raw UTC Z");
         assert!(md.contains("## 🧠 Reflection & Synthesis"));
         assert!(md.contains("Refactored native host communication."));
         assert!(md.contains("## ⏱️ Timeline Journey"));
         assert!(md.contains("[Web Store Package Info](https://chrome.google.com/webstore)"));
+
+        // Identical notes and ai_summary must not duplicate Personal Reflections
+        let dup_payload = SessionMarkdownPayload {
+            session_id: Some(43),
+            title: "Audit".to_string(),
+            start_time: "2026-12-20T02:05:00.000Z".to_string(),
+            duration_seconds: 3000,
+            app_name: "Cursor".to_string(),
+            category: "Development".to_string(),
+            activities: vec![],
+            sub_events: vec![],
+            ai_summary: Some("Verified key wrapping.".to_string()),
+            notes: Some("  Verified key wrapping.  ".to_string()),
+        };
+        let dup_md = compile_session_markdown(dup_payload).unwrap();
+        assert!(!dup_md.contains("## 💭 Personal Reflections"));
+        assert!(dup_md.contains("## 🧠 Reflection & Synthesis"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { Sparkles, Clock, Compass, Settings } from "lucide-react";
+import { Sparkles, Clock, Compass, Settings, Target } from "lucide-react";
 import { sound } from "../utils/sound";
 import { logger } from "../utils/logger";
 import type { VaultStatus } from "../types/vault";
@@ -9,6 +9,7 @@ import type { VaultStatus } from "../types/vault";
 export function DistractionToast() {
   const [distractingTitle, setDistractingTitle] = useState("");
   const [durationSecs, setDurationSecs] = useState(0);
+  const [activeIntention, setActiveIntention] = useState<string | null>(null);
   const [customImage, setCustomImage] = useState<string | null>(null);
   const [customQuote, setCustomQuote] = useState<string | null>(null);
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
@@ -65,9 +66,10 @@ export function DistractionToast() {
   useEffect(() => {
     if (!vaultUnlocked) return;
     // Listen for the distraction event from Rust
-    const unlisten = listen<{ title: string; duration: number; custom_image?: string; custom_quote?: string }>("distraction-tick", (event) => {
+    const unlisten = listen<{ title: string; duration: number; intention?: string; custom_image?: string; custom_quote?: string }>("distraction-tick", (event) => {
       setDistractingTitle(event.payload.title);
       setDurationSecs(event.payload.duration);
+      setActiveIntention(event.payload.intention && event.payload.intention.trim() ? event.payload.intention.trim() : null);
       if (event.payload.custom_image && event.payload.custom_image.length > 0) {
         setCustomImage(event.payload.custom_image);
       } else {
@@ -109,6 +111,7 @@ export function DistractionToast() {
     try {
       sound.playClick();
       chimePlayedRef.current = false;
+      await invoke("snooze_distraction", { minutes: 5 }).catch(() => {});
       await invoke("hide_toast");
     } catch {
       logger.error("DistractionToast", "hide_toast_failed");
@@ -120,6 +123,7 @@ export function DistractionToast() {
       chimePlayedRef.current = false;
       await invoke("hide_toast");
       await invoke("show_main");
+      await emit("open-settings-tab", "focus").catch(() => {});
     } catch {
       logger.error("DistractionToast", "show_main_failed");
     }
@@ -182,6 +186,12 @@ export function DistractionToast() {
                 </span>
               )}
             </p>
+            {activeIntention && (
+              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/25 text-[11px] text-violet-200 max-w-full">
+                <Target className="w-3 h-3 text-violet-400 shrink-0" />
+                <span className="truncate">Goal: {activeIntention}</span>
+              </div>
+            )}
           </div>
         </div>
 

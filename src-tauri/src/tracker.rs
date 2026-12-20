@@ -353,6 +353,52 @@ fn flush_editor_event_to_db(
     }
 }
 
+pub fn evaluate_distraction_match<'a>(
+    rules: &'a [String],
+    app: &str,
+    title: &str,
+    url: Option<&str>,
+    intention: &str,
+    always_guard: bool,
+    allow_goal_keywords: bool,
+) -> Option<&'a String> {
+    let has_intention = intention != "false" && !intention.trim().is_empty();
+    if !always_guard && !has_intention {
+        return None;
+    }
+
+    let app_lower = app.to_lowercase();
+    let title_lower = title.to_lowercase();
+    if app_lower.contains("lifemirror") || title_lower.contains("lifemirror") {
+        return None;
+    }
+
+    let url_lower = url.unwrap_or("").to_lowercase();
+    let intention_lower = if has_intention && allow_goal_keywords {
+        intention.to_lowercase()
+    } else {
+        String::new()
+    };
+
+    for r in rules {
+        let r_lower = r.trim().to_lowercase();
+        if r_lower.is_empty() {
+            continue;
+        }
+        if !intention_lower.is_empty() && intention_lower.contains(&r_lower) {
+            continue;
+        }
+        if title_lower.contains(&r_lower)
+            || app_lower.contains(&r_lower)
+            || url_lower.contains(&r_lower)
+        {
+            return Some(r);
+        }
+    }
+
+    None
+}
+
 pub fn start_window_tracker(
     vault_manager: Arc<VaultManager>,
     incognito: Arc<std::sync::atomic::AtomicBool>,
@@ -590,36 +636,49 @@ pub fn start_window_tracker(
             let mut is_distracted = false;
             let mut distraction_type: Option<String> = None;
             let mut distraction_reason: Option<String> = None;
-            
+
             let intention = db.get_setting("active_intention").unwrap_or_else(|_| "false".to_string());
-            let is_focus_mode_active = intention != "false" && !intention.is_empty();
+            let has_intention = intention != "false" && !intention.trim().is_empty();
+            let always_guard = db
+                .get_setting("distraction_require_intention")
+                .map(|v| v == "false")
+                .unwrap_or(false);
+            let allow_goal_keywords = db
+                .get_setting("distraction_allow_goal_keywords")
+                .map(|v| v != "false")
+                .unwrap_or(true);
+            let snooze_until = db
+                .get_setting("distraction_snooze_until")
+                .ok()
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
+            let is_snoozed = Utc::now().timestamp() < snooze_until;
 
-            if is_focus_mode_active {
-                // Never block the LifeMirror app itself
-                if !app.to_lowercase().contains("lifemirror") && !title.to_lowercase().contains("lifemirror") {
-                    if last_rule_check.elapsed() > Duration::from_secs(5) {
-                        let rules = db.get_distraction_rules().unwrap_or_default();
-                        compiled_rules.clear();
-                        for r in rules {
-                            // We now store raw strings instead of compiled regexes in `compiled_rules`
-                            // The tuple format is kept the same for minimal diffs, but we use an empty regex
-                            if let Ok(re) = regex::Regex::new("") {
-                                compiled_rules.push((r, re));
-                            }
-                        }
-                        last_rule_check = std::time::Instant::now();
-                    }
-
-                    for (r, _) in &compiled_rules {
-                        let r_lower = r.to_lowercase();
-                        // Strict site/app blocking using simple substring match
-                        if title.to_lowercase().contains(&r_lower) || app.to_lowercase().contains(&r_lower) {
-                            is_distracted = true;
-                            distraction_type = Some("SITE_BLOCK".to_string());
-                            distraction_reason = Some(r.clone());
-                            break;
+            if !is_snoozed && (always_guard || has_intention) {
+                if last_rule_check.elapsed() > Duration::from_secs(5) {
+                    let rules = db.get_distraction_rules().unwrap_or_default();
+                    compiled_rules.clear();
+                    for r in rules {
+                        if let Ok(re) = regex::Regex::new("") {
+                            compiled_rules.push((r, re));
                         }
                     }
+                    last_rule_check = std::time::Instant::now();
+                }
+
+                let rule_values: Vec<String> = compiled_rules.iter().map(|(r, _)| r.clone()).collect();
+                if let Some(matched) = evaluate_distraction_match(
+                    &rule_values,
+                    &app,
+                    &title,
+                    url.as_deref(),
+                    &intention,
+                    always_guard,
+                    allow_goal_keywords,
+                ) {
+                    is_distracted = true;
+                    distraction_type = Some("SITE_BLOCK".to_string());
+                    distraction_reason = Some(matched.clone());
                 }
             }
 
@@ -679,6 +738,7 @@ pub fn start_window_tracker(
                         struct DistractionPayload {
                             title: String,
                             duration: i64,
+                            intention: Option<String>,
                             custom_image: Option<String>,
                             custom_quote: Option<String>,
                         }
@@ -697,9 +757,16 @@ pub fn start_window_tracker(
                             Some(custom_q)
                         };
 
+                        let active_intention_opt = if has_intention {
+                            Some(intention.clone())
+                        } else {
+                            None
+                        };
+
                         let _ = app_handle.emit("distraction-tick", DistractionPayload {
                             title: title.clone(),
                             duration: current_distraction_duration,
+                            intention: active_intention_opt,
                             custom_image: custom_image_opt,
                             custom_quote: custom_quote_opt,
                         });
@@ -936,6 +1003,55 @@ pub fn start_window_tracker(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate_distraction_match;
+
+    #[test]
+    fn distraction_match_respects_mode_url_and_goal_keywords() {
+        let rules = vec!["youtube".to_string(), "reddit".to_string()];
+
+        // Inactive when no intention and always_guard == false
+        assert_eq!(
+            evaluate_distraction_match(&rules, "Chrome", "Cat video", Some("https://youtube.com/watch?v=1"), "false", false, true),
+            None
+        );
+
+        // Active when always_guard == true even without an intention
+        assert_eq!(
+            evaluate_distraction_match(&rules, "Chrome", "Cat video", Some("https://youtube.com/watch?v=1"), "false", true, true)
+                .map(|s| s.as_str()),
+            Some("youtube")
+        );
+
+        // Matches URL even if window title does not include the keyword
+        assert_eq!(
+            evaluate_distraction_match(&rules, "Chrome", "Lo-fi radio", Some("https://www.youtube.com/watch?v=1"), "Write Rust tests", false, true)
+                .map(|s| s.as_str()),
+            Some("youtube")
+        );
+
+        // Goal-keyword exception skips rule when intention mentions it and allow_goal_keywords == true
+        assert_eq!(
+            evaluate_distraction_match(&rules, "Chrome", "Studio", Some("https://studio.youtube.com"), "Publish YouTube launch video", false, true),
+            None
+        );
+
+        // Strict mode blocks even when goal mentions keyword if allow_goal_keywords == false
+        assert_eq!(
+            evaluate_distraction_match(&rules, "Chrome", "Studio", Some("https://studio.youtube.com"), "Publish YouTube launch video", false, false)
+                .map(|s| s.as_str()),
+            Some("youtube")
+        );
+
+        // Never blocks LifeMirror itself
+        assert_eq!(
+            evaluate_distraction_match(&rules, "LifeMirror", "youtube setting", None, "Write tests", true, false),
+            None
+        );
+    }
 }
 
 

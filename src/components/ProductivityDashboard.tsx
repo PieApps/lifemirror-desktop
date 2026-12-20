@@ -29,11 +29,6 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
 
   const activeCard = cards[patternIdx % cards.length] || cards[0];
 
-  const totalHorizon = metrics.buildSecs + metrics.lookupSecs + metrics.driftSecs;
-  const buildPct = totalHorizon > 0 ? Math.round((metrics.buildSecs / totalHorizon) * 100) : 0;
-  const lookupPct = totalHorizon > 0 ? Math.round((metrics.lookupSecs / totalHorizon) * 100) : 0;
-  const driftPct = totalHorizon > 0 ? Math.max(0, 100 - buildPct - lookupPct) : 0;
-
   const projectLabel = metrics.activeProjectName || mirrorInsights?.top_project || "General";
 
   const handlePrimaryCta = () => {
@@ -48,9 +43,9 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
 
   return (
     <div className="flex flex-col gap-3.5 mb-2 animate-in fade-in slide-in-from-bottom-2 duration-500">
-      {/* Calm Horizon Header */}
+      {/* Calm Summary Header */}
       {metrics.totalActiveTime > 0 ? (
-        <div className="rounded-2xl glass border border-[var(--border-color)] p-4 space-y-3 shadow-xs">
+        <div className="rounded-2xl glass border border-[var(--border-color)] p-4 shadow-xs">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
@@ -59,6 +54,11 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
               <span className="text-base font-bold text-[var(--text-color)] truncate block mt-0.5" title={projectLabel}>
                 {projectLabel}
               </span>
+              {metrics.longestFocusBlock >= 60 && (
+                <span className="text-[11px] text-[var(--text-muted)] block mt-1">
+                  Longest block: <span className="font-mono font-semibold text-[var(--text-color)]">{formatDuration(metrics.longestFocusBlock)}</span>
+                </span>
+              )}
             </div>
             <div className="text-right shrink-0">
               <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider block">
@@ -66,47 +66,6 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
               </span>
               <span className="text-base font-bold font-mono tabular-nums text-[var(--text-color)] mt-0.5 block">
                 {formatDuration(metrics.buildSecs)}
-              </span>
-            </div>
-          </div>
-
-          {/* Single-Line Horizon Bar (Build / Lookup / Drift) */}
-          <div className="space-y-1.5">
-            <div className="h-2 w-full rounded-full bg-[var(--bg-color)]/60 overflow-hidden flex border border-[var(--border-color)]/50">
-              {buildPct > 0 && (
-                <div
-                  className="h-full bg-violet-500 transition-all duration-500"
-                  style={{ width: `${buildPct}%` }}
-                  title={`Build: ${formatDuration(metrics.buildSecs)} (${buildPct}%)`}
-                />
-              )}
-              {lookupPct > 0 && (
-                <div
-                  className="h-full bg-sky-400 transition-all duration-500"
-                  style={{ width: `${lookupPct}%` }}
-                  title={`Lookup: ${formatDuration(metrics.lookupSecs)} (${lookupPct}%)`}
-                />
-              )}
-              {driftPct > 0 && (
-                <div
-                  className="h-full bg-amber-400 transition-all duration-500"
-                  style={{ width: `${driftPct}%` }}
-                  title={`Drift: ${formatDuration(metrics.driftSecs)} (${driftPct}%)`}
-                />
-              )}
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono">
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-violet-500 inline-block" />
-                Build {buildPct}%
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
-                Lookup {lookupPct}%
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
-                Drift {driftPct}%
               </span>
             </div>
           </div>

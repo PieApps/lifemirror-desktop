@@ -1,14 +1,9 @@
 import React from "react";
 import {
-  ShieldAlert, Settings as SettingsIcon, Sun, Moon, Monitor, Search, Volume2, VolumeX
+  ShieldAlert, Settings as SettingsIcon, Search
 } from "lucide-react";
-import { useSoundState } from "../utils/sound";
-import type { ThemePreference } from "../hooks/useSettings";
 
 interface HeaderProps {
-  theme: ThemePreference;
-  resolvedTheme: "dark" | "light";
-  setTheme: (theme: ThemePreference) => void;
   isIncognito: boolean;
   trackingActive: boolean;
   activeAppName?: string;
@@ -18,9 +13,6 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  theme,
-  resolvedTheme,
-  setTheme,
   isIncognito,
   trackingActive,
   activeAppName,
@@ -28,33 +20,21 @@ export const Header: React.FC<HeaderProps> = ({
   setShowSettings,
   onOpenSpotlight,
 }) => {
-  const [isSoundEnabled, toggleSound] = useSoundState();
-  const nextTheme: ThemePreference =
-    theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-  const themeTitle =
-    theme === "system"
-      ? `Theme: System (${resolvedTheme === "dark" ? "Dark" : "Light"}) — Switch to Light Mode`
-      : theme === "light"
-      ? "Theme: Light Mode — Switch to Dark Mode"
-      : "Theme: Dark Mode — Switch to System Theme";
   return (
-    <header className="sticky top-0 z-40 glass border-b border-[var(--border-color)] px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-2 sm:gap-4">
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+    <header className="sticky top-0 z-40 glass border-b border-[var(--border-color)] px-4 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="flex items-center gap-2.5 shrink-0">
         <img 
           src="/icon.png" 
-          className="w-8 h-8 sm:w-9 sm:h-9 object-contain rounded-xl shadow-lg shadow-violet-500/10" 
-          alt="LifeMirror Desktop Logo" 
+          className="w-8 h-8 object-contain rounded-xl shadow-lg shadow-violet-500/10" 
+          alt="LifeMirror Logo" 
         />
-        <div className="hidden min-[480px]:block">
-          <div className="flex items-center gap-1.5">
-            <h1 className="text-sm sm:text-base font-bold tracking-tight text-[var(--text-color)] leading-none">LifeMirror Desktop</h1>
-            {import.meta.env.DEV && (
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                DEV
-              </span>
-            )}
-          </div>
-          <span className="text-[9px] sm:text-[10px] text-[var(--text-muted)] font-medium tracking-wide">See your day clearly</span>
+        <div className="hidden min-[480px]:flex items-center gap-1.5">
+          <h1 className="text-sm sm:text-base font-bold tracking-tight text-[var(--text-color)] leading-none">LifeMirror</h1>
+          {import.meta.env.DEV && (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/30">
+              DEV
+            </span>
+          )}
         </div>
       </div>
       
@@ -74,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         {/* Unified tracking status pill */}
         {isIncognito ? (
           <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-amber-950/40 border border-amber-800/40 text-amber-400 text-[10px] sm:text-xs font-semibold">
@@ -94,32 +74,6 @@ export const Header: React.FC<HeaderProps> = ({
         )}
 
         <button
-          onClick={toggleSound}
-          className="p-2 sm:p-2.5 rounded-xl transition-all border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer"
-          title={isSoundEnabled ? "Sound: On (Click to mute)" : "Sound: Off (Click to unmute)"}
-        >
-          {isSoundEnabled ? (
-            <Volume2 className="w-4 h-4 text-violet-400" />
-          ) : (
-            <VolumeX className="w-4 h-4 text-zinc-500" />
-          )}
-        </button>
-
-        <button
-          onClick={() => setTheme(nextTheme)}
-          className="p-2 sm:p-2.5 rounded-xl transition-all border border-[var(--border-color)] hover:bg-zinc-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer"
-          title={themeTitle}
-        >
-          {theme === "system" ? (
-            <Monitor className="w-4 h-4 text-sky-500 dark:text-sky-400" />
-          ) : theme === "dark" ? (
-            <Sun className="w-4 h-4 text-amber-400" />
-          ) : (
-            <Moon className="w-4 h-4 text-violet-600" />
-          )}
-        </button>
-
-        <button
           onClick={() => setShowSettings(!showSettings)}
           className={`p-2 sm:p-2.5 rounded-xl transition-all border cursor-pointer ${
             showSettings 
@@ -127,6 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
               : "hover:bg-zinc-500/10 border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)]"
           }`}
           title="Settings"
+          aria-label="Settings"
         >
           <SettingsIcon className="w-4 h-4" />
         </button>

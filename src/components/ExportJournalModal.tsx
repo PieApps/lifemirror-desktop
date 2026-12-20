@@ -44,6 +44,14 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
     setMarkdown(md);
   }, [date, activities, metrics, weeklySummaries, monthlySummaries, viewMode]);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(markdown);
@@ -63,19 +71,28 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
       : `${localDate.toLocaleDateString(undefined, { month: "long", year: "numeric" })}`;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col h-[85vh] animate-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export Summary"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col h-[85vh] animate-in zoom-in-95 duration-200"
+      >
         
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between p-5 border-b border-[var(--border-color)] bg-[var(--bg-color)]/50 gap-4">
           <div>
             <div className="flex items-center gap-2 mb-0.5">
-              <span className="text-[10px] font-bold text-violet-400 uppercase tracking-widest px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20">
-                {viewMode.toUpperCase()}
+              <span className="text-[11px] font-semibold text-violet-700 dark:text-violet-400 uppercase tracking-wider">
+                {viewMode}
               </span>
-              <span className="text-xs text-[var(--text-muted)] font-mono">· {periodLabel}</span>
+              <span className="text-xs text-[var(--text-muted)]">· {periodLabel}</span>
             </div>
-            <h2 className="text-lg font-serif font-bold text-[var(--text-color)]">Export Summary</h2>
+            <h2 className="text-lg font-bold text-[var(--text-color)]">Export Summary</h2>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -123,25 +140,9 @@ export const ExportJournalModal: React.FC<ExportJournalModalProps> = ({
         {/* Content View */}
         <div className="flex-1 p-6 overflow-y-auto bg-[var(--bg-color)]/30 custom-scrollbar">
           {activeTab === "letterpress" ? (
-            /* The Letterpress Rendered Document */
-            <div className="max-w-2xl mx-auto p-8 rounded-2xl bg-[var(--card-bg)] border border-[var(--border-color)]/80 shadow-xl space-y-6">
-              {/* Document Masthead */}
-              <div className="text-center pb-6 border-b border-[var(--border-color)]/60 space-y-2">
-                <span className="text-[10px] uppercase font-bold tracking-widest text-violet-400 font-mono">
-                  LIFEMIRROR
-                </span>
-                <h1 className="text-2xl font-serif font-bold text-[var(--text-color)] tracking-tight">
-                  {viewMode === "daily" ? "Daily Summary" : `${viewMode.charAt(0).toUpperCase() + viewMode.slice(1)} Summary`}
-                </h1>
-                <p className="text-xs text-[var(--text-muted)] font-mono">
-                  Compiled on {new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} · {periodLabel}
-                </p>
-              </div>
-
-              {/* Rendered Markdown Body */}
-              <div className="prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed font-serif">
-                <MarkdownRenderer content={markdown} />
-              </div>
+            /* Rendered Document (no redundant masthead above Markdown H1) */
+            <div className="max-w-2xl mx-auto p-6 sm:p-8 rounded-2xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-sm">
+              <MarkdownRenderer content={markdown} />
             </div>
           ) : (
             /* Monospace Source Textarea */

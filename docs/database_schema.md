@@ -178,6 +178,12 @@ Persistent key-value configuration store shared across the desktop GUI and headl
 | `min_sub_session_duration` | `'60'` | Minimum seconds a browser tab must be focused to be recorded |
 | `excluded_domains_version` | `'0'` | Atomic synchronization clock for excluded domain cache invalidation |
 | `vault_directory` | `''` | Custom directory path for the Knowledge Vault (defaults to `~/Documents/LifeMirror Vault`) |
+| `active_intention` | `'false'` | Current active Daily Goal text, or `'false'` when unset |
+| `distraction_require_intention` | `'true'` | `'true'` guards only while a Daily Goal is set (**With Goal**); `'false'` guards at all times (**Always**) |
+| `distraction_allow_goal_keywords` | `'true'` | `'true'` exempts distraction rules whose keyword appears in `active_intention`; `'false'` enforces strictly |
+| `distraction_snooze_until` | `'0'` | Unix epoch seconds until which distraction reminders are snoozed (set by `snooze_distraction`) |
+| `toast_custom_quote` | `''` | Optional custom quote rendered on the distraction reminder toast |
+| `toast_custom_image` | `''` | Optional custom reminder image (base64 JPEG) rendered on the distraction reminder toast |
 
 > [!NOTE]
 > In the Rust backend (`src-tauri/src/db.rs`), `ai_provider` and `ai_processing_mode` are mapped to strongly-typed enums (`AiProviderMode` and `AiProcessingMode`) via `DbState::get_ai_provider_mode()` and `DbState::get_ai_processing_mode()`. They implement `FromStr` and `Display` to guarantee safe compile-time checked fallbacks and prevent stringly-typed configuration bugs.
@@ -202,7 +208,7 @@ Stores multi-turn conversational history with the local AI keyed by date.
 | `timestamp` | `TEXT NOT NULL` | ISO 8601 message timestamp |
 
 ### `distraction_rules` & `distraction_events`
-Stores regex rules and deflected distraction events for Active Interdiction.
+Stores distraction keyword/pattern rules (`youtube`, `twitter`, `reddit`, `netflix` seeded individually by default, with automatic migration of the legacy combined regex seed) and deflected distraction events for Active Interdiction.
 
 ### `aggregated_daily_metrics`
 Stores daily rolled-up activity summaries for fast analytics querying.

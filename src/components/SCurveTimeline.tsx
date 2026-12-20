@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { 
   Clock, Plus, 
-  ShieldAlert, MessageSquare, ExternalLink, Sparkles
+  ShieldAlert, MessageSquare, ExternalLink, Sparkles,
+  Maximize2, Minimize2, ChevronDown, ChevronUp, Pencil
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -10,6 +11,7 @@ import AppIcon, { extractDomain } from './AppIcon';
 import TimelineSidebar from './TimelineSidebar';
 import { LiveTimer } from './LiveTimer';
 import { formatDuration, calculateNonOverlappingDuration } from '../utils/formatDuration';
+import { doesSubEventBelongToActivity } from '../utils/sessionTimeline';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
 import { sound } from '../utils/sound';
 
@@ -324,7 +326,6 @@ interface SCurveTimelineProps {
   onDeleteMemoryNode?: (id: number) => void;
   activeNodeStartTime?: string;
   isGrouped?: boolean;
-  onToggleGrouped?: (grouped: boolean) => void;
   onResumeClick?: () => void;
   isResuming?: boolean;
   timelinePerspective?: 'story' | 'stream';
@@ -361,6 +362,7 @@ export interface TimelineNode {
   distractionEvents?: DistractionEvent[];
   isMemoryNode?: boolean;
   memoryData?: MemoryNode;
+  memoryNodeIds?: number[];
   tools?: TimelineNodeTool[];
   dominantProject?: string;
   focusPurity?: number;
@@ -370,6 +372,98 @@ export interface TimelineNode {
 }
 
 // extractDomain moved to AppIcon.tsx
+
+type BoxViewMode = 'minimized' | 'maximized';
+
+const getNodeKey = (node: TimelineNode, index: number): string =>
+  `${node.isShield ? 'shield' : 'node'}_${node.id ?? index}_${node.start_time}`;
+
+function ReflectionBlock({
+  notes,
+  isMaximized,
+  onExpand,
+  onCollapse,
+}: {
+  notes: string;
+  isMaximized: boolean;
+  onExpand: () => void;
+  onCollapse: () => void;
+}) {
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [isTruncated, setIsTruncated] = useState(false);
+
+  useLayoutEffect(() => {
+    if (isMaximized) {
+      setIsTruncated(false);
+      return;
+    }
+    const el = textRef.current;
+    if (!el) return;
+
+    const checkOverflow = () => {
+      setIsTruncated(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    };
+
+    checkOverflow();
+    const ro = new ResizeObserver(checkOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [notes, isMaximized]);
+
+  if (isMaximized) {
+    return (
+      <div className="mt-2 pl-2.5 border-l-2 border-violet-500/70">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+            <MessageSquare className="w-3 h-3 shrink-0" />
+            <span>Reflection</span>
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCollapse();
+            }}
+            aria-expanded={true}
+            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-400 hover:underline focus-visible:outline-2 focus-visible:outline-violet-500 rounded cursor-pointer shrink-0"
+          >
+            <span>less</span>
+            <ChevronUp className="w-3 h-3" />
+          </button>
+        </div>
+        <p className="text-[11px] text-[var(--text-color)] leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto custom-scrollbar select-text">
+          {notes}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 pl-2.5 border-l-2 border-violet-500/40">
+      <p
+        ref={textRef}
+        className="text-[11px] text-violet-700 dark:text-violet-300/95 font-medium italic leading-snug line-clamp-2 break-words"
+        title={notes}
+      >
+        {notes}
+      </p>
+      {isTruncated && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand();
+          }}
+          aria-expanded={false}
+          className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-400 hover:text-violet-500 hover:underline focus-visible:outline-2 focus-visible:outline-violet-500 rounded cursor-pointer"
+        >
+          <span>more</span>
+          <ChevronDown className="w-3 h-3" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function SCurveTimeline({ 
   memoryNodes,
@@ -381,7 +475,6 @@ export function SCurveTimeline({
   onDeleteMemoryNode,
   activeNodeStartTime,
   isGrouped = true,
-  onToggleGrouped,
   onResumeClick,
   isResuming = false,
   timelinePerspective = 'story',
@@ -453,6 +546,20 @@ export function SCurveTimeline({
   const [selectedNode, setSelectedNode] = useState<TimelineNode | null>(null);
   const [_isHovering, setIsHovering] = useState<number | null>(null);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
+  const [globalBoxView, setGlobalBoxView] = useState<BoxViewMode>('minimized');
+  const [boxViewOverrides, setBoxViewOverrides] = useState<Record<string, BoxViewMode>>({});
+  const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
+
+  const handleGlobalBoxViewChange = useCallback((mode: BoxViewMode) => {
+    sound.playClick();
+    setGlobalBoxView(mode);
+    setBoxViewOverrides({});
+  }, []);
+
+  const setNodeViewMode = useCallback((key: string, mode: BoxViewMode) => {
+    sound.playClick();
+    setBoxViewOverrides(prev => ({ ...prev, [key]: mode }));
+  }, []);
 
   // Group consecutive browser/editor usages together or show unbundled moments
   const processedNodes = useMemo(() => {
@@ -487,8 +594,9 @@ export function SCurveTimeline({
             notes: act.notes,
             originalActivities: [act],
             subEvents: subSessionEvents.filter(s => {
+              if (!doesSubEventBelongToActivity(s, act, isBrowserApp)) return false;
               const t = new Date(s.timestamp).getTime();
-              return t >= actStartMs - 5000 && t <= actEndMs + 5000;
+              return t >= actStartMs - 1000 && t <= actEndMs + 1000;
             }),
           });
         } else {
@@ -592,7 +700,8 @@ export function SCurveTimeline({
           originalActivities: mn.activities ? [...mn.activities] : [],
           subEvents: mn.sub_events ? [...mn.sub_events] : [],
           isMemoryNode: true,
-          memoryData: mn
+          memoryData: mn,
+          memoryNodeIds: mn.id != null ? [mn.id] : [],
         };
       });
 
@@ -677,6 +786,18 @@ export function SCurveTimeline({
                if (node.icon_url) currentGroup.icon_url = node.icon_url;
                if (node.url) currentGroup.url = node.url;
                if (node.source !== 'AI Memory') currentGroup.source = node.source;
+             }
+
+             // De-duplicate merged memory node IDs
+             if (node.memoryNodeIds?.length) {
+               const existingMemIds = new Set(currentGroup.memoryNodeIds || []);
+               currentGroup.memoryNodeIds = currentGroup.memoryNodeIds || [];
+               for (const mid of node.memoryNodeIds) {
+                 if (!existingMemIds.has(mid)) {
+                   currentGroup.memoryNodeIds.push(mid);
+                   existingMemIds.add(mid);
+                 }
+               }
              }
 
              // Merge AI summary notes without duplicating identical lines
@@ -836,9 +957,11 @@ export function SCurveTimeline({
           currentGroup.focusPurity = Math.min(100, Math.max(0, Math.round((craftSecs / Math.max(1, currentGroup.duration)) * 100)));
 
           if (activity.notes) {
-            currentGroup.notes = currentGroup.notes
-              ? `${currentGroup.notes} | ${activity.notes}`
-              : activity.notes;
+            if (!currentGroup.notes) {
+              currentGroup.notes = activity.notes;
+            } else if (!currentGroup.notes.includes(activity.notes) && !activity.notes.includes(currentGroup.notes)) {
+              currentGroup.notes = `${currentGroup.notes} | ${activity.notes}`;
+            }
           }
         } else {
           if (currentGroup) {
@@ -1046,7 +1169,42 @@ export function SCurveTimeline({
   }, [processedNodes]);
 
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
-  const cardRefs = useRef<Map<number | string, HTMLDivElement>>(new Map());
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // Measure rendered card heights to prevent vertical overlap when boxes expand
+  useLayoutEffect(() => {
+    const elements = Array.from(cardRefs.current.entries());
+    if (elements.length === 0) return;
+
+    const updateHeights = () => {
+      const next: Record<string, number> = {};
+      for (const [key, el] of cardRefs.current.entries()) {
+        next[key] = Math.ceil(el.offsetHeight);
+      }
+      setCardHeights(prev => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length) {
+          let changed = false;
+          for (const k of nextKeys) {
+            if (Math.abs((prev[k] ?? 0) - next[k]) > 1) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+        }
+        return next;
+      });
+    };
+
+    updateHeights();
+    const ro = new ResizeObserver(updateHeights);
+    for (const [, el] of elements) {
+      ro.observe(el);
+    }
+    return () => ro.disconnect();
+  }, [processedNodes, globalBoxView, boxViewOverrides, containerInnerWidth]);
 
   // Keyboard River Instrument Navigation (J/K/Arrows to glide, Space to inspect, R to reflect)
   useEffect(() => {
@@ -1058,6 +1216,9 @@ export function SCurveTimeline({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
+      if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, a')) {
+        return;
+      }
       if (processedNodes.length === 0) return;
 
       if (e.key.toLowerCase() === 'j' || e.key === 'ArrowDown' || e.key === 'ArrowRight') {
@@ -1067,7 +1228,7 @@ export function SCurveTimeline({
           sound.playTactileTick();
           const targetNode = processedNodes[next];
           if (targetNode) {
-            cardRefs.current.get(targetNode.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            cardRefs.current.get(getNodeKey(targetNode, next))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             if (selectedNode) {
               setSelectedNode(targetNode);
             }
@@ -1081,7 +1242,7 @@ export function SCurveTimeline({
           sound.playTactileTick();
           const targetNode = processedNodes[next];
           if (targetNode) {
-            cardRefs.current.get(targetNode.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            cardRefs.current.get(getNodeKey(targetNode, next))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             if (selectedNode) {
               setSelectedNode(targetNode);
             }
@@ -1114,12 +1275,48 @@ export function SCurveTimeline({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [processedNodes, focusedIndex, selectedNode, onAddJournal]);
 
+  const { rowYs, totalHeight } = useMemo(() => {
+    if (processedNodes.length === 0) {
+      return { rowYs: [80], totalHeight: 400 };
+    }
+    const numRows = Math.ceil(processedNodes.length / 3);
+    const ys: number[] = [];
+    let currentY = 80;
+
+    for (let r = 0; r < numRows; r++) {
+      ys.push(currentY);
+      const startIdx = r * 3;
+      const endIdx = Math.min(processedNodes.length, startIdx + 3);
+      let maxCardH = 0;
+      for (let i = startIdx; i < endIdx; i++) {
+        const n = processedNodes[i];
+        const key = getNodeKey(n, i);
+        const view = boxViewOverrides[key] ?? globalBoxView;
+        const fallbackH = view === 'maximized' ? 210 : 128;
+        maxCardH = Math.max(maxCardH, cardHeights[key] ?? fallbackH);
+      }
+      currentY += Math.max(rowHeight, maxCardH + 72);
+    }
+
+    const lastRowStart = (numRows - 1) * 3;
+    let lastMaxH = 120;
+    for (let i = lastRowStart; i < processedNodes.length; i++) {
+      const n = processedNodes[i];
+      const key = getNodeKey(n, i);
+      const view = boxViewOverrides[key] ?? globalBoxView;
+      const fallbackH = view === 'maximized' ? 210 : 128;
+      lastMaxH = Math.max(lastMaxH, cardHeights[key] ?? fallbackH);
+    }
+    const computedHeight = ys[numRows - 1] + 22 + lastMaxH + 56;
+    return { rowYs: ys, totalHeight: Math.max(400, computedHeight) };
+  }, [processedNodes, cardHeights, boxViewOverrides, globalBoxView, rowHeight]);
+
   const getBaseNodeCoords = (index: number) => {
     const r = Math.floor(index / 3);
     const isRowEven = r % 2 === 0;
     const col = isRowEven ? (index % 3) : (2 - (index % 3));
     const x = colXs[col];
-    const y = r * rowHeight + 80;
+    const y = rowYs[r] ?? (r * rowHeight + 80);
     return { x, y, r, isRowEven, col };
   };
 
@@ -1129,9 +1326,10 @@ export function SCurveTimeline({
 
   const generatePath = () => {
     if (processedNodes.length === 0) return `M ${width / 2} 50 L ${width / 2} 400`;
-    if (processedNodes.length === 1) return `M ${colXs[0]} 80 L ${colXs[0]} 80`;
+    const firstY = rowYs[0] ?? 80;
+    if (processedNodes.length === 1) return `M ${colXs[0]} ${firstY} L ${colXs[0]} ${firstY}`;
     
-    let d = `M ${colXs[0]} 80`; 
+    let d = `M ${colXs[0]} ${firstY}`; 
     const coords = processedNodes.map((_, i) => getNodeCoords(i));
     
     for (let i = 0; i < coords.length - 1; i++) {
@@ -1159,10 +1357,44 @@ export function SCurveTimeline({
     }
   };
 
-  const totalHeight = processedNodes.length === 0 ? 400 : Math.ceil(processedNodes.length / 3) * rowHeight + 100;
-
   return (
     <div className="relative w-full h-full flex flex-col">
+      {processedNodes.length > 0 && (
+        <div className="shrink-0 px-4 py-1.5 border-b border-[var(--border-color)]/50 bg-[var(--card-bg)]/70 backdrop-blur-sm flex items-center justify-between gap-2 z-20">
+          <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
+            {processedNodes.length} {processedNodes.length === 1 ? 'session' : 'sessions'}
+          </span>
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl bg-black/5 dark:bg-white/5 border border-[var(--border-color)] gap-0.5"
+            role="group"
+            aria-label="S-Curve box view mode"
+          >
+            {([
+              { id: 'minimized', label: 'Compact', Icon: Minimize2, title: 'Compact box view' },
+              { id: 'maximized', label: 'Expanded', Icon: Maximize2, title: 'Expand all reflections and boxes' },
+            ] as const).map(({ id, label, Icon, title }) => {
+              const active = globalBoxView === id && Object.keys(boxViewOverrides).length === 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleGlobalBoxViewChange(id)}
+                  aria-pressed={active}
+                  title={title}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-all focus-visible:outline-2 focus-visible:outline-violet-500 cursor-pointer ${
+                    active
+                      ? 'bg-violet-600 text-white shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-color)]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div 
         ref={timelineScrollContainerRef}
         className="flex-1 min-h-0 relative w-full overflow-y-auto py-8 px-4 select-none flex justify-center"
@@ -1267,6 +1499,15 @@ export function SCurveTimeline({
             </svg>
 
             {processedNodes.map((node, index) => {
+              const nodeKey = getNodeKey(node, index);
+              const effectiveView: BoxViewMode = boxViewOverrides[nodeKey] ?? globalBoxView;
+              const isMaximized = effectiveView === 'maximized';
+              const trimmedNotes = node.notes?.trim() || "";
+              const hasExpandableDetails = Boolean(
+                trimmedNotes ||
+                (node.isShield && (node.distractionEvents?.length ?? 0) > 0)
+              );
+
               const { y: nodeY, col } = getNodeCoords(index);
               const isNodeActive = Boolean(
                 activeNodeStartTime && (
@@ -1275,6 +1516,15 @@ export function SCurveTimeline({
                 )
               );
               const isCardActive = focusedIndex === index || (selectedNode != null && selectedNode.id === node.id);
+              const sessionTitle = getGroupedSessionTitle(node);
+
+              const catInfo = !node.isShield
+                ? CATEGORIES[mapAppToCategory(
+                    node.app_name,
+                    node.window_title,
+                    node.url || (node.originalActivities[0]?.url ?? "")
+                  )]
+                : null;
 
               // Volumetric sizing & aura based on deep work duration
               const durationSecs = node.duration || 0;
@@ -1290,7 +1540,7 @@ export function SCurveTimeline({
                 : "border-violet-500/80";
 
               return (
-                <React.Fragment key={node.id || index}>
+                <React.Fragment key={nodeKey}>
                   <div
                     className={`absolute z-20 ${anchorSize} rounded-full border-2 bg-[var(--timeline-anchor-bg)] flex items-center justify-center transform -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all duration-300 hover:scale-125 ${
                       isCardActive
@@ -1343,6 +1593,7 @@ export function SCurveTimeline({
                       </span>
                       {onResumeClick && (
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onResumeClick();
@@ -1374,13 +1625,13 @@ export function SCurveTimeline({
 
                   <div
                     ref={(el) => {
-                      if (el) cardRefs.current.set(node.id, el);
-                      else cardRefs.current.delete(node.id);
+                      if (el) cardRefs.current.set(nodeKey, el);
+                      else cardRefs.current.delete(nodeKey);
                     }}
-                    className={`absolute group glass-card rounded-xl p-3.5 shadow-xl text-left transition-all duration-300 ${
+                    className={`absolute group glass-card rounded-xl p-3.5 shadow-xl text-left transition-all duration-300 flex flex-col ${
                       isCardActive
                         ? '!border-violet-500 dark:!border-violet-400 !ring-2 !ring-violet-500/80 dark:!ring-violet-400/90 !shadow-[0_0_30px_rgba(139,92,246,0.45)] scale-[1.03] -translate-y-1.5 z-30 bg-violet-50/90 dark:bg-violet-950/45'
-                        : `z-10 ${isEpicSession ? 'border-violet-500/40 shadow-violet-500/10' : isDeepSession ? 'border-violet-500/25' : ''}`
+                        : `${isMaximized ? 'z-20 border-violet-500/40' : 'z-10'} ${isEpicSession ? 'border-violet-500/40 shadow-violet-500/10' : isDeepSession ? 'border-violet-500/25' : ''}`
                     } ${
                       node.isGroupedSession 
                         ? 'cursor-pointer hover:border-violet-500/60 hover:-translate-y-1.5 hover:shadow-[0_16px_36px_rgba(139,92,246,0.18)]' 
@@ -1390,7 +1641,7 @@ export function SCurveTimeline({
                       left: colPercentages[col],
                       top: `${nodeY + 22}px`,
                       transform: 'translateX(-50%)',
-                      ...cardWidthStyle
+                      ...cardWidthStyle,
                     }}
                     onClick={(e) => {
                       setFocusedIndex(index);
@@ -1405,22 +1656,6 @@ export function SCurveTimeline({
                     {/* Subtle specular top sheen on hover */}
                     <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/0 to-transparent group-hover:via-white/30 dark:group-hover:via-white/20 transition-all duration-300 pointer-events-none rounded-t-xl" />
 
-                    {/* Category color pip — top-right corner */}
-                    {!node.isShield && (() => {
-                      const cat = mapAppToCategory(
-                        node.app_name,
-                        node.window_title,
-                        node.url || (node.originalActivities[0]?.url ?? "")
-                      );
-                      const catInfo = CATEGORIES[cat];
-                      return (
-                        <span
-                          className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: catInfo.color }}
-                          title={catInfo.name}
-                        />
-                      );
-                    })()}
                     {/* Visual stack effect for grouped boxes — bidirectional tactile bloom on hover */}
                     {node.isGroupedSession && (node.originalActivities.length + node.subEvents.length > 1 || (node.distractionEvents && node.distractionEvents.length > 1)) && (
                       <>
@@ -1430,8 +1665,10 @@ export function SCurveTimeline({
                         )}
                       </>
                     )}
+
+                    {/* Card Header: App/Project badge, duration, and Minimize/Maximize toggle */}
                     <div className="flex items-center justify-between gap-1 mb-1.5">
-                      <div className="flex items-center gap-1 overflow-hidden max-w-[150px]">
+                      <div className="flex items-center gap-1 overflow-hidden flex-1 min-w-0">
                         {node.isShield ? (
                           <ShieldAlert className="w-4 h-4 text-red-500 shrink-0" />
                         ) : node.tools && node.tools.length > 1 ? (
@@ -1464,41 +1701,35 @@ export function SCurveTimeline({
                           />
                         )}
                         
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full truncate ${
+                        <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full truncate ${
                           node.isShield
                             ? 'bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/30'
                             : 'bg-black/5 dark:bg-white/10 text-[var(--text-color)] border border-black/10 dark:border-white/10'
                         }`}>
-                          {node.isShield
-                            ? (node.distractionEvents && node.distractionEvents.length > 1 ? `${node.distractionEvents.length} Blocked` : 'Shielded')
-                            : (node.dominantProject || 
-                               node.domain_tag || 
-                               (node.url ? extractDomain(node.url) : '') || 
-                               node.originalActivities[0]?.domain_tag || 
-                               (node.originalActivities[0]?.url ? extractDomain(node.originalActivities[0].url) : '') || 
-                               node.app_name)
-                          }
+                          {catInfo && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: catInfo.color }}
+                              title={catInfo.name}
+                            />
+                          )}
+                          <span className="truncate">
+                            {node.isShield
+                              ? (node.distractionEvents && node.distractionEvents.length > 1 ? `${node.distractionEvents.length} Blocked` : 'Shielded')
+                              : (node.dominantProject || 
+                                 node.domain_tag || 
+                                 (node.url ? extractDomain(node.url) : '') || 
+                                 node.originalActivities[0]?.domain_tag || 
+                                 (node.originalActivities[0]?.url ? extractDomain(node.originalActivities[0].url) : '') || 
+                                 node.app_name)
+                            }
+                          </span>
                         </span>
                       </div>
                       
                       <div className="flex items-center gap-1 shrink-0">
-                        {isCardActive && (
-                          <span className="text-[8px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-full bg-violet-600 text-white shadow-xs animate-in fade-in">
-                            Selected
-                          </span>
-                        )}
-                        {isEpicSession && (
-                          <span className="text-[8px] font-bold tracking-wider uppercase px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                            1h+
-                          </span>
-                        )}
-                        {isDeepSession && !isEpicSession && (
-                          <span className="text-[8px] font-bold tracking-wider uppercase px-1 py-0.2 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
-                            30m+
-                          </span>
-                        )}
-                        <div className="flex items-center text-[10px] text-[var(--text-muted)] gap-1 font-mono" title={`Active: ${formatDuration(node.duration)}${node.total_duration && formatDuration(node.total_duration) !== formatDuration(node.duration) ? ` • Total span: ${formatDuration(node.total_duration)}` : ''}`}>
-                          <Clock className="w-2.5 h-2.5 text-violet-400" />
+                        <div className="flex items-center text-[11px] text-[var(--text-muted)] gap-1 font-mono font-medium" title={`Active: ${formatDuration(node.duration)}${node.total_duration && formatDuration(node.total_duration) !== formatDuration(node.duration) ? ` • Total span: ${formatDuration(node.total_duration)}` : ''}`}>
+                          <Clock className="w-3 h-3 text-violet-400" />
                           <LiveTimer
                             startTime={node.start_time}
                             activeStartTime={activeNodeStartTime}
@@ -1506,60 +1737,104 @@ export function SCurveTimeline({
                             isActive={isNodeActive}
                           />
                         </div>
+
+                        {hasExpandableDetails && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setNodeViewMode(nodeKey, isMaximized ? 'minimized' : 'maximized');
+                            }}
+                            aria-expanded={isMaximized}
+                            aria-label={isMaximized ? "Minimize box" : "Maximize box"}
+                            title={isMaximized ? "Minimize box" : "Maximize box"}
+                            className="p-1 rounded-md text-[var(--text-muted)] hover:text-violet-600 dark:hover:text-violet-300 hover:bg-violet-500/10 focus-visible:outline-2 focus-visible:outline-violet-500 transition-colors cursor-pointer"
+                          >
+                            {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <h4 className={`text-xs font-bold leading-snug line-clamp-2 mb-1 flex-1 tracking-tight ${node.isShield ? 'text-red-400' : 'text-[var(--text-color)] group-hover:text-violet-400 transition-colors'}`} title={getGroupedSessionTitle(node)}>
-                      {getGroupedSessionTitle(node)}
+                    {/* Title */}
+                    <h4
+                      className={`text-xs font-bold leading-snug tracking-tight ${
+                        isMaximized ? 'mb-1 break-words' : 'line-clamp-2 mb-1'
+                      } ${node.isShield ? 'text-red-400' : 'text-[var(--text-color)] group-hover:text-violet-400 transition-colors'}`}
+                      title={sessionTitle}
+                    >
+                      {sessionTitle}
                     </h4>
 
-                    {/* Symphony indicator showing touchpoints, tool count, and micro-detours */}
-                    {node.isGroupedSession && (node.originalActivities.length > 1 || (node.tools && node.tools.length > 1) || (node.detourCount && node.detourCount > 0)) && (
-                      <div className="flex items-center gap-1.5 my-1 text-[9px] text-[var(--text-muted)] font-mono flex-wrap">
-                        <span>{node.originalActivities.length} items</span>
-                        {node.tools && node.tools.length > 1 && (
-                          <>
-                            <span>•</span>
-                            <span className="text-violet-400 font-semibold">{node.tools.length} apps</span>
-                          </>
-                        )}
-                        {node.detourCount !== undefined && node.detourCount > 0 && (
-                          <>
-                            <span>•</span>
-                            <span className="text-amber-500/90 font-semibold">{node.detourCount} {node.detourCount === 1 ? 'switch' : 'switches'}</span>
-                          </>
-                        )}
+                    {/* Compact Shield Preview */}
+                    {!isMaximized && node.isShield && node.distractionEvents && node.distractionEvents.length > 0 && (
+                      <p className="text-[11px] text-red-700/80 dark:text-red-300/80 truncate mt-1" title={node.distractionEvents[0].interception_reason}>
+                        {node.distractionEvents[0].app_name}: {node.distractionEvents[0].interception_reason || node.distractionEvents[0].window_title}
+                      </p>
+                    )}
+
+                    {/* Reflection (Compact preview with "more" link, or complete editorial view when Maximized) */}
+                    {trimmedNotes && (
+                      <ReflectionBlock
+                        notes={trimmedNotes}
+                        isMaximized={isMaximized}
+                        onExpand={() => setNodeViewMode(nodeKey, 'maximized')}
+                        onCollapse={() => setNodeViewMode(nodeKey, 'minimized')}
+                      />
+                    )}
+
+                    {/* Shielded distractions list when Maximized */}
+                    {isMaximized && node.isShield && node.distractionEvents && node.distractionEvents.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {node.distractionEvents.slice(0, 4).map((ev, idx) => (
+                          <div key={ev.id || idx} className="pl-2.5 border-l-2 border-red-500/40 text-[10px]">
+                            <div className="flex items-center justify-between gap-1 font-semibold text-red-700 dark:text-red-300">
+                              <span className="truncate">{ev.app_name}: {ev.window_title}</span>
+                              {ev.duration_blocked > 0 && (
+                                <span className="font-mono shrink-0">{formatDuration(ev.duration_blocked)}</span>
+                              )}
+                            </div>
+                            {ev.interception_reason && (
+                              <p className="text-[var(--text-muted)] italic mt-0.5 break-words">{ev.interception_reason}</p>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     )}
 
-                    {node.notes && (
-                      <div className="mt-1 pt-1 border-t border-[var(--border-color)] text-[10px] text-violet-600 dark:text-violet-300 font-medium italic flex items-center gap-1.5 truncate" title={node.notes}>
-                        <MessageSquare className="w-3 h-3 text-violet-500 shrink-0" />
-                        <span className="truncate">{node.notes}</span>
-                      </div>
-                    )}
-
-
-                    <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-[var(--border-color)]">
+                    {/* Card Footer */}
+                    <div className="flex items-center justify-between mt-auto pt-2 text-[var(--text-muted)]">
                       <span
-                        className="text-[9px] text-[var(--text-muted)] font-mono truncate"
+                        className="text-[10px] font-mono truncate"
                         title={node.end_time && node.end_time !== node.start_time ? `Span: ${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.total_duration ? ` (${formatDuration(node.total_duration)} total)` : ''}` : undefined}
                       >
                         {node.isGroupedSession && node.end_time && node.end_time !== node.start_time
-                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}${node.focusPurity !== undefined ? ` • ${node.focusPurity}% focus` : (node.total_duration && node.total_duration > node.duration ? ` • ${Math.round((node.duration / node.total_duration) * 100)}% focus` : '')}`
+                          ? `${getFormatTime(node.start_time)} – ${getFormatTime(node.end_time)}`
                           : getFormatTime(node.start_time)}
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        {!node.isShield && !node.isMemoryNode && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!node.isShield && (
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               onAddJournal(node);
                             }}
-                            className="p-1 rounded text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 transition-colors cursor-pointer"
-                            title={node.notes ? "Edit Note" : "Add Note"}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 focus-visible:outline-2 focus-visible:outline-violet-500 transition-colors cursor-pointer"
+                            title={trimmedNotes ? "Edit reflection" : "Add reflection"}
+                            aria-label={trimmedNotes ? "Edit reflection" : "Add reflection"}
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            {trimmedNotes ? (
+                              <>
+                                <Pencil className="w-2.5 h-2.5" />
+                                <span>Edit</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3 h-3" />
+                                <span>Add</span>
+                              </>
+                            )}
                           </button>
                         )}
                       </div>
@@ -1579,17 +1854,17 @@ export function SCurveTimeline({
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">J</kbd>
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">K</kbd>
-              <span>Navigate</span>
+              <span>Move</span>
             </span>
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">Space</kbd>
-              <span>Open</span>
+              <span>Inspect</span>
             </span>
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">R</kbd>
-              <span>Add note</span>
+              <span>Remark</span>
             </span>
           </div>
         </div>
@@ -1600,7 +1875,6 @@ export function SCurveTimeline({
         onClose={() => setSelectedNode(null)}
         onDeleteLog={onDeleteLog}
         onDeleteMemoryNode={onDeleteMemoryNode}
-        onUngroup={onToggleGrouped ? () => { onToggleGrouped(false); setSelectedNode(null); } : undefined}
       />
     </div>
   );

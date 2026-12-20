@@ -332,97 +332,87 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       ? "Finalized pending rekey metadata from the previous startup."
       : null;
 
+  const showRecoveryBadge = status.cleanable_artifacts.length > 0 || Boolean(recoveryBannerText);
+
   return (
-    <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-color)]/25 space-y-4">
+    <section className="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/25 space-y-4">
+      {/* Header + Lock Now */}
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
             <KeyRound className="w-4 h-4" />
           </div>
-          <div>
-            <div className="text-xs font-bold text-[var(--text-color)]">
-              Vault Passphrase & Recovery
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-semibold text-[var(--text-color)]">
+                Vault Lock &amp; Passphrase
+              </h4>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border shrink-0 ${
+                  status.is_legacy
+                    ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
+                    : status.rekey_confirmed
+                    ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
+                    : "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30"
+                }`}
+              >
+                {status.is_legacy
+                  ? "Legacy Key"
+                  : status.rekey_confirmed
+                  ? "Verified"
+                  : "Passphrase Set"}
+              </span>
             </div>
-            <div className="text-[11px] text-[var(--text-muted)]">
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
               {status.is_legacy
-                ? "Currently unlocked with legacy key; set a passphrase for Argon2id protection."
-                : status.rekey_confirmed
-                ? "Protected by your Argon2id vault passphrase (verified)."
-                : "Protected by Argon2id passphrase (unverified on this device)."}
-            </div>
+                ? "Encrypted locally with a device key. Set a passphrase to lock manually."
+                : "Encrypted locally with AES-256 and your Argon2id passphrase."}
+            </p>
           </div>
         </div>
-        <span
-          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border shrink-0 ${
-            status.is_legacy
-              ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
-              : status.rekey_confirmed
-              ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
-              : "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30"
-          }`}
+
+        <button
+          type="button"
+          disabled={lockingNow || status.state === "busy"}
+          onClick={handleLockAppNow}
+          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
         >
-          {status.is_legacy
-            ? "LEGACY KEY"
-            : status.rekey_confirmed
-            ? "VERIFIED"
-            : "PASSPHRASE"}
-        </span>
+          {lockingNow ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Lock className="w-3.5 h-3.5" />
+          )}
+          <span>{status.state === "busy" ? "Rekeying..." : "Lock Now"}</span>
+        </button>
       </div>
 
       {recoveryBannerText && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+        <div role="status" className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{recoveryBannerText}</span>
         </div>
       )}
 
-      {/* App Lock & Launch Protection */}
-      <div className="rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)]/60 p-3.5 space-y-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span className="text-xs font-bold text-[var(--text-color)]">
-              App Lock & Session Protection
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={lockingNow || status.state === "busy"}
-            onClick={handleLockAppNow}
-            className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {lockingNow ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Lock className="w-3.5 h-3.5" />
-            )}
-            <span>{status.state === "busy" ? "Rekeying..." : "Lock App Now"}</span>
-          </button>
-        </div>
-
-        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-          {vaultConfig.require_password_on_launch
-            ? "Locking clears the in-memory database key and suspends tracking until you enter your passphrase."
-            : "In-memory lock only: Lock App Now locks the running app, but restarting LifeMirror auto-unlocks from your OS keyring unless Require password on launch is enabled."}
-        </p>
-
-        {/* Require password on launch toggle */}
-        <div className="pt-2.5 border-t border-[var(--border-color)] space-y-2">
+      {/* Lock Behavior Controls */}
+      <div className="divide-y divide-[var(--border-color)]/60 border-t border-[var(--border-color)]/60">
+        {/* Require password on launch */}
+        <div className="py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-semibold text-[var(--text-color)]">
-                Require password on launch
+                Require passphrase on launch
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {vaultConfig.require_password_on_launch
-                  ? "OS keyring cache cleared. Passphrase required every launch."
-                  : "Default keyring mode: anyone in your unlocked OS session can open the app."}
+                  ? "Prompts every time LifeMirror opens (OS keyring cleared)."
+                  : "Unlocks automatically while your OS user session is unlocked."}
               </div>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={vaultConfig.require_password_on_launch}
+              aria-label="Require passphrase on launch"
               disabled={savingConfig || status.state === "busy"}
               onClick={handleToggleRequirePassword}
               className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
@@ -439,22 +429,6 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             </button>
           </div>
 
-          <div className="rounded-lg bg-[var(--bg-color)]/45 border border-[var(--border-color)] px-2.5 py-2 text-[10.5px] text-[var(--text-muted)] space-y-1 leading-relaxed">
-            <p>
-              <span className="font-semibold text-[var(--text-color)]">Security model:</span>{" "}
-              Default keyring caching only protects against keyring loss and removes plaintext{" "}
-              <code className="font-mono">.vault_key</code> files. Real protection across restarts
-              requires enabling <span className="font-semibold">Require password on launch</span>.
-            </p>
-            <p>
-              <span className="font-semibold text-[var(--text-color)]">Browser extension:</span>{" "}
-              Enabling this clears the OS keyring cache, so the companion extension cannot unlock
-              the database and will show a <code className="font-mono">LOCK</code> badge (browser
-              tab events sent while locked are dropped).
-            </p>
-          </div>
-
-          {/* Inline passphrase verification dialog when enabling with unverified passphrase */}
           {showEnablePassPrompt && !vaultConfig.require_password_on_launch && (
             <form
               onSubmit={handleConfirmEnableRequirePassword}
@@ -462,31 +436,28 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             >
               <div className="flex items-start gap-2">
                 <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div className="text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
-                  <span className="font-semibold block">
-                    Verify your passphrase before clearing the OS keyring
-                  </span>
-                  Forgetting your passphrase after clearing the keyring causes permanent,
-                  unrecoverable data loss. Enter your current passphrase to confirm:
-                </div>
+                <p className="text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                  Confirm your passphrase first. If forgotten, encrypted data cannot be recovered.
+                </p>
               </div>
               <div className="flex gap-2">
                 <input
                   type="password"
                   value={enablePassInput}
                   onChange={(e) => setEnablePassInput(e.target.value)}
-                  placeholder="Enter current passphrase..."
-                  className="flex-1 bg-[var(--bg-color)]/80 border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500"
+                  placeholder="Current passphrase"
+                  aria-label="Current passphrase"
+                  className="flex-1 bg-[var(--bg-color)]/80 border border-[var(--border-color)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500"
                 />
                 <button
                   type="submit"
                   disabled={savingConfig}
-                  className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
                   {savingConfig ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <span>Verify & Enable</span>
+                    <span>Verify &amp; Enable</span>
                   )}
                 </button>
                 <button
@@ -496,7 +467,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
                     setEnablePassInput("");
                     setConfigError(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] text-xs cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] text-xs cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -505,60 +476,61 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           )}
         </div>
 
-        {/* Idle timeout selector */}
-        <div className="pt-2.5 border-t border-[var(--border-color)] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              <span className="text-xs font-semibold text-[var(--text-color)]">
+        {/* Auto-lock when idle */}
+        <div className="py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+            <div>
+              <div className="text-xs font-semibold text-[var(--text-color)]">
                 Auto-lock when idle
-              </span>
-            </div>
-            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
-              {IDLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  disabled={savingConfig || status.state === "busy"}
-                  onClick={() =>
-                    applyVaultConfig({
-                      require_password_on_launch: vaultConfig.require_password_on_launch,
-                      idle_lock_minutes: opt.value,
-                      lock_on_sleep: vaultConfig.lock_on_sleep,
-                    })
-                  }
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                    vaultConfig.idle_lock_minutes === opt.value
-                      ? "bg-violet-600 text-white"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {platformCaps.os_idle_monitor
+                  ? "Locks after system-wide inactivity."
+                  : "Locks after inactivity in the app."}
+              </div>
             </div>
           </div>
-          <p className="text-[10.5px] text-[var(--text-muted)]">
-            {platformCaps.os_idle_monitor
-              ? "Monitors system-wide keyboard/mouse idle time even while hidden in the tray."
-              : "Locks after inactivity in the app window or when hidden to the tray."}
-          </p>
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
+            {IDLE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={vaultConfig.idle_lock_minutes === opt.value}
+                disabled={savingConfig || status.state === "busy"}
+                onClick={() =>
+                  applyVaultConfig({
+                    require_password_on_launch: vaultConfig.require_password_on_launch,
+                    idle_lock_minutes: opt.value,
+                    lock_on_sleep: vaultConfig.lock_on_sleep,
+                  })
+                }
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  vaultConfig.idle_lock_minutes === opt.value
+                    ? "bg-violet-600 text-white"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Lock on sleep / session lock toggle */}
-        <div className="pt-2.5 border-t border-[var(--border-color)] flex items-center justify-between gap-3">
-          <div className="flex items-start gap-2">
+        {/* Lock on sleep / session lock */}
+        <div className="py-3 flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2 min-w-0">
             <Moon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" />
             <div>
               <div className="text-xs font-semibold text-[var(--text-color)]">
                 {platformCaps.os_session_lock_monitor
-                  ? "Lock on Windows lock or sleep"
+                  ? "Lock on OS lock or sleep"
                   : "Lock when hidden to tray"}
               </div>
-              <div className="text-[10.5px] text-[var(--text-muted)]">
+              <div className="text-[11px] text-[var(--text-muted)]">
                 {platformCaps.os_session_lock_monitor
-                  ? "Automatically locks when your Windows session locks (Win+L) or PC sleeps."
-                  : "Automatically locks when closing or hiding the window to the system tray."}
+                  ? "Locks automatically on screen lock or PC sleep."
+                  : "Locks when closing or hiding to the system tray."}
               </div>
             </div>
           </div>
@@ -566,6 +538,11 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             type="button"
             role="switch"
             aria-checked={vaultConfig.lock_on_sleep}
+            aria-label={
+              platformCaps.os_session_lock_monitor
+                ? "Lock on OS lock or sleep"
+                : "Lock when hidden to tray"
+            }
             disabled={savingConfig || status.state === "busy"}
             onClick={() =>
               applyVaultConfig({
@@ -587,170 +564,189 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             />
           </button>
         </div>
-
-        {configError && (
-          <div className="text-[11px] px-2.5 py-1.5 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300">
-            {configError}
-          </div>
-        )}
       </div>
 
-      {/* Primary actions */}
-      <div className="flex flex-wrap items-center gap-2">
+      {configError && (
+        <div role="alert" className="text-xs px-3 py-2 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300">
+          {configError}
+        </div>
+      )}
+
+      {/* Primary passphrase action */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button
           type="button"
           onClick={() => setIsSetModalOpen(true)}
           className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <KeyRound className="w-3.5 h-3.5" />
-          <span>Set / Overwrite Vault Passphrase</span>
+          <span>{status.is_legacy ? "Set Vault Passphrase" : "Change Vault Passphrase"}</span>
         </button>
 
-        {!status.is_legacy && (
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={handleExportMeta}
-            className="px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:bg-zinc-500/10 text-[var(--text-color)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+        {actionFeedback && (
+          <span
+            role="status"
+            className={`text-[11px] font-medium ${
+              actionFeedback.ok
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-rose-600 dark:text-rose-400"
+            }`}
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export .vault_meta.json</span>
-          </button>
+            {actionFeedback.text}
+          </span>
         )}
       </div>
 
-      {/* Verify my passphrase */}
-      {!status.is_legacy && (
-        <form
-          onSubmit={handleVerifyPassphrase}
-          className="pt-3 border-t border-[var(--border-color)] space-y-2"
-        >
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold text-[var(--text-color)] flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Verify my passphrase</span>
-            </label>
-            {status.rekey_confirmed && (
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
-                <CheckCircle2 className="w-3 h-3" />
-                <span>Confirmed</span>
+      {/* Progressive Disclosure: Verification, Recovery & Technical Details */}
+      <details open={showRecoveryBadge} className="group pt-2 border-t border-[var(--border-color)]/60">
+        <summary className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer select-none flex items-center justify-between py-1">
+          <span>
+            Recovery, passphrase test &amp; technical details
+            {status.cleanable_artifacts.length > 0 && (
+              <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                Cleanup available
               </span>
             )}
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-            Test that you remember your passphrase (required before removing old legacy key files).
-          </p>
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={verifyInput}
-              onChange={(e) => setVerifyInput(e.target.value)}
-              placeholder="Enter current passphrase..."
-              className="flex-1 bg-[var(--bg-color)]/60 border border-[var(--border-color)] rounded-xl px-3 py-1.5 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500"
-            />
-            <button
-              type="submit"
-              disabled={verifying}
-              className="px-3 py-1.5 rounded-xl bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              {verifying ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <span>Verify</span>
+          </span>
+        </summary>
+
+        <div className="mt-3 space-y-3.5 text-xs">
+          {/* Concise security behavior note */}
+          <ul className="text-[11px] text-[var(--text-muted)] space-y-1 list-disc pl-4 leading-relaxed">
+            <li>
+              <strong>Lock Now</strong> clears the in-memory key; if &ldquo;Require passphrase on launch&rdquo; is off, restarting the app auto-unlocks from your OS keyring.
+            </li>
+            <li>
+              With &ldquo;Require passphrase on launch&rdquo; on, the browser extension shows <code className="font-mono">LOCK</code> until you unlock the desktop app.
+            </li>
+          </ul>
+
+          {/* Verify passphrase */}
+          {!status.is_legacy && (
+            <form onSubmit={handleVerifyPassphrase} className="space-y-2 pt-2 border-t border-[var(--border-color)]/50">
+              <div className="flex items-center justify-between">
+                <label htmlFor="verify-vault-passphrase" className="text-[11px] font-semibold text-[var(--text-color)] flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Test passphrase</span>
+                </label>
+                {status.rekey_confirmed && (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Confirmed</span>
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  id="verify-vault-passphrase"
+                  type="password"
+                  value={verifyInput}
+                  onChange={(e) => setVerifyInput(e.target.value)}
+                  placeholder="Enter passphrase to verify"
+                  className="flex-1 bg-[var(--bg-color)]/60 border border-[var(--border-color)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-color)] focus:outline-none focus:border-violet-500"
+                />
+                <button
+                  type="submit"
+                  disabled={verifying}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {verifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <span>Verify</span>}
+                </button>
+              </div>
+              {verifyMessage && (
+                <div
+                  role="status"
+                  className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                    verifyMessage.ok
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {verifyMessage.text}
+                </div>
               )}
-            </button>
-          </div>
-          {verifyMessage && (
-            <div
-              className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
-                verifyMessage.ok
-                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
-                  : "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
-              }`}
-            >
-              {verifyMessage.text}
+            </form>
+          )}
+
+          {/* Cleanup banner */}
+          {!status.is_legacy && status.cleanable_artifacts.length > 0 && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <Trash2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    Old key &amp; backup files can be removed
+                  </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-200/80">
+                    {status.rekey_confirmed
+                      ? "Passphrase verified. You can safely delete these legacy files:"
+                      : "Verify your passphrase above before removing legacy files:"}
+                  </p>
+                  <ul className="text-[10px] font-mono text-amber-900/90 dark:text-amber-100/80 space-y-0.5 max-h-20 overflow-y-auto">
+                    {status.cleanable_artifacts.map((path) => (
+                      <li key={path} className="truncate" title={path}>
+                        {path}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!status.rekey_confirmed || cleaning}
+                onClick={handleConfirmCleanup}
+                className="w-full py-1.5 px-3 rounded-lg bg-amber-700 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 disabled:opacity-55 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                {cleaning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Cleaning up...</span>
+                  </>
+                ) : (
+                  <span>
+                    {status.rekey_confirmed
+                      ? "Remove Legacy Key Files"
+                      : "Verify Passphrase Above First"}
+                  </span>
+                )}
+              </button>
             </div>
           )}
-        </form>
-      )}
 
-      {/* Delayed cleanup banner (only shown once a passphrase has been set) */}
-      {!status.is_legacy && status.cleanable_artifacts.length > 0 && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2">
-          <div className="flex items-start gap-2">
-            <Trash2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-1 flex-1 min-w-0">
-              <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
-                Old Key & Pre-Rekey Files Available for Cleanup
+          {/* Export metadata */}
+          {!status.is_legacy && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-[var(--text-muted)]">Backup non-secret key salt metadata</span>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={handleExportMeta}
+                className="px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)] hover:bg-zinc-500/10 text-[var(--text-color)] text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export .vault_meta.json</span>
+              </button>
+            </div>
+          )}
+
+          {/* Read-only leftover manual archives list */}
+          {status.manual_archive_files.length > 0 && (
+            <div className="pt-2 border-t border-[var(--border-color)]/50 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                <Archive className="w-3.5 h-3.5" />
+                <span>Archived Files (Read-Only)</span>
               </div>
-              <p className="text-[11px] text-amber-800 dark:text-amber-200/80 leading-relaxed">
-                {status.rekey_confirmed
-                  ? "Your new passphrase has been verified. You may now remove these legacy key and pre-rekey backup files:"
-                  : "Verify your passphrase above first before removing old .vault_key or pre-rekey backup files:"}
-              </p>
-              <ul className="text-[10px] font-mono text-amber-900/90 dark:text-amber-100/80 space-y-0.5 max-h-20 overflow-y-auto">
-                {status.cleanable_artifacts.map((path) => (
-                  <li key={path} className="truncate" title={path}>
-                    {path}
+              <ul className="max-h-24 overflow-y-auto rounded-lg bg-[var(--bg-color)]/50 border border-[var(--border-color)] p-2 space-y-1 text-[10px] font-mono text-[var(--text-muted)]">
+                {status.manual_archive_files.map((filePath) => (
+                  <li key={filePath} className="truncate select-all" title={filePath}>
+                    {filePath}
                   </li>
                 ))}
               </ul>
             </div>
-          </div>
-          <button
-            type="button"
-            disabled={!status.rekey_confirmed || cleaning}
-            onClick={handleConfirmCleanup}
-            className="w-full py-1.5 px-3 rounded-lg bg-amber-700 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 disabled:opacity-55 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-          >
-            {cleaning ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Cleaning up...</span>
-              </>
-            ) : (
-              <span>
-                {status.rekey_confirmed
-                  ? "Clean Up Old Key & Pre-Rekey Files"
-                  : "Verify Passphrase Above to Enable Cleanup"}
-              </span>
-            )}
-          </button>
+          )}
         </div>
-      )}
-
-      {/* Action feedback */}
-      {actionFeedback && (
-        <div
-          className={`text-[11px] px-3 py-2 rounded-xl border ${
-            actionFeedback.ok
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
-              : "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
-          }`}
-        >
-          {actionFeedback.text}
-        </div>
-      )}
-
-      {/* Read-only leftover manual archives list (.vault_key.archive.*, *.locked.bak, .archive.*) */}
-      {status.manual_archive_files.length > 0 && (
-        <div className="pt-3 border-t border-[var(--border-color)] space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-            <Archive className="w-3.5 h-3.5" />
-            <span>Archived / Leftover Files (Read-Only)</span>
-          </div>
-          <p className="text-[10px] text-[var(--text-muted)]">
-            Never auto-deleted. Inspect or delete manually in your data directory if no longer needed:
-          </p>
-          <ul className="max-h-24 overflow-y-auto rounded-lg bg-[var(--bg-color)]/50 border border-[var(--border-color)] p-2 space-y-1 text-[10px] font-mono text-[var(--text-muted)]">
-            {status.manual_archive_files.map((filePath) => (
-              <li key={filePath} className="truncate select-all" title={filePath}>
-                {filePath}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      </details>
 
       <SetPassphraseModal
         isOpen={isSetModalOpen}
@@ -763,6 +759,6 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           setActionFeedback(null);
         }}
       />
-    </div>
+    </section>
   );
 };

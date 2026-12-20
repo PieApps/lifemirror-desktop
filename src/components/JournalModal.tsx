@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { X, Save, MessageSquare } from "lucide-react";
 import { ActivityNode, TimelineNode, formatCleanTitle, getGroupedSessionTitle } from "./SCurveTimeline";
 import { logger } from "../utils/logger";
@@ -12,6 +12,10 @@ interface JournalModalProps {
 export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, onSave }) => {
   const [notes, setNotes] = useState(activity?.notes || "");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setNotes(activity?.notes || "");
+  }, [activity]);
 
   const isMultiActivity = Boolean(
     activity &&
@@ -32,7 +36,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
     try {
       const ids: number[] | undefined = (activity && 'originalActivities' in activity && Array.isArray(activity.originalActivities) && activity.originalActivities.length > 0)
         ? activity.originalActivities.map((a: ActivityNode) => a.id).filter((id: any): id is number => typeof id === 'number' && !isNaN(id))
-        : (activity?.id && typeof activity.id === 'number' ? [activity.id] : undefined);
+        : (!activity?.isMemoryNode && activity?.id && typeof activity.id === 'number' ? [activity.id] : undefined);
 
       await onSave(notes, ids && ids.length > 0 ? ids : undefined);
       setNotes("");
@@ -45,7 +49,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="relative w-full max-w-lg glass rounded-2xl shadow-2xl border border-[var(--border-color)] overflow-hidden animate-in zoom-in-95 duration-200">
         
         {/* Header */}
@@ -53,7 +57,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-violet-400" />
             <h3 className="text-lg font-semibold text-[var(--text-color)]">
-              {isMultiActivity ? "Session Note" : "Add Note"}
+              {isMultiActivity ? "Session Remark" : "Add Remark"}
             </h3>
           </div>
           <button
@@ -133,7 +137,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
               className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-medium bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white transition-all cursor-pointer shadow-md shadow-violet-500/20"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? "Saving..." : "Save Note"}</span>
+              <span>{saving ? "Saving..." : "Save Remark"}</span>
             </button>
           </div>
         </form>

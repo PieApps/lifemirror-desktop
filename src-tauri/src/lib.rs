@@ -1163,6 +1163,20 @@ fn clear_chat_history(state: State<'_, Arc<VaultManager>>, date: String) -> Resu
     clear_chat_history_impl(state.inner(), &date)
 }
 
+pub fn snooze_distraction_impl(vm: &VaultManager, minutes: i64) -> Result<i64, String> {
+    let db = vm.db()?;
+    let clamped = minutes.clamp(1, 120);
+    let until = chrono::Utc::now().timestamp() + clamped * 60;
+    db.set_setting("distraction_snooze_until", &until.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(until)
+}
+
+#[tauri::command]
+fn snooze_distraction(state: State<'_, Arc<VaultManager>>, minutes: i64) -> Result<i64, String> {
+    snooze_distraction_impl(state.inner(), minutes)
+}
+
 #[tauri::command]
 fn hide_toast(app: tauri::AppHandle) {
     if let Some(toast_win) = app.get_webview_window("toast") {
@@ -2320,6 +2334,7 @@ pub fn run() {
             get_distraction_rules_list,
             add_distraction_rule,
             delete_distraction_rule,
+            snooze_distraction,
             hide_toast,
             show_main,
             fix_autostart_registry_path,
@@ -2553,6 +2568,7 @@ mod tests {
         let rules = get_distraction_rules_list_impl(&vm).unwrap();
         assert!(!rules.is_empty());
         delete_distraction_rule_impl(&vm, rules[0].id).unwrap();
+        assert!(snooze_distraction_impl(&vm, 5).unwrap() > chrono::Utc::now().timestamp());
 
         assert!(validate_open_system_path_for_vault(&vm, vault_dir.to_str().unwrap()).is_ok());
 
@@ -2655,6 +2671,7 @@ mod tests {
             assert_eq!(get_distraction_rules_list_impl(&vm).unwrap_err(), expected_err);
             assert_eq!(add_distraction_rule_impl(&vm, "regex", "x").unwrap_err(), expected_err);
             assert_eq!(delete_distraction_rule_impl(&vm, 1).unwrap_err(), expected_err);
+            assert_eq!(snooze_distraction_impl(&vm, 5).unwrap_err(), expected_err);
             assert_eq!(validate_open_system_path_for_vault(&vm, vault_dir.to_str().unwrap()).unwrap_err(), expected_err);
             assert_eq!(get_excluded_domains_impl(&vm).unwrap_err(), expected_err);
             assert_eq!(get_excluded_entries_impl(&vm).unwrap_err(), expected_err);

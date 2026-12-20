@@ -68,10 +68,10 @@ Stores daily reflection journal entries.
 Persistent configuration store shared across processes (Tauri GUI and CLI Native Messaging Hosts).
 * `key`: `TEXT PRIMARY KEY`
 * `value`: `TEXT NOT NULL`
-* Seeds: `incognito` (defaults to `"false"`), `tracking_active` (defaults to `"true"`), `active_tab_url`, `active_tab_title`, `active_tab_favicon`, `migration_tab_events_done`, `ai_provider` (`"local"`, `"cloud"`, or `"off"`), `cloud_provider` (`"groq"`, `"openai"`, `"openrouter"`, `"custom"`), `cloud_api_key`, `cloud_base_url`, `cloud_model`, `cloud_disclosure_accepted`, and `has_completed_ai_setup`.
+* Seeds: `incognito` (defaults to `"false"`), `tracking_active` (defaults to `"true"`), `active_tab_url`, `active_tab_title`, `active_tab_favicon`, `migration_tab_events_done`, `ai_provider` (`"local"`, `"cloud"`, or `"off"`), `cloud_provider` (`"groq"`, `"openai"`, `"openrouter"`, `"custom"`), `cloud_api_key`, `cloud_base_url`, `cloud_model`, `cloud_disclosure_accepted`, `has_completed_ai_setup`, `distraction_require_intention` (`"true"`), `distraction_allow_goal_keywords` (`"true"`), and `distraction_snooze_until`.
 
 ### Table 4: `distraction_rules`
-Stores rules for detecting and blocking distractions (Active Interdiction).
+Stores rules for detecting and blocking distractions (Active Interdiction). Seeds four individual active rules (`youtube`, `twitter`, `reddit`, `netflix`) on empty databases and automatically migrates any untouched legacy combined regex seed (`(?i).*(youtube|twitter|reddit|netflix).*`).
 * `id`: `INTEGER PRIMARY KEY AUTOINCREMENT`
 * `rule_type`: `TEXT NOT NULL` (e.g. `"regex"`)
 * `value`: `TEXT NOT NULL`
@@ -155,7 +155,7 @@ To guarantee that user data is never compromised, corrupted, or reset under unlo
      - `#[cfg(windows)]`: Background `GetLastInputInfo` + `GetTickCount64` monitor (with 32-bit `dwTime` wraparound math, active even while hidden in the tray) plus a hidden top-level `WS_OVERLAPPED` Win32 message window listening for `WM_WTSSESSION_CHANGE` (`WTS_SESSION_LOCK`) and `WM_POWERBROADCAST` (`PBT_APMSUSPEND`) when `lock_on_sleep` is enabled.
      - `#[cfg(not(windows))]`: Falls back to locking on main window hide/close-to-tray (when `lock_on_sleep` or `idle_lock_minutes > 0`) plus a frontend DOM input idle timer in `App.tsx` gated on `!platformCaps.os_idle_monitor`. Both paths skip when `Busy(Rekeying)` or `idle_lock_minutes == 0`.
    - **Vault Management & Lock Commands**: `get_vault_status`, `lock_vault`, `get_vault_config`, `update_vault_config` (enforcing `rekey_confirmed == true` or verified `passphrase` against `key_check` before clearing keyring on enable, and requiring `Unlocked` to re-cache keyring on disable), `get_platform_lock_capabilities`, `unlock_vault`, `verify_passphrase`, `set_or_rekey_passphrase`, `init_new_vault`, `start_fresh_archive`, `export_vault_meta`, and `confirm_cleanup_old_key_artifacts`.
-   - **Frontend Lock Enforcement**: [App.tsx](file:///e:/work/lifemirror-desktop/src/App.tsx) listens to `"vault-locked"`, `"vault-status-changed"`, and `VAULT_LOCKED` errors (`src/utils/vaultErrors.ts`) to clear React in-memory activity/search/AI/focus/settings caches, close Spotlight and modals, unmount `UnlockedDashboard`, and render only [VaultUnlockModal.tsx](file:///e:/work/lifemirror-desktop/src/components/VaultUnlockModal.tsx). [VaultSecuritySection.tsx](file:///e:/work/lifemirror-desktop/src/components/VaultSecuritySection.tsx) exposes **"Lock App Now"**, **"Require password on launch"** (with honest keyring vs. real protection and extension `LOCK` copy + inline verification), idle timeout selector (`Off`, `5m`, `15m`, `30m`, `60m`), and lock-on-sleep/hide toggle. [DistractionToast.tsx](file:///e:/work/lifemirror-desktop/src/components/DistractionToast.tsx) and [InterdictionOverlay.tsx](file:///e:/work/lifemirror-desktop/src/components/InterdictionOverlay.tsx) remain hidden/quiet while locked.
+   - **Frontend Lock Enforcement**: [App.tsx](file:///var/www/pieapps/lifemirror-desktop/src/App.tsx) listens to `"vault-locked"`, `"vault-status-changed"`, and `VAULT_LOCKED` errors (`src/utils/vaultErrors.ts`) to clear React in-memory activity/search/AI/focus/settings caches, close Spotlight and modals, unmount `UnlockedDashboard`, and render only [VaultUnlockModal.tsx](file:///var/www/pieapps/lifemirror-desktop/src/components/VaultUnlockModal.tsx). [VaultSecuritySection.tsx](file:///var/www/pieapps/lifemirror-desktop/src/components/VaultSecuritySection.tsx) exposes **"Lock Now"**, **"Require passphrase on launch"** (with honest keyring vs. real protection and extension `LOCK` copy + inline verification), idle timeout selector (`Off`, `5m`, `15m`, `30m`, `60m`), and lock-on-sleep/hide toggle. [DistractionToast.tsx](file:///var/www/pieapps/lifemirror-desktop/src/components/DistractionToast.tsx) and [InterdictionOverlay.tsx](file:///var/www/pieapps/lifemirror-desktop/src/components/InterdictionOverlay.tsx) remain hidden/quiet while locked.
 
 6. **Online Backups, Rolling Retention & Physical Erasure:**
    - Consistent transactional snapshots are created via `sqlcipher_export` before schema migrations and before rekeys (`lifemirror-desktop.{tag}.{YYYYMMDD_HHMMSS_fff}.bak`), keeping up to 5 rolling backups per tag.
@@ -269,6 +269,11 @@ To ensure runtime diagnostics never expose encryption keys, passphrases, SQL sta
 - **Frontend (`src/utils/logger.ts`)**:
   - `logger` suppresses `info`/`debug` output and emits only static `[component] category` tags on `warn`/`error` across components, hooks, and utilities.
 
+### Distraction Snooze, Safe Path Open & Settings Deep-Linking (`lib.rs`, `DistractionToast.tsx`, `App.tsx`)
+- `snooze_distraction(minutes: i64)`: Clamps the duration to `1..=120` minutes and persists `distraction_snooze_until` (Unix epoch seconds) in the `settings` table. Invoked with `5` minutes when dismissing `DistractionToast.tsx`.
+- `open_system_path(path: String)`: Validates target paths against approved vault/music roots (`validate_open_system_path_for_vault`) before spawning the OS file opener (`xdg-open` on Linux, `open` on macOS, `explorer` on Windows), replacing direct frontend `@tauri-apps/plugin-opener` `openPath` calls in `WikiVaultView.tsx`, `SettingsPanel.tsx`, and `TimelineSidebar.tsx`.
+- **Settings Tab Deep-Linking (`open-settings-tab`)**: `DistractionToast.tsx` emits `"open-settings-tab"` with `"focus"`, which `App.tsx` handles by opening `SettingsPanel` directly to the Privacy tab (`general` | `focus` | `ai` | `about`).
+
 ### Launch on Startup (Autostart)
 Boot integration is managed natively:
 - **Tauri Plugin**: Registered via `tauri-plugin-autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"]))`.
@@ -279,12 +284,12 @@ Boot integration is managed natively:
 
 ## 5. UI Layout, Custom Themes & Brand Icons (`SCurveTimeline.tsx`, `App.tsx`)
 
-### Dynamic Frosted-Glass Themes
-The application supports dynamic switching between Dark and Light mode themes via CSS custom variables defined in `src/index.css`.
+### Dynamic Frosted-Glass Themes & Streamlined Chrome
+The application supports dynamic switching between System, Dark, and Light mode themes via CSS custom variables defined in `src/index.css`.
 - **Dark Theme (`[data-theme="dark"]`)**: Deep-space background (`#0d0d11`), dark frosted glass card overlays, and high-visibility neon-purple drop shadows.
 - **Light Theme (`[data-theme="light"]`)**: Frosted-white glass cards with high backdrop blur (`blur(12px)`), soft shadows, and clean slate-gray borders.
 
-The frontend uses `localStorage` to persist user theme preferences and sets the root `data-theme` attribute on boot.
+`Header.tsx` keeps top-level chrome minimal (**LifeMirror** branding, `⌘K` search button, tracking/incognito pill, and Settings button); **Appearance** (`System` / `Light` / `Dark`) and **Sound Effects** controls live in **Settings → General** (`SettingsPanel.tsx`) and the **`⌘K` Command Palette** (`commandRegistry.ts`). The frontend uses `localStorage` to persist theme preferences and sets the root `data-theme` attribute on boot.
 
 ### Brand Icons
 To show app-specific logos on timeline curves and activity cards, `AppIcon` maps active processes and websites dynamically:
@@ -312,19 +317,22 @@ To prevent excessive CPU load and fan noise from continuous SVG re-renders:
 * **Referential Stability Helpers:** Data hooks (`useActivityData.ts`) perform field-by-field equality checks (`areActivitiesEqual`, `areMemoryNodesEqual`, `areEntitiesEqual`) between previous state and incoming IPC payloads.
 * **Redundant Render Suppression:** If the activity list, memory nodes, or entity tags have not changed, React state setters are skipped, preserving referential equality. This completely avoids re-calculating cubic Bézier paths and DOM layout thrashing, reducing `WebKitWebProcess` idle CPU usage from ~30% down to ~1%.
 
-### The Semantic Lens & Context-Aware Chapter Clustering (`SCurveTimeline.tsx`, `TimelinePanel.tsx`)
-Rather than relying on legacy blind idle timers (e.g. merging all activities within an arbitrary 15-minute gap), the timeline organizes activities through the **Semantic Lens**:
+### Context-Aware Chapter Clustering, Card Views & Session Attribution (`SCurveTimeline.tsx`, `sessionTimeline.ts`)
+Rather than relying on legacy blind idle timers (e.g. merging all activities within an arbitrary 15-minute gap), the daily river groups activities into context-aware Chapters (`timelinePerspective = 'story'`):
 
-1. **Dual Perspective Architecture**:
-   - **Story Mode (`timelinePerspective = 'story'`)**: Default view. Synthesizes continuous activity into human-meaningful Chapters.
-   - **Stream Mode (`timelinePerspective = 'stream'`)**: Forensic ground truth. Unbundles events into pure chronological moments. Micro-events (`< 30s`) are tagged as `isMicroNode` for visually proportional rendering without SVG distortion.
-2. **Context-Aware Chapter Clustering Heuristics**:
+1. **Context-Aware Chapter Clustering Heuristics**:
    - **Project Affinity**: Activities matching the same extracted repository, workspace, or issue context (`detectProjectContext`) coalesce into a single Chapter across multiple tools (IDE, Terminal, Chrome docs).
    - **App Continuity**: Consecutive switches within the same application are unified across short gaps (< 300s).
    - **Micro-Detour Absorption (< 120s)**: Fleeting distractions (e.g. 25s checking email or chat) do not fragment the chapter. Instead, `detourCount` and `detourSeconds` increment, computing an honest **Focus Purity** score:
      $$\text{Focus Purity} = \min\left(100, \max\left(0, \text{round}\left(\frac{\text{Duration} - \text{DetourSeconds}}{\text{Duration}} \times 100\right)\right)\right)$$
-3. **Human Title Synthesis**:
+2. **Human Title Synthesis**:
    - Prioritizes `Project · CoreTask` or the dominant craft focus (`uniqueTitles[0]`), eliminating robotic string concatenation (`Title A & Title B`).
+3. **Compact vs. Expanded Box View (`BoxViewMode`)**:
+   - Users can switch globally between **Compact** (`'minimized'`) and **Expanded** (`'maximized'`) card layouts or override individual cards (`boxViewOverrides`).
+   - `ReflectionBlock` uses a `ResizeObserver` to detect 2-line overflow in Compact mode and reveal an inline `more` / `less` toggle, while Expanded mode renders full scrollable reflection text and shielded distraction breakdowns.
+4. **Non-Overlapping Session Drawer Attribution (`src/utils/sessionTimeline.ts`)**:
+   - `doesSubEventBelongToActivity` checks both `session_type` (`"browser"` / `"editor"`) and app/browser-family compatibility (`normalizeBrowserFamily`) before matching a `SubSessionEvent` to an OS activity.
+   - `buildSessionTimelineItems` enforces strict `±1s` time-window + app compatibility matching so background browser events never swallow IDE/terminal activities; concurrent orphan sub-events occurring inside another app's focus window render as `0s` reference moments, and consecutive identical items consolidate cleanly. Verified by [scripts/test-session-timeline.ts](file:///var/www/pieapps/lifemirror-desktop/scripts/test-session-timeline.ts).
 
 
 ---
@@ -399,6 +407,11 @@ The repository splits GitHub Actions into two workflows under `.github/workflows
      cargo test --locked --manifest-path src-tauri/Cargo.toml
      cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
      ```
+     Additional local TypeScript unit suites (runnable with Node 22+ `--experimental-strip-types`):
+     ```bash
+     node --experimental-strip-types scripts/test-memoir-filter.ts
+     node --experimental-strip-types scripts/test-session-timeline.ts
+     ```
 
 2. **Multi-Platform Release & Provenance ([`.github/workflows/release.yml`](file:///var/www/pieapps/lifemirror-desktop/.github/workflows/release.yml))**:
    - **Triggers:** Semantic version tags (`v*.*.*`, e.g. `v1.5.0`).
@@ -464,11 +477,11 @@ To prevent agents running concurrently from triggering duplicate compilations (w
 
 LifeMirror Desktop incorporates an "Active Interdiction" system designed to transition the app from a passive reflection tool into an active productivity defender. The system uses a hybrid two-phase architecture to detect and block distractions.
 
-### Phase 1: Rule-Based Soft Intervention
-The first line of defense is a hyper-fast Regex Evaluation Engine integrated directly into the `tracker.rs` polling loop.
-1. **Rule Compilation:** User-defined regex rules (managed in `SettingsPanel.tsx`) are loaded from the SQLite `settings` table into a compiled memory vector `Vec<(String, regex::Regex)>`. To minimize database I/O, the rule cache refreshes periodically (e.g., every 5-10 seconds).
-2. **Synchronous Evaluation:** On every 1-second focus tick, the current active window title is evaluated against the compiled regex rules.
-3. **Trigger:** If a match is found, the tracker instantly fires a Tauri `"distraction-detected"` event to the frontend, bringing down an `alwaysOnTop` fullscreen glassmorphic blur overlay (`InterdictionOverlay.tsx`) to block the screen.
+### Phase 1: Rule-Based Soft Intervention (`evaluate_distraction_match`)
+The first line of defense is a fast rule evaluator integrated directly into the `tracker.rs` polling loop (`evaluate_distraction_match`):
+1. **Rule Cache & Guard Modes:** Active rules from `distraction_rules` refresh every 5 seconds. Guarding respects `distraction_snooze_until` (skipping while snoozed) and `distraction_require_intention`: when `"true"` (**With Goal**, default), guarding activates only while `active_intention` is set; when `"false"` (**Always**), guarding runs continuously.
+2. **URL-Aware Substring Evaluation & Goal Exemptions:** On every 1-second focus tick, `evaluate_distraction_match` performs case-insensitive substring matching across `window_title`, `app_name`, and the active browser `url`. LifeMirror itself is never blocked, and when `distraction_allow_goal_keywords != "false"`, rules whose keyword appears inside the active `intention` (e.g., `"youtube"` while `"Publish YouTube launch video"`) are automatically exempted.
+3. **Toast & Overlay Trigger:** When a distraction persists past the reminder threshold, `tracker.rs` emits `"distraction-tick"` (including `title`, `duration`, `intention`, `custom_image`, and `custom_quote`) to `DistractionToast.tsx` and logs events to `distraction_events`. Dismissing the toast invokes `snooze_distraction(5)` for a 5-minute cooldown, and clicking settings emits `"open-settings-tab"` (`"focus"`).
 
 ### Phase 2: AI-Powered Intention Lock
 To catch "soft" distractions that evade regex blacklists (e.g., reading a generic blog when you should be coding), an asynchronous local LLM evaluator serves as the second line of defense.
@@ -602,9 +615,13 @@ To prevent directory traversal attacks or malicious relative paths from writing 
 * **Daily Review (`daily_YYYY-MM-DD`):**
   * Curates major work sessions (>120s) and generates human-readable links:
     `[[sessions/20261116_0930_backend-refactor|09:30 AM – Backend Refactor (45m)]]`.
+* **Session Markdown Formatting & Deduplication (`compile_session_markdown`):**
+  * Formats `**Started**` in local human-readable time (e.g. `Dec 20, 2026 at 07:35 AM`) instead of raw UTC ISO strings, and omits duplicate `## 💭 Personal Reflections` when `notes` matches `ai_summary`.
 * **Executive KPI Dashboard Strips:**
   * Outputs standardized markdown metadata (`<!-- executive-kpi -->`) parsed by the frontend to render high-contrast summary tiles: Active Time, Top Project, Review Horizon, and Coverage.
   * Outputs breadcrumb navigation markup (`> [[index|🏠 Knowledge Vault]] > ...`) for 1-click drill-up.
+* **Memoir Horizon Filtering (`MemoirModal.tsx`, `src/utils/memoirFilter.ts`):**
+  * Extracts local calendar dates from periodic and session filenames (`extractVaultFileDate`) and filters notes across `30days`, `month`, `quarter`, and `all` horizons (`isFileInHorizon`), verified by [scripts/test-memoir-filter.ts](file:///var/www/pieapps/lifemirror-desktop/scripts/test-memoir-filter.ts).
 
 ### 4. Safe Note Deletion & Reference Scrubbing
 * **`delete_vault_file(relative_path)`**:
@@ -614,8 +631,10 @@ To prevent directory traversal attacks or malicious relative paths from writing 
   * Archives all user notes into `.trash/archive_YYYYMMDD_HHMMSS/`.
   * Resets `index.md` and `log.md` to clean initial stubs while preserving the vault directory.
 
-### 5. Frontend Markdown Rendering & URL Security (`markdownRenderer.tsx`)
+### 5. Frontend Markdown Rendering, Notes Explorer & URL Security (`markdownRenderer.tsx`, `WikiVaultView.tsx`)
 * **Scheme Whitelist:** External links clicked within markdown notes are checked via `URL` parsing against a strict whitelist: `http:` and `https:` only. Dangerous URI schemes (`file:`, `javascript:`, `data:`, `ms-msdt:`, `smb:`) are rejected and logged, preventing arbitrary execution via `@tauri-apps/plugin-opener`.
+* **Hidden Frontmatter & Local Timestamp Display:** `MarkdownRenderer` parses YAML frontmatter for KPI tile rendering while keeping raw frontmatter chips hidden behind the glass, and formats legacy ISO `**Started**` timestamps into local readable dates/times.
+* **Notes Shelf Filters & External Open:** `WikiVaultView.tsx` presents a 1-row shelf filter (`All`, `Reviews`, `Projects`, `General`), hiding raw `sessions/` notes and `log.md` unless a search query is active, and opens files/folders via the validated `open_system_path` Tauri command.
 * **Native Table Parser:** Automatically detects markdown tables and renders responsive HTML tables with zebra striping, aligned text, and pipe-escaped wikilinks.
 * **Wikilink Routing:** Clicking internal `[[target]]` links triggers in-app navigation within `WikiVaultView`. If the target note does not exist, an automatic creation modal prompts the user to initialize it.
 
@@ -631,9 +650,11 @@ To prevent directory traversal attacks or malicious relative paths from writing 
 | `save_session_to_vault` | `relativeFilename: String`, `content: String`, `title: String` | Writes session note and appends entry to `log.md` |
 | `enrich_session_note` | `content: String` | Triggers local LLM inference to summarize breakthroughs |
 | `sync_vault_all` | None | Re-syncs projects, sessions, and vault file index |
-| `compile_period_note` | `periodType: String`, `periodId: String` | Compiles 3-tier daily, weekly, or monthly review |
+| `compile_period_note` | `periodType: String`, `dateKey: String`, `skipAi?: bool` | Compiles 3-tier daily, weekly, or monthly review |
 | `delete_vault_file` | `relativePath: String` | Safely moves note to `.trash/` and scrubs references |
 | `clear_and_archive_vault`| None | Archives vault contents to `.trash/archive_*` and resets index |
+| `open_system_path` | `path: String` | Opens a validated vault or music path in the OS file/markdown handler |
+| `snooze_distraction` | `minutes: i64` | Snoozes distraction blocker alerts for 1–120 minutes |
 
 ### 7. Fluid Resizable Sidepanels & Persistence
 To ensure comfortable reading and editing across displays of all sizes:

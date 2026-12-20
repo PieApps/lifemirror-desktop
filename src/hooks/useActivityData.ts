@@ -402,6 +402,10 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    const handleDataChanged = () => {
+      loadData();
+    };
+    window.addEventListener("activity-data-changed", handleDataChanged);
 
     return () => {
       stopPolling();
@@ -410,6 +414,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
         busyRetryTimerRef.current = null;
       }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("activity-data-changed", handleDataChanged);
     };
   }, [trackingActive, isIncognito, viewMode, selectedDate]);
 
@@ -439,17 +444,39 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
 
   const handleSaveJournal = async (notes: string, activityIds?: number[]) => {
     try {
-      const ids = activityIds && activityIds.length > 0
-        ? activityIds
-        : (selectedActivity?.id ? [selectedActivity.id] : null);
-      await invoke("add_journal", {
-        notes,
-        activityId: ids && ids.length === 1 ? ids[0] : null,
-        activityIds: ids,
-      });
+      const memoryIds: number[] = Array.isArray(selectedActivity?.memoryNodeIds) && selectedActivity.memoryNodeIds.length > 0
+        ? selectedActivity.memoryNodeIds
+        : (selectedActivity?.isMemoryNode && selectedActivity?.memoryData?.id ? [selectedActivity.memoryData.id] : []);
+
+      if (memoryIds.length > 0) {
+        await invoke("update_memory_node_summary", { id: memoryIds[0], summary: notes });
+        for (const extraId of memoryIds.slice(1)) {
+          await invoke("update_memory_node_summary", { id: extraId, summary: "" });
+        }
+        const actIds = activityIds && activityIds.length > 0
+          ? activityIds
+          : (selectedActivity?.originalActivities || [])
+              .map((a: { id?: number }) => a.id)
+              .filter((id: unknown): id is number => typeof id === "number" && !Number.isNaN(id));
+        await invoke("add_journal", {
+          notes,
+          activityId: actIds.length === 1 ? actIds[0] : null,
+          activityIds: actIds.length > 0 ? actIds : null,
+        });
+      } else {
+        const ids = activityIds && activityIds.length > 0
+          ? activityIds
+          : (selectedActivity?.id ? [selectedActivity.id] : null);
+        await invoke("add_journal", {
+          notes,
+          activityId: ids && ids.length === 1 ? ids[0] : null,
+          activityIds: ids,
+        });
+      }
       await loadData();
     } catch (e) {
       logger.error("useActivityData", "save_journal_entry_failed");
+      throw e;
     }
   };
 

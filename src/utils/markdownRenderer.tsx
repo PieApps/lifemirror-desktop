@@ -1,5 +1,5 @@
 import React from "react";
-import { ExternalLink, Tag, ChevronRight, Clock, Rocket, Calendar, Sparkles } from "lucide-react";
+import { ExternalLink, ChevronRight, Clock, Rocket, Calendar, Sparkles } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { logger } from "./logger";
 
@@ -31,7 +31,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     }
   };
 
-  const { frontmatter, renderedNodes, hasKpis, displayFmEntries } = React.useMemo(() => {
+  const { frontmatter, renderedNodes, hasKpis } = React.useMemo(() => {
     // Extract and parse frontmatter if present
     let rawBody = content;
     const fm: ParsedFrontmatter = {};
@@ -84,12 +84,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                 e.stopPropagation();
                 onWikilinkClick?.(target);
               }}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded-md bg-violet-500/15 hover:bg-violet-500/25 text-violet-600 dark:text-violet-400 font-semibold text-xs transition-colors cursor-pointer border border-violet-500/20"
-              title={`Jump to note: ${target}`}
+              className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded-md bg-violet-500/12 hover:bg-violet-500/22 text-violet-700 dark:text-violet-300 font-medium text-[0.92em] transition-colors cursor-pointer border border-violet-500/20"
+              title={`Open note: ${target}`}
             >
-              <span className="opacity-70 text-[10px]">[[</span>
               <span>{alias}</span>
-              <span className="opacity-70 text-[10px]">]]</span>
             </button>
           );
         } else if (match[3] !== undefined && match[4] !== undefined) {
@@ -204,11 +202,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         nodes.push(
           <div
             key={`bc-${i}`}
-            className="flex items-center flex-wrap gap-1 px-3 py-1.5 my-2.5 rounded-xl bg-violet-500/10 border border-violet-500/20 text-xs"
+            className="flex items-center flex-wrap gap-1 mb-3 text-xs text-[var(--text-muted)]"
           >
             {segments.map((seg, si) => (
               <React.Fragment key={si}>
-                {si > 0 && <ChevronRight className="w-3.5 h-3.5 opacity-40 text-violet-400 shrink-0" />}
+                {si > 0 && <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />}
                 <span className="font-medium text-[var(--text-color)]">{renderInline(seg)}</span>
               </React.Fragment>
             ))}
@@ -237,7 +235,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
           nodes.push(
             <div key={`table-${i}`} className="my-3 overflow-x-auto rounded-xl border border-[var(--border-color)] shadow-xs">
-              <table className="w-full text-xs text-left border-collapse">
+              <table className="w-full text-xs sm:text-sm text-left border-collapse">
                 <thead>
                   <tr className="bg-[var(--border-color)]/30 border-b border-[var(--border-color)] text-[var(--text-color)] font-semibold">
                     {headers.map((h, hi) => (
@@ -267,6 +265,24 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         }
       }
 
+      // Hide internal vault scaffolding (## 🔗 Connected Notes with only index/log links)
+      if (/^##\s+(?:🔗\s*)?Connected Notes\b/i.test(trimmed)) {
+        let j = i + 1;
+        const sectionLines: string[] = [];
+        while (j < lines.length && !lines[j].trim().startsWith("#")) {
+          const t = lines[j].trim();
+          if (t) sectionLines.push(t);
+          j++;
+        }
+        const onlySystemLinks =
+          sectionLines.length > 0 &&
+          sectionLines.every((l) => l.includes("[[index]]") || l.includes("[[log]]"));
+        if (onlySystemLinks) {
+          i = j - 1;
+          continue;
+        }
+      }
+
       // Executive Synthesis Block: ## 🧠 Executive Synthesis
       if (trimmed.startsWith("## 🧠 Executive Synthesis")) {
         let synthesisText = "";
@@ -280,14 +296,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         }
 
         nodes.push(
-          <div key={`exec-synthesis-${i}`} className="my-4 p-4 rounded-2xl bg-linear-to-br from-amber-500/10 via-violet-500/5 to-transparent border border-amber-500/30 shadow-xs">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-500 font-bold text-xs flex items-center gap-1">
-                🧠 Executive Synthesis
-              </span>
-              <span className="text-[10px] text-[var(--text-muted)] font-mono">High-Impact Briefing</span>
+          <div key={`exec-synthesis-${i}`} className="my-4 p-4 rounded-2xl bg-[var(--surface-color)] border border-amber-500/25">
+            <div className="text-xs font-semibold text-amber-800 dark:text-amber-300 uppercase tracking-wider mb-1.5">
+              Executive Synthesis
             </div>
-            <div className="text-xs text-[var(--text-color)] leading-relaxed italic">
+            <div className="text-sm text-[var(--text-color)] leading-relaxed text-pretty max-w-[65ch]">
               {renderInline(synthesisText || "No synthesis generated yet.")}
             </div>
           </div>
@@ -300,40 +313,55 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       // Headers
       if (trimmed.startsWith("### ")) {
         nodes.push(
-          <h3 key={`h3-${i}`} className="text-sm font-bold text-[var(--text-color)] mt-3 mb-1 flex items-center gap-1.5">
+          <h3 key={`h3-${i}`} className="text-sm font-semibold text-[var(--text-color)] mt-4 mb-1.5 flex items-center gap-1.5">
             {renderInline(trimmed.substring(4))}
           </h3>
         );
       } else if (trimmed.startsWith("## ")) {
         nodes.push(
-          <h2 key={`h2-${i}`} className="text-base font-bold text-[var(--text-color)] mt-4 mb-1.5 pb-1 border-b border-[var(--border-color)]">
+          <h2 key={`h2-${i}`} className="text-base font-bold text-[var(--text-color)] mt-5 mb-2 pb-1.5 border-b border-[var(--border-color)]">
             {renderInline(trimmed.substring(3))}
           </h2>
         );
       } else if (trimmed.startsWith("# ")) {
         nodes.push(
-          <h1 key={`h1-${i}`} className="text-lg font-extrabold text-[var(--text-color)] mb-2 tracking-tight">
+          <h1 key={`h1-${i}`} className="text-xl font-bold text-[var(--text-color)] mb-3 tracking-tight text-balance">
             {renderInline(trimmed.substring(2))}
           </h1>
         );
       } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+        let bulletText = trimmed.substring(2);
+        const startedIsoMatch = bulletText.match(/^\*\*Started\*\*:\s*(\d{4}-\d{2}-\d{2}T[\d:.+-Z]+)$/);
+        if (startedIsoMatch) {
+          const dt = new Date(startedIsoMatch[1]);
+          if (!Number.isNaN(dt.getTime())) {
+            const readable = dt.toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            });
+            bulletText = `**Started**: ${readable}`;
+          }
+        }
         nodes.push(
-          <li key={`li-${i}`} className="ml-4 list-disc text-xs text-[var(--text-color)] leading-relaxed my-0.5">
-            {renderInline(trimmed.substring(2))}
+          <li key={`li-${i}`} className="ml-4 list-disc text-sm text-[var(--text-color)] leading-relaxed my-1 max-w-[65ch]">
+            {renderInline(bulletText)}
           </li>
         );
       } else if (trimmed.startsWith("> ")) {
         nodes.push(
           <blockquote
             key={`bq-${i}`}
-            className="border-l-3 border-violet-500/60 bg-violet-500/5 px-3 py-1.5 my-1.5 rounded-r-lg text-xs italic text-[var(--text-muted)]"
+            className="border-l-2 border-violet-500/70 bg-violet-500/6 px-3.5 py-2 my-2 rounded-r-lg text-sm text-violet-950 dark:text-violet-200 leading-relaxed max-w-[65ch]"
           >
             {renderInline(trimmed.substring(2))}
           </blockquote>
         );
       } else {
         nodes.push(
-          <p key={`p-${i}`} className="text-xs text-[var(--text-color)] leading-relaxed my-1">
+          <p key={`p-${i}`} className="text-sm text-[var(--text-color)] leading-relaxed my-1.5 text-pretty max-w-[65ch]">
             {renderInline(line)}
           </p>
         );
@@ -342,14 +370,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
     const isPeriodic = fm.type === "periodic" || !!fm.period;
     const hasKpiStrip = !!fm.active_duration || !!fm.top_project || isPeriodic;
-    const kpiKeys = new Set(["active_duration", "top_project", "period", "total_seconds", "sessions_count", "active_days", "weeks_count", "type"]);
-    const displayEntries = Object.entries(fm).filter(([k]) => !kpiKeys.has(k));
 
     return {
       frontmatter: fm,
       renderedNodes: nodes,
       hasKpis: hasKpiStrip,
-      displayFmEntries: displayEntries,
     };
   }, [content, onWikilinkClick]);
 
@@ -403,23 +428,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         </div>
       )}
 
-      {/* Render Remaining Frontmatter as interactive metadata chips */}
-      {displayFmEntries.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pb-3 mb-3 border-b border-[var(--border-color)]">
-          {displayFmEntries.map(([k, v]) => (
-            <span
-              key={k}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-color)]/80 border border-[var(--border-color)] text-[11px] font-medium text-[var(--text-muted)]"
-            >
-              <Tag className="w-3 h-3 opacity-60 text-violet-500" />
-              <span className="font-semibold text-[var(--text-color)]">{k}:</span>
-              <span>{v}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Render Document Body */}
+      {/* Render Document Body (YAML frontmatter stays hidden behind the glass) */}
       <div className="markdown-body space-y-1">{renderedNodes}</div>
     </div>
   );

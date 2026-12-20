@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Clock, TrendingUp, Calendar, Sparkles, Crown, ChevronRight, Award } from "lucide-react";
+import { Clock, TrendingUp, Sparkles, Crown, ChevronRight, Award } from "lucide-react";
 import { DailySummary } from "../types";
 import { mapAppToCategory, CATEGORIES, ActivityCategory, getCategoryOverrides } from "../utils/categoryMapper";
 import { formatDuration } from "../utils/formatDuration";
@@ -118,19 +118,9 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
         
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30">
-                <Calendar className="w-3 h-3 text-violet-600 dark:text-violet-400" />
-                {year}
-              </span>
-              <span className="text-xs text-[var(--text-muted)] font-medium">· Monthly Overview</span>
-            </div>
             <h2 className="text-xl md:text-2xl font-serif font-bold text-[var(--text-color)] tracking-tight">
               {getMonthName(month)} {year}
             </h2>
-            <p className="text-xs text-[var(--text-muted)] mt-1 max-w-xl">
-              Review your month at a glance. Click any day to open its timeline.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

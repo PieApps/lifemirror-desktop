@@ -2365,17 +2365,46 @@ impl DbState {
             [],
         )?;
 
-        // Seed default distraction regex if table is empty
+        // Seed default distraction rules if table is empty, and migrate untouched legacy regex seed
         let rule_count: i64 = conn
             .query_row("SELECT count(*) FROM distraction_rules;", [], |row| row.get(0))
             .unwrap_or(0);
-        
+
         if rule_count == 0 {
-            let _ = conn.execute(
-                "INSERT INTO distraction_rules (rule_type, value, is_active) VALUES ('regex', '(?i).*(youtube|twitter|reddit|netflix).*', 1);",
-                [],
-            );
+            for kw in ["youtube", "twitter", "reddit", "netflix"] {
+                let _ = conn.execute(
+                    "INSERT INTO distraction_rules (rule_type, value, is_active) VALUES ('regex', ?1, 1);",
+                    [kw],
+                );
+            }
+        } else {
+            let legacy_seed_id: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM distraction_rules WHERE value = '(?i).*(youtube|twitter|reddit|netflix).*' LIMIT 1;",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(id) = legacy_seed_id {
+                let _ = conn.execute("DELETE FROM distraction_rules WHERE id = ?1;", [id]);
+                for kw in ["youtube", "twitter", "reddit", "netflix"] {
+                    let _ = conn.execute(
+                        "INSERT INTO distraction_rules (rule_type, value, is_active) VALUES ('regex', ?1, 1);",
+                        [kw],
+                    );
+                }
+            }
         }
+
+        // Seed default distraction blocker behaviour settings
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES ('distraction_require_intention', 'true');",
+            [],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES ('distraction_allow_goal_keywords', 'true');",
+            [],
+        )?;
 
         // Seed default incognito setting
         conn.execute(

@@ -8,7 +8,10 @@ import {
   Music,
   Maximize2,
   Volume2,
-  VolumeX
+  VolumeX,
+  Sun,
+  Download,
+  BookOpen
 } from "lucide-react";
 
 export interface QuickCommand {
@@ -30,45 +33,73 @@ export function buildQuickCommands(handlers: {
   onJumpToday: () => void;
   onOpenSoundtrack: () => void;
   onToggleSound?: () => void;
+  onCycleTheme?: () => void;
+  onOpenExport?: () => void;
+  onToggleNotes?: () => void;
   isZenMode?: boolean;
   isIncognito?: boolean;
   isSoundEnabled?: boolean;
+  theme?: string;
+  isNotesView?: boolean;
 }): QuickCommand[] {
+  const nextThemeLabel =
+    handlers.theme === "system" ? "Light" : handlers.theme === "light" ? "Dark" : "System";
+
   return [
     {
       id: "epilogue",
-      title: "Daily Review",
-      subtitle: "Review today's highlights and save a summary",
+      title: "Wrap Up Day",
+      subtitle: "Review highlights and save summary",
       icon: React.createElement(Sunset, { className: "w-4 h-4 text-amber-400" }),
       category: "flow",
       action: handlers.onOpenEpilogue,
     },
     {
       id: "prelude",
-      title: "Set Daily Goal",
+      title: "Set Today's Goal",
       subtitle: "Choose your main focus for today",
       icon: React.createElement(Sunrise, { className: "w-4 h-4 text-rose-400" }),
       category: "flow",
       action: handlers.onOpenPrelude,
     },
     {
-      id: "toggle_sound",
-      title: handlers.isSoundEnabled ? "Mute Sound Effects" : "Enable Sound Effects",
-      subtitle: handlers.isSoundEnabled ? "Mute UI sounds" : "Play subtle sound feedback",
-      icon: React.createElement(handlers.isSoundEnabled ? VolumeX : Volume2, { className: "w-4 h-4 text-violet-400" }),
-      category: "system",
-      shortcut: "⌘M",
-      action: handlers.onToggleSound || (() => {}),
-    },
-    {
       id: "toggle_zen",
       title: handlers.isZenMode ? "Exit Focus Mode" : "Enter Focus Mode",
-      subtitle: "Distraction-free full-screen timeline",
+      subtitle: "Distraction-free focus instrument",
       icon: React.createElement(Maximize2, { className: "w-4 h-4 text-violet-400" }),
       category: "system",
       shortcut: "⌘D",
       action: handlers.onToggleZen,
     },
+    {
+      id: "toggle_sound",
+      title: handlers.isSoundEnabled ? "Mute Sound Effects" : "Enable Sound Effects",
+      subtitle: handlers.isSoundEnabled ? "Mute tactile audio cues" : "Play subtle sound cues",
+      icon: React.createElement(handlers.isSoundEnabled ? VolumeX : Volume2, { className: "w-4 h-4 text-violet-400" }),
+      category: "system",
+      shortcut: "⌘M",
+      action: handlers.onToggleSound || (() => {}),
+    },
+    ...(handlers.onCycleTheme
+      ? [{
+          id: "cycle_theme",
+          title: `Switch Theme to ${nextThemeLabel}`,
+          subtitle: `Current: ${handlers.theme || "system"}`,
+          icon: React.createElement(Sun, { className: "w-4 h-4 text-amber-400" }),
+          category: "system" as const,
+          action: handlers.onCycleTheme,
+        }]
+      : []),
+    ...(handlers.onOpenExport
+      ? [{
+          id: "export_markdown",
+          title: "Export Markdown",
+          subtitle: "Save timeline summary to Markdown",
+          icon: React.createElement(Download, { className: "w-4 h-4 text-sky-400" }),
+          category: "flow" as const,
+          action: handlers.onOpenExport,
+        }]
+      : []),
     {
       id: "toggle_incognito",
       title: handlers.isIncognito ? "Turn Off Incognito" : "Turn On Incognito",
@@ -93,6 +124,16 @@ export function buildQuickCommands(handlers: {
       category: "navigation",
       action: handlers.onJumpToday,
     },
+    ...(handlers.onToggleNotes
+      ? [{
+          id: "toggle_notes",
+          title: handlers.isNotesView ? "Switch to Timeline" : "Open Notes",
+          subtitle: handlers.isNotesView ? "Return to your daily river" : "Browse and write Markdown notes",
+          icon: React.createElement(BookOpen, { className: "w-4 h-4 text-violet-400" }),
+          category: "navigation" as const,
+          action: handlers.onToggleNotes,
+        }]
+      : []),
     {
       id: "settings",
       title: "Settings",

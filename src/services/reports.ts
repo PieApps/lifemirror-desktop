@@ -2,6 +2,7 @@ import type { ActivityNode, DailySummary } from "../types";
 import { type ProductivityMetrics, formatDuration } from "./analytics";
 import { mapAppToCategory } from "../utils/categoryMapper";
 import { parseLocalDate } from "../utils/formatDuration";
+import { formatCleanTitle } from "../components/SCurveTimeline";
 
 /**
  * Generates a Markdown-formatted daily work journal.
@@ -58,9 +59,10 @@ export function generateMarkdownJournal(
     md += `## Personal Notes & Milestones\n`;
     for (const act of activitiesWithNotes) {
       const timeStr = new Date(act.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const cleanTitle = formatCleanTitle(act.window_title, act.app_name, act.domain_tag, act.url);
       // Clean up multiline notes to preserve formatting
       const cleanNotes = act.notes?.trim().split('\n').map(line => `  > ${line}`).join('\n') || '';
-      md += `- **[${timeStr}] ${act.app_name}** - ${act.window_title}\n${cleanNotes}\n`;
+      md += `- **[${timeStr}] ${act.app_name}** — ${cleanTitle}\n${cleanNotes}\n`;
     }
     md += `\n`;
   }

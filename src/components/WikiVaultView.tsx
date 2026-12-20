@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
 import { logger } from "../utils/logger";
 import {
   Folder, FileText, Search, Plus, ExternalLink,
   Edit2, Check, RefreshCw, Copy, CheckCheck, BookOpen,
-  ChevronRight, ArrowLeft, Trash2, Calendar, FolderOpen,
-  Sparkles, Layers, Compass
+  ChevronRight, Trash2, Calendar, FolderOpen
 } from "lucide-react";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
 import { ConfirmModal } from "./ConfirmModal";
@@ -44,20 +42,20 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
         if (!isNaN(dateObj.getTime())) {
           const weekday = dateObj.toLocaleDateString("en-US", { weekday: "short" });
           const month = dateObj.toLocaleDateString("en-US", { month: "short" });
-          return {
-            title: `${weekday}, ${month} ${d} Review`,
-            badge: "☀️ Daily",
-            badgeColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
-          };
-        }
-      } catch {
-        // fallback
-      }
       return {
-        title: `Daily Review (${datePart})`,
-        badge: "☀️ Daily",
-        badgeColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+        title: `${weekday}, ${month} ${d} Review`,
+        badge: "Daily",
+        badgeColor: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
       };
+    }
+  } catch {
+    // fallback
+  }
+  return {
+    title: `Daily Review (${datePart})`,
+    badge: "Daily",
+    badgeColor: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
+  };
     }
 
     if (stem.startsWith("weekly_")) {
@@ -66,13 +64,13 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
       if (match) {
         return {
           title: `Week ${parseInt(match[2], 10)} Review`,
-          badge: "📅 Weekly",
+          badge: "Weekly",
           badgeColor: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
         };
       }
       return {
         title: `Weekly Review (${weekPart})`,
-        badge: "📅 Weekly",
+        badge: "Weekly",
         badgeColor: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
       };
     }
@@ -86,7 +84,7 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
           const monthName = dateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
           return {
             title: `${monthName} Review`,
-            badge: "🗓️ Monthly",
+            badge: "Monthly",
             badgeColor: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
           };
         }
@@ -95,7 +93,7 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
       }
       return {
         title: `Monthly Review (${monthPart})`,
-        badge: "🗓️ Monthly",
+        badge: "Monthly",
         badgeColor: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
       };
     }
@@ -121,7 +119,7 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
 
     return {
       title: timeLabel ? `${timeLabel} – ${cleanTitle}` : cleanTitle,
-      badge: "⏱️ Session",
+      badge: "Session",
       badgeColor: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
     };
   }
@@ -130,7 +128,7 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
     const cleanTitle = stem.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return {
       title: cleanTitle,
-      badge: "🚀 Project",
+      badge: "Project",
       badgeColor: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
     };
   }
@@ -139,23 +137,23 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
     const cleanTitle = stem.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return {
       title: cleanTitle,
-      badge: "💡 Topic",
+      badge: "Topic",
       badgeColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
     };
   }
 
   if (file.name === "index.md") {
     return {
-      title: "Knowledge Vault Index",
-      badge: "🏠 Hub",
+      title: "Notes Hub",
+      badge: "Hub",
       badgeColor: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400 border-zinc-500/30",
     };
   }
 
   if (file.name === "log.md") {
     return {
-      title: "Master Activity Log",
-      badge: "📜 Log",
+      title: "Activity Log",
+      badge: "Log",
       badgeColor: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400 border-zinc-500/30",
     };
   }
@@ -168,25 +166,16 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
 }
 
 interface WikiVaultViewProps {
-  onBackToTimeline?: () => void;
   initialRelativePath?: string;
 }
 
-export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, initialRelativePath }) => {
+export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePath }) => {
   const [vaultPath, setVaultPath] = useState<string>("");
   const [files, setFiles] = useState<VaultFileItem[]>([]);
   const [selectedFile, setSelectedFile] = useState<VaultFileItem | null>(null);
   const [content, setContent] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [shelf, setShelf] = useState<"all" | "chronicles" | "craft" | "ideas">("all");
-  const [hideSessions, setHideSessions] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem("lifemirror_vault_hide_sessions");
-      return saved === null ? true : saved === "true";
-    } catch {
-      return true;
-    }
-  });
   
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoadingContent, setIsLoadingContent] = useState<boolean>(false);
@@ -200,10 +189,9 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
   const [isMemoirModalOpen, setIsMemoirModalOpen] = useState<boolean>(false);
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
 
-  // Deletion and clearing modal states
+  // Deletion modal state
   const [noteToDelete, setNoteToDelete] = useState<VaultFileItem | null>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
-  const [isClearVaultModalOpen, setIsClearVaultModalOpen] = useState<boolean>(false);
 
   // Resizable sidebar state (min 220px, max 600px, persisted)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -273,15 +261,12 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ onBackToTimeline, 
       }
 
       if (!targetFile && res.files.length > 0) {
-        const shouldHideSessions = (() => {
-          try {
-            return localStorage.getItem("lifemirror_vault_hide_sessions") !== "false";
-          } catch {
-            return true;
-          }
-        })();
-        const pool = shouldHideSessions ? res.files.filter((f) => f.category !== "sessions") : res.files;
-        targetFile = pool.find((f) => f.relative_path === "index.md") || pool[0] || res.files[0];
+        const curated = res.files.filter((f) => f.category !== "sessions");
+        const latestPeriodic = curated
+          .filter((f) => f.category === "periodic")
+          .sort((a, b) => b.name.localeCompare(a.name))[0];
+        const firstProjectOrTopic = curated.find((f) => f.category === "projects" || f.category === "topics");
+        targetFile = latestPeriodic || firstProjectOrTopic || curated[0] || res.files[0];
       }
 
       if (targetFile) {
@@ -381,14 +366,6 @@ created: "${getLocalDateString()}"
 
 # ${newNoteTitle.trim()}
 
-## Overview
-Enter context, objectives, and research notes for this ${newNoteCategory === "projects" ? "project" : "topic"}.
-
-## Key Milestones & Knowledge
-- Document important breakthroughs and findings.
-
-## Connected Notes
-- [[index]] — Knowledge Vault Index
 `;
 
     try {
@@ -399,6 +376,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
       setIsCreatingNew(false);
       setNewNoteTitle("");
       await loadVaultStructure(relPath);
+      setIsEditing(true);
     } catch (err) {
       logger.error("WikiVaultView", "create_note_failed");
     }
@@ -409,9 +387,9 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
     try {
       if (selectedFile) {
         const fullFilePath = `${vaultPath.replace(/[\\\/]$/, "")}/${selectedFile.relative_path}`;
-        await openPath(fullFilePath);
+        await invoke("open_system_path", { path: fullFilePath });
       } else {
-        await openPath(vaultPath);
+        await invoke("open_system_path", { path: vaultPath });
       }
     } catch (err) {
       logger.error("WikiVaultView", "open_external_editor_failed");
@@ -419,266 +397,95 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
   };
 
   const handleCopy = async () => {
-    if (!content) return;
-    await navigator.clipboard.writeText(content);
+    const textToCopy = isEditing ? editedText : content;
+    if (!textToCopy) return;
+    await navigator.clipboard.writeText(textToCopy);
     setCopySuccess(true);
     setTimeout(() => setCopySuccess(false), 2000);
   };
 
-  const sessionCount = useMemo(() => files.filter((f) => f.category === "sessions").length, [files]);
-  const allDisplayCount = hideSessions ? files.length - sessionCount : files.length;
-  const chroniclesCount = useMemo(() => files.filter((f) => f.category === "periodic").length, [files]);
-  const craftCount = useMemo(
-    () => files.filter((f) => f.category === "projects" || (!hideSessions && f.category === "sessions")).length,
-    [files, hideSessions]
-  );
-  const ideasCount = useMemo(() => files.filter((f) => f.category === "topics" || f.category === "root").length, [files]);
-
-  const latestChronicle = useMemo(() => {
-    const periodicFiles = files.filter((f) => f.category === "periodic");
-    return periodicFiles.sort((a, b) => b.name.localeCompare(a.name))[0] || null;
-  }, [files]);
-
   const filteredFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return files.filter((f) => {
-      if (hideSessions && f.category === "sessions") return false;
+      // Hide raw auto-generated session logs and log.md unless explicitly searching
+      if (!q && (f.category === "sessions" || f.name === "log.md")) return false;
 
       const matchesSearch =
-        searchQuery.trim() === "" ||
-        f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.relative_path.toLowerCase().includes(searchQuery.toLowerCase());
+        q === "" ||
+        f.name.toLowerCase().includes(q) ||
+        f.relative_path.toLowerCase().includes(q);
 
       const matchesShelf =
         shelf === "all" ||
         (shelf === "chronicles" && f.category === "periodic") ||
-        (shelf === "craft" && (f.category === "projects" || f.category === "sessions")) ||
+        (shelf === "craft" && f.category === "projects") ||
         (shelf === "ideas" && (f.category === "topics" || f.category === "root"));
 
       return matchesSearch && matchesShelf;
     });
-  }, [files, searchQuery, shelf, hideSessions]);
+  }, [files, searchQuery, shelf]);
 
   useEffect(() => {
     setVisibleLimit(80);
-  }, [searchQuery, shelf, hideSessions]);
-
-  const toggleHideSessions = (nextValue?: boolean) => {
-    const next = nextValue !== undefined ? nextValue : !hideSessions;
-    setHideSessions(next);
-    try {
-      localStorage.setItem("lifemirror_vault_hide_sessions", String(next));
-    } catch {}
-  };
+  }, [searchQuery, shelf]);
 
   const visibleFiles = useMemo(() => filteredFiles.slice(0, visibleLimit), [filteredFiles, visibleLimit]);
 
   return (
-    <div className="wiki-vault-container h-full flex flex-col bg-[var(--card-bg)] rounded-3xl border border-[var(--border-color)] overflow-hidden">
-      {/* Top Header Bar */}
-      <div className="p-3.5 sm:p-5 border-b border-[var(--border-color)] flex items-center justify-between gap-2 sm:gap-3 bg-[var(--bg-color)]/30 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-          <span className="p-2 rounded-xl bg-violet-500/10 text-violet-500 shrink-0">
-            <BookOpen className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm sm:text-base font-bold text-[var(--text-color)] whitespace-nowrap">
-                Notes
-              </h2>
-              <span className="hidden md:inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 shrink-0">
-                On-Device Markdown
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-              <span>100% On-Device</span>
-              <span className="hidden lg:inline"> · Encrypted & Offline</span>
-              {vaultPath && (
-                <button
-                  type="button"
-                  onClick={() => openPath(vaultPath).catch(() => logger.warn("WikiVaultView", "open_vault_dir_failed"))}
-                  className="p-0.5 hover:text-violet-400 transition-colors cursor-pointer ml-1"
-                  title={`Open folder: ${vaultPath}`}
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end">
-          {onBackToTimeline && (
-            <button
-              onClick={onBackToTimeline}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer shadow-xs"
-              title="Back to Timeline"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden min-[1600px]:inline">Timeline</span>
-            </button>
-          )}
-
-          <button
-            onClick={async () => {
-              try {
-                await invoke("sync_vault_all");
-              } catch (e) {
-                logger.warn("WikiVaultView", "sync_vault_failed");
-              }
-              await loadVaultStructure(selectedFile?.relative_path);
-            }}
-            className="p-2 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:border-zinc-400/50 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer shadow-xs"
-            title="Refresh Notes"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-violet-500" : ""}`} />
-          </button>
-
-          <button
-            onClick={() => setIsClearVaultModalOpen(true)}
-            className="flex items-center gap-1 p-2 sm:px-2.5 sm:py-1.5 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/15 text-xs font-semibold text-red-600 dark:text-red-400 transition-colors cursor-pointer shadow-xs"
-            title="Archive all notes to .trash/ and reset"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden min-[1600px]:inline">Clear</span>
-          </button>
-
-          <button
-            onClick={() => setIsMemoirModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-white transition-all shadow-xs cursor-pointer shrink-0"
-            title="Compile a memoir from your notes"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span className="hidden min-[1600px]:inline">Create Memoir</span>
-          </button>
-
-          <button
-            onClick={handleOpenInObsidian}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] hover:border-violet-500/40 text-xs font-semibold text-[var(--text-color)] transition-colors shadow-xs cursor-pointer shrink-0"
-            title="Open in Obsidian or default editor"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-            <span className="hidden min-[1600px]:inline">Open in App</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Split Layout: Left Explorer | Flexible Divider Bar | Right Reader/Editor */}
+    <div className="wiki-vault-container h-full flex flex-col overflow-hidden">
+      {/* Main 2-Pane Split Layout: Left Explorer | Flexible Divider Bar | Right Paper Reader/Editor */}
       <div id="vault-split-container" className="flex-1 flex overflow-hidden relative">
         {/* Left Explorer Sidebar */}
         <div 
           style={{ width: `${sidebarWidth}px` }}
           className="border-r border-[var(--border-color)] flex flex-col bg-[var(--bg-color)]/20 shrink-0 select-none"
         >
-          {/* Search Bar & Add Button */}
-          <div className="p-3 border-b border-[var(--border-color)] space-y-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-              <input
-                type="text"
-                placeholder="Search notes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-[var(--card-bg)] border border-[var(--border-color)] text-[var(--text-color)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-violet-500"
-              />
-            </div>
-
-            {/* The Three Sacred Shelves — 2x2 Grid for Zero Truncation */}
-            <div className="grid grid-cols-2 gap-1 p-1 bg-[var(--surface-color)] rounded-xl border border-[var(--border-color)] text-[11px] font-semibold">
+          {/* Search + New Note */}
+          <div className="p-3 border-b border-[var(--border-color)] space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  placeholder="Search notes..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-[var(--card-bg)] border border-[var(--border-color)] text-[var(--text-color)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-violet-500"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => setShelf("all")}
-                className={`py-1.5 px-2 rounded-lg transition-all cursor-pointer flex items-center justify-between gap-1 min-w-0 ${
-                  shelf === "all"
-                    ? "bg-violet-600 text-white shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
-                }`}
-                title="All notes"
+                onClick={() => setIsCreatingNew(true)}
+                className="p-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white transition-colors cursor-pointer shrink-0 shadow-xs"
+                title="New Note"
+                aria-label="New Note"
               >
-                <span className="truncate">All</span>
-                <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                  shelf === "all" ? "bg-white/20 text-white" : "bg-[var(--border-color)] text-[var(--text-muted)]"
-                }`}>
-                  {allDisplayCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShelf("chronicles")}
-                className={`py-1.5 px-2 rounded-lg transition-all cursor-pointer flex items-center justify-between gap-1 min-w-0 ${
-                  shelf === "chronicles"
-                    ? "bg-violet-600 text-white shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
-                }`}
-                title="Daily, weekly, and monthly summaries"
-              >
-                <span className="truncate">Daily & Weekly</span>
-                <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                  shelf === "chronicles" ? "bg-white/20 text-white" : "bg-amber-500/15 text-amber-500 dark:text-amber-400"
-                }`}>
-                  {chroniclesCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShelf("craft")}
-                className={`py-1.5 px-2 rounded-lg transition-all cursor-pointer flex items-center justify-between gap-1 min-w-0 ${
-                  shelf === "craft"
-                    ? "bg-violet-600 text-white shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
-                }`}
-                title="Projects and work sessions"
-              >
-                <span className="truncate">Projects</span>
-                <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                  shelf === "craft" ? "bg-white/20 text-white" : "bg-emerald-500/15 text-emerald-500 dark:text-emerald-400"
-                }`}>
-                  {craftCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShelf("ideas")}
-                className={`py-1.5 px-2 rounded-lg transition-all cursor-pointer flex items-center justify-between gap-1 min-w-0 ${
-                  shelf === "ideas"
-                    ? "bg-violet-600 text-white shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-zinc-500/10"
-                }`}
-                title="Topics and ideas"
-              >
-                <span className="truncate">Topics</span>
-                <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
-                  shelf === "ideas" ? "bg-white/20 text-white" : "bg-sky-500/15 text-sky-500 dark:text-sky-400"
-                }`}>
-                  {ideasCount}
-                </span>
+                <Plus className="w-4 h-4" />
               </button>
             </div>
 
-            {sessionCount > 0 && (shelf === "all" || shelf === "craft") && (
-              <button
-                type="button"
-                onClick={() => toggleHideSessions()}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
-                title={hideSessions ? "Show auto-generated session logs" : "Hide auto-generated session logs to focus on curated notes"}
-              >
-                <span className="truncate">{hideSessions ? "Showing Curated Notes" : "Including Session Logs"}</span>
-                <span className="px-1.5 py-0.5 rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-400 font-mono text-[10px] shrink-0">
-                  {hideSessions ? `+${sessionCount} hidden` : `${sessionCount} logs`}
-                </span>
-              </button>
-            )}
-
-            <button
-              onClick={() => setIsCreatingNew(true)}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 font-semibold text-xs transition-colors border border-violet-500/20 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Note</span>
-            </button>
+            {/* Clean 1-Row Shelf Filter */}
+            <div className="flex items-center gap-1 p-0.5 bg-[var(--surface-color)] rounded-xl border border-[var(--border-color)] text-[11px] font-semibold">
+              {([
+                { id: "all", label: "All" },
+                { id: "chronicles", label: "Reviews" },
+                { id: "craft", label: "Projects" },
+                { id: "ideas", label: "General" },
+              ] as const).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setShelf(item.id)}
+                  className={`flex-1 py-1 px-1.5 rounded-lg transition-all cursor-pointer truncate ${
+                    shelf === item.id
+                      ? "bg-violet-600 text-white shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-color)]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Files List */}
@@ -686,20 +493,11 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
             {isLoading && files.length === 0 ? (
               <div className="p-6 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
                 <div className="w-5 h-5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                <span>Indexing notes...</span>
+                <span>Loading notes...</span>
               </div>
             ) : filteredFiles.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--text-muted)] italic space-y-2">
-                <p>{searchQuery ? "No matching curated notes found." : "No notes in this category."}</p>
-                {hideSessions && sessionCount > 0 && (shelf === "all" || shelf === "craft") && (
-                  <button
-                    type="button"
-                    onClick={() => toggleHideSessions(false)}
-                    className="not-italic text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-                  >
-                    Include {sessionCount} hidden session logs
-                  </button>
-                )}
+              <div className="p-6 text-center text-xs text-[var(--text-muted)]">
+                <p>{searchQuery ? "No matching notes." : "No notes in this view."}</p>
               </div>
             ) : (
               <>
@@ -767,6 +565,46 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               </>
             )}
           </div>
+
+          {/* Quiet Explorer Footer */}
+          <div className="px-3 py-2 border-t border-[var(--border-color)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <button
+              type="button"
+              onClick={() => setIsMemoirModalOpen(true)}
+              className="inline-flex items-center gap-1.5 hover:text-[var(--text-color)] transition-colors cursor-pointer"
+              title="Compile a memoir from your notes"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-violet-500" />
+              <span>Memoir</span>
+            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await invoke("sync_vault_all");
+                  } catch {
+                    logger.warn("WikiVaultView", "sync_vault_failed");
+                  }
+                  await loadVaultStructure(selectedFile?.relative_path);
+                }}
+                className="p-1.5 rounded-lg hover:bg-zinc-500/10 hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                title="Refresh Notes"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-violet-500" : ""}`} />
+              </button>
+              {vaultPath && (
+                <button
+                  type="button"
+                  onClick={() => invoke("open_system_path", { path: vaultPath }).catch(() => logger.warn("WikiVaultView", "open_vault_dir_failed"))}
+                  className="p-1.5 rounded-lg hover:bg-zinc-500/10 hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                  title="Open Folder"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Flexible Width Resizer Bar */}
@@ -788,18 +626,15 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           {selectedFile ? (
             <>
               {/* Document Header & Actions */}
-              <div className="p-3 sm:p-4 border-b border-[var(--border-color)] flex items-center justify-between gap-3 bg-[var(--card-bg)]">
+              <div className="px-4 py-3 sm:px-5 border-b border-[var(--border-color)] flex items-center justify-between gap-3 bg-[var(--card-bg)]">
                 <div className="min-w-0">
                   {(() => {
                     const currentDisplay = getNoteDisplayInfo(selectedFile);
                     return (
-                      <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] font-mono mb-0.5">
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                         <span className="capitalize">{selectedFile.category}</span>
-                        <ChevronRight className="w-3 h-3 opacity-60" />
+                        <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
                         <span className="text-[var(--text-color)] font-semibold truncate">{currentDisplay.title}</span>
-                        <span className={`ml-1 px-1.5 py-0.2 rounded border text-[9px] font-bold ${currentDisplay.badgeColor}`}>
-                          {currentDisplay.badge}
-                        </span>
                       </div>
                     );
                   })()}
@@ -808,40 +643,68 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                 <div className="flex items-center gap-1.5 shrink-0">
                   {selectedFile.category !== "root" && (
                     <button
+                      type="button"
                       onClick={() => {
                         setNoteToDelete(selectedFile);
                         setIsDeleteModalOpen(true);
                       }}
-                      className="p-1.5 rounded-lg border border-red-500/20 text-red-500/80 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer mr-1"
+                      className="p-1.5 rounded-lg border border-red-500/20 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer mr-1"
                       title="Move Note to Trash (.trash/)"
+                      aria-label="Move note to trash"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
 
                   <button
+                    type="button"
+                    onClick={handleOpenInObsidian}
+                    className="p-1.5 rounded-lg border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-[var(--border-color)] transition-colors cursor-pointer"
+                    title="Open in Obsidian or default editor"
+                    aria-label="Open in external editor"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleCopy}
                     className="p-1.5 rounded-lg border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-[var(--border-color)] transition-colors cursor-pointer"
                     title="Copy Markdown"
+                    aria-label="Copy Markdown"
                   >
-                    {copySuccess ? <CheckCheck className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                    {copySuccess ? <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
                   </button>
 
                   {isEditing ? (
-                    <button
-                      onClick={handleSaveFile}
-                      disabled={isSaving}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{isSaving ? "Saving..." : "Save"}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditedText(content);
+                          setIsEditing(false);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveFile}
+                        disabled={isSaving}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{isSaving ? "Saving..." : "Save"}</span>
+                      </button>
+                    </div>
                   ) : (
                     <button
+                      type="button"
                       onClick={() => setIsEditing(true)}
                       className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] hover:bg-[var(--border-color)] text-xs font-medium text-[var(--text-color)] transition-colors cursor-pointer"
                     >
-                      <Edit2 className="w-3.5 h-3.5 text-violet-500" />
+                      <Edit2 className="w-3.5 h-3.5 text-violet-700 dark:text-violet-400" />
                       <span>Edit Note</span>
                     </button>
                   )}
@@ -863,7 +726,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                     placeholder="Write Markdown..."
                   />
                 ) : (
-                  <div className="max-w-3xl mx-auto p-6 rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-xs">
+                  <div className="max-w-3xl mx-auto p-6 sm:p-8 rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-xs">
                     <MarkdownRenderer
                       content={content}
                       onWikilinkClick={handleWikilinkNavigation}
@@ -873,149 +736,20 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
               </div>
             </>
           ) : (
-            <div className="flex-1 overflow-y-auto p-6 sm:p-10 flex flex-col items-center justify-center text-left max-w-4xl mx-auto custom-scrollbar animate-in fade-in duration-300">
-              {/* Distinguished Sanctuary Header */}
-              <div className="w-full text-center mb-8">
-                <div className="inline-flex p-3 rounded-2xl bg-violet-500/10 border border-violet-500/25 text-violet-400 mb-3 shadow-xs">
-                  <BookOpen className="w-6 h-6" />
-                </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-color)] tracking-tight">Your Notes</h2>
-                <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-                  Private Markdown notes saved locally on your computer.
-                </p>
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+              <BookOpen className="w-8 h-8 text-violet-400/70" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-[var(--text-color)]">No notes yet</h3>
+                <p className="text-xs text-[var(--text-muted)]">Start a project or topic note to begin writing.</p>
               </div>
-
-              {/* Latest Chronicle Hero Card */}
-              {latestChronicle && (
-                <div className="w-full mb-8 p-5 rounded-2xl border border-violet-500/30 bg-gradient-to-r from-violet-500/10 via-indigo-500/5 to-transparent relative overflow-hidden shadow-xs">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-violet-400">Latest Summary</span>
-                      </div>
-                      <h3 className="text-base font-bold text-[var(--text-color)] truncate">
-                        {getNoteDisplayInfo(latestChronicle).title}
-                      </h3>
-                      <p className="text-xs text-[var(--text-muted)] font-mono">
-                        {latestChronicle.updated_at || "Recently recorded"}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleSelectFile(latestChronicle)}
-                      className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs shadow-md shadow-violet-500/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Open
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Three Collection Showcase Cards — Responsive with Container Queries */}
-              <div className="grid grid-cols-1 @[540px]:grid-cols-2 @[820px]:grid-cols-3 gap-3.5 w-full mb-8">
-                {/* Shelf 1: Chronicles */}
-                <div
-                  onClick={() => setShelf("chronicles")}
-                  className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]/60 hover:border-violet-500/40 hover:bg-violet-500/5 transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
-                        <Calendar className="w-4 h-4 text-amber-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Daily & Weekly</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
-                        {chroniclesCount} notes
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Daily reviews, weekly summaries, and monthly overviews.
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Daily & Weekly →
-                  </span>
-                </div>
-
-                {/* Shelf 2: Craft */}
-                <div
-                  onClick={() => setShelf("craft")}
-                  className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]/60 hover:border-violet-500/40 hover:bg-violet-500/5 transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
-                        <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Projects</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
-                        {craftCount} notes
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Active projects and saved work sessions.
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Projects →
-                  </span>
-                </div>
-
-                {/* Shelf 3: Ideas */}
-                <div
-                  onClick={() => setShelf("ideas")}
-                  className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]/60 hover:border-violet-500/40 hover:bg-violet-500/5 transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-sm font-bold text-[var(--text-color)] flex items-center gap-1.5 min-w-0">
-                        <Compass className="w-4 h-4 text-sky-500 shrink-0" />
-                        <span className="truncate whitespace-nowrap">Topics</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30 shrink-0">
-                        {ideasCount} notes
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Topic references, ideas, and index notes.
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-violet-400 mt-3 group-hover:translate-x-1 transition-transform inline-block">
-                    Browse Topics →
-                  </span>
-                </div>
-              </div>
-
-              {/* Quick Actions Footer */}
-              <div className="flex items-center gap-2.5 flex-wrap justify-center pt-4 border-t border-[var(--border-color)] w-full">
-                <button
-                  onClick={() => {
-                    setNewNoteCategory("projects");
-                    setIsCreatingNew(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-color)] hover:border-violet-500/40 bg-[var(--card-bg)] hover:bg-violet-500/10 text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer shadow-xs"
-                >
-                  <Plus className="w-3.5 h-3.5 text-violet-400" />
-                  <span>New Project Note</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setNewNoteCategory("topics");
-                    setIsCreatingNew(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-color)] hover:border-violet-500/40 bg-[var(--card-bg)] hover:bg-violet-500/10 text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer shadow-xs"
-                >
-                  <Compass className="w-3.5 h-3.5 text-sky-400" />
-                  <span>New Topic Note</span>
-                </button>
-                <button
-                  onClick={handleOpenInObsidian}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-color)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-color)] transition-all cursor-pointer shadow-xs"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-violet-400" />
-                  <span>Open Folder in Obsidian</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreatingNew(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Note</span>
+              </button>
             </div>
           )}
         </div>
@@ -1023,8 +757,26 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
 
       {/* Modal: New Note Dialog */}
       {isCreatingNew && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => {
+            setIsCreatingNew(false);
+            setNewNoteTitle("");
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create new note"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setIsCreatingNew(false);
+                setNewNoteTitle("");
+              }
+            }}
+            className="bg-[var(--card-bg)] border border-[var(--border-color)] rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4"
+          >
             <h3 className="text-sm font-bold text-[var(--text-color)] flex items-center gap-2">
               <Plus className="w-4 h-4 text-violet-500" />
               <span>New Note</span>
@@ -1043,7 +795,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                         : "border-[var(--border-color)] text-[var(--text-color)]"
                     }`}
                   >
-                    🚀 Project
+                    Project Note
                   </button>
                   <button
                     type="button"
@@ -1054,7 +806,7 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                         : "border-[var(--border-color)] text-[var(--text-color)]"
                     }`}
                   >
-                    💡 Topic / Guide
+                    General Note
                   </button>
                 </div>
               </div>
@@ -1063,9 +815,14 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
                 <label className="text-xs font-semibold text-[var(--text-muted)] block mb-1">Note Title</label>
                 <input
                   type="text"
-                  placeholder="e.g. lifemirror-desktop or tauri-ipc"
+                  placeholder="e.g. Architecture Ideas or Lifemirror Roadmap"
                   value={newNoteTitle}
                   onChange={(e) => setNewNoteTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && newNoteTitle.trim()) {
+                      handleCreateNewNote();
+                    }
+                  }}
                   autoFocus
                   className="w-full px-3 py-2 text-xs rounded-xl bg-[var(--bg-color)] border border-[var(--border-color)] text-[var(--text-color)] focus:outline-none focus:ring-1 focus:ring-violet-500"
                 />
@@ -1118,25 +875,6 @@ Enter context, objectives, and research notes for this ${newNoteCategory === "pr
           setIsDeleteModalOpen(false);
           setNoteToDelete(null);
         }}
-      />
-
-      {/* Confirm Modal: Clear Vault */}
-      <ConfirmModal
-        isOpen={isClearVaultModalOpen}
-        title="Clear & Archive Notes"
-        message="This will archive all current notes (projects, topics, sessions, periodic) into a timestamped snapshot in .trash/ and reset your vault index. Your encrypted SQLite database history is completely untouched. Are you sure you want to proceed?"
-        onConfirm={async () => {
-          try {
-            await invoke("clear_and_archive_vault");
-            setIsClearVaultModalOpen(false);
-            setSelectedFile(null);
-            setContent("");
-            await loadVaultStructure();
-          } catch (err) {
-            logger.error("WikiVaultView", "clear_vault_failed");
-          }
-        }}
-        onCancel={() => setIsClearVaultModalOpen(false)}
       />
 
       {/* Living Memoir Anthology Modal */}

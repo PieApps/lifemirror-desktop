@@ -1,15 +1,10 @@
-import React, { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { logger } from "../utils/logger";
+import React from "react";
 import {
-  ShieldAlert, Sparkles, Send, Trash2, ArrowRight,
-  BookOpen, Feather, CheckCheck
+  ShieldAlert, Sparkles, Send, Trash2, ArrowRight
 } from "lucide-react";
 import type { ChatMessage, MirrorInsightsData } from "../types";
 import { ProductivityDashboard } from "./ProductivityDashboard";
 import type { ProductivityMetrics } from "../services/analytics";
-import { sound } from "../utils/sound";
-import { getLocalDateString } from "../hooks/useActivityData";
 
 interface AISidebarProps {
   metrics: ProductivityMetrics;
@@ -27,6 +22,7 @@ interface AISidebarProps {
   clearChat: () => void;
   isAiAvailable?: boolean;
   onAILockedClick?: (featureName: string) => void;
+  onOpenAISettings?: () => void;
   mirrorInsights?: MirrorInsightsData | null;
   activeIntention?: string;
   onStartSanctum?: () => void;
@@ -49,43 +45,13 @@ export const AISidebar: React.FC<AISidebarProps> = ({
   clearChat,
   isAiAvailable = true,
   onAILockedClick,
+  onOpenAISettings,
   mirrorInsights = null,
   activeIntention,
   onStartSanctum,
   onOpenMorningPrelude,
 }) => {
   const activeMessages = isIncognito ? volatileChatHistory : chatMessages;
-
-  const [reflectionText, setReflectionText] = useState("");
-  const [isSavingReflection, setIsSavingReflection] = useState(false);
-  const [reflectionSaved, setReflectionSaved] = useState(false);
-
-  const handleSaveReflection = async () => {
-    if (!reflectionText.trim() || isSavingReflection) return;
-    setIsSavingReflection(true);
-    try {
-      await invoke("add_journal", {
-        notes: reflectionText.trim(),
-        activityId: null,
-        activityIds: null,
-      });
-      try {
-        await invoke("compile_period_note", {
-          periodType: "day",
-          dateKey: getLocalDateString(),
-          skipAi: true,
-        });
-      } catch {}
-      sound.playIgniteFocus();
-      setReflectionSaved(true);
-      setReflectionText("");
-      setTimeout(() => setReflectionSaved(false), 3000);
-    } catch (err) {
-      logger.error("AISidebar", "save_reflection_failed");
-    } finally {
-      setIsSavingReflection(false);
-    }
-  };
 
   return (
     <div className="glass rounded-2xl p-4 sm:p-6 border border-[var(--border-color)] flex flex-col gap-4 text-left flex-1 h-full overflow-hidden min-h-0">
@@ -98,12 +64,12 @@ export const AISidebar: React.FC<AISidebarProps> = ({
         onOpenMorningPrelude={onOpenMorningPrelude}
       />
 
-      {/* Header: The Flow Companion */}
+      {/* Header: AI Companion */}
       <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-violet-400" />
           <h3 className="text-sm font-bold text-[var(--text-color)]">
-            {!isAiAvailable && activeMessages.length === 0 ? "Quick Note" : "Ask LifeMirror"}
+            Ask LifeMirror
           </h3>
         </div>
         <div className="flex items-center gap-2">
@@ -115,6 +81,20 @@ export const AISidebar: React.FC<AISidebarProps> = ({
 
       {/* Main Conversation Body */}
       <div className="flex flex-col gap-3 flex-1 overflow-hidden min-h-0">
+        {!isAiAvailable && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-violet-500/10 border border-violet-500/25 text-[11px]">
+            <span className="text-[var(--text-muted)]">AI not connected</span>
+            <button
+              type="button"
+              onClick={() => (onOpenAISettings ? onOpenAISettings() : onAILockedClick?.("AI Chat"))}
+              className="text-violet-500 dark:text-violet-400 hover:underline font-semibold cursor-pointer flex items-center gap-1 shrink-0"
+            >
+              <span>Connect AI</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
         {/* Warning banner for Incognito mode */}
         {isIncognito && (
           <div className="flex items-start gap-1.5 p-2 rounded-xl bg-amber-950/20 border border-amber-800/30 text-amber-500 text-[10px] leading-tight">
@@ -131,60 +111,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
           className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0 scrollbar-thin"
         >
           {activeMessages.length === 0 ? (
-            !isAiAvailable ? (
-              <div className="flex-1 flex flex-col gap-3.5 py-1">
-                {/* Instant Journal Reflection */}
-                <div className="p-4 rounded-2xl border border-[var(--border-color)] bg-[var(--card-bg)]/50 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <Feather className="w-3.5 h-3.5" />
-                      <span>Quick Note</span>
-                    </span>
-                    {reflectionSaved && (
-                      <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1 animate-in fade-in">
-                        <CheckCheck className="w-3 h-3" />
-                        <span>Saved to Notes</span>
-                      </span>
-                    )}
-                  </div>
-                  <textarea
-                    placeholder="Jot down a thought or milestone from today..."
-                    value={reflectionText}
-                    onChange={(e) => setReflectionText(e.target.value)}
-                    rows={3}
-                    className="w-full text-xs bg-[var(--bg-color)]/60 border border-[var(--border-color)] rounded-xl p-3 focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/30 resize-none font-serif text-[var(--text-color)] placeholder:text-[var(--text-muted)] leading-relaxed"
-                  />
-                  <button
-                    onClick={handleSaveReflection}
-                    disabled={!reflectionText.trim() || isSavingReflection}
-                    className="w-full py-2 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs transition-all shadow-xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {isSavingReflection ? (
-                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <BookOpen className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isSavingReflection ? "Saving..." : "Save to Notes"}</span>
-                  </button>
-                </div>
-
-                {/* Subtle Local AI Status Footer */}
-                <div className="mt-auto pt-3 border-t border-[var(--border-color)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
-                    <span>Local AI Offline</span>
-                  </div>
-                  <button
-                    onClick={() => onAILockedClick?.("AI Engine")}
-                    className="text-violet-400 hover:text-violet-300 font-semibold cursor-pointer hover:underline flex items-center gap-1"
-                  >
-                    <span>Connect Ollama</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-center p-3">
+            <div className="flex flex-col items-center justify-center h-full text-center p-3">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-500/20 to-indigo-500/10 border border-violet-500/25 flex items-center justify-center mb-2 shadow-xs">
                   <Sparkles className="w-5 h-5 text-violet-400" />
                 </div>
@@ -266,7 +193,6 @@ export const AISidebar: React.FC<AISidebarProps> = ({
                   )}
                 </div>
               </div>
-            )
           ) : (
             <>
               {activeMessages.map((msg, idx) => (
@@ -308,9 +234,8 @@ export const AISidebar: React.FC<AISidebarProps> = ({
           )}
         </div>
 
-        {/* Chat input box (only when AI is available or chat history is active) */}
-        {(isAiAvailable || activeMessages.length > 0) && (
-          <div className="flex gap-2 items-center border-t border-[var(--border-color)] pt-3 mt-auto">
+        {/* Chat input box (always visible so AI Chat is never hidden) */}
+        <div className="flex gap-2 items-center border-t border-[var(--border-color)] pt-3 mt-auto">
             {activeMessages.length > 0 && (
               <button
                 onClick={clearChat}
@@ -361,7 +286,6 @@ export const AISidebar: React.FC<AISidebarProps> = ({
               )}
             </button>
           </div>
-        )}
       </div>
     </div>
   );

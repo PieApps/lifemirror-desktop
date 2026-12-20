@@ -231,6 +231,8 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [isEpilogueOpen, setIsEpilogueOpen] = useState(false);
   const [isSoundtrackOpen, setIsSoundtrackOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [mainTab, setMainTab] = useState<"timeline" | "vault">("timeline");
 
   const [isSoundEnabled, toggleSound] = useSoundState();
 
@@ -254,6 +256,19 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [toggleSound]);
+
+  useEffect(() => {
+    const unlisten = listen<string>("open-settings-tab", (event) => {
+      const tab = event.payload;
+      if (tab === "general" || tab === "focus" || tab === "ai" || tab === "about") {
+        setSettingsDefaultTab(tab);
+      }
+      settings.setShowSettings(true);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [settings.setShowSettings]);
 
   const quickCommands = useMemo(() => {
     return buildQuickCommands({
@@ -284,11 +299,23 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
       onOpenSoundtrack: () => {
         setIsSoundtrackOpen(true);
       },
+      onCycleTheme: () => {
+        const next = settings.theme === "system" ? "light" : settings.theme === "light" ? "dark" : "system";
+        settings.setTheme(next);
+      },
+      onOpenExport: () => {
+        setIsExportOpen(true);
+      },
+      onToggleNotes: () => {
+        setMainTab((prev) => (prev === "vault" ? "timeline" : "vault"));
+      },
       isZenMode,
       isIncognito: settings.isIncognito,
       isSoundEnabled,
+      theme: settings.theme,
+      isNotesView: mainTab === "vault",
     });
-  }, [isZenMode, settings.isIncognito, isSoundEnabled, data, settings, toggleSound]);
+  }, [isZenMode, settings.isIncognito, settings.theme, isSoundEnabled, mainTab, data, settings, toggleSound]);
 
   // Resizable main sidepanel state (min 300px, max 750px, persisted)
   const [sidepanelWidth, setSidepanelWidth] = useState<number>(() => {
@@ -407,28 +434,11 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     return computeMetrics(data.activities, data.distractionEvents, focus.activeIntention);
   }, [data.activities, data.distractionEvents, focus.activeIntention]);
 
-  // Morning Prelude auto-prompt (once per morning between 5am and 12pm)
-  const [isMorningPreludeOpen, setIsMorningPreludeOpen] = useState(() => {
-    try {
-      const now = new Date();
-      const hour = now.getHours();
-      const today = getLocalDateString(now);
-      const isMorning = hour >= 5 && hour < 12;
-      const seenToday = localStorage.getItem(`lifemirror_morning_prelude_${today}`) === "true";
-      return isMorning && !seenToday;
-    } catch {
-      return false;
-    }
-  });
+  // Morning Prelude opens on explicit user request (no unsolicited morning popup)
+  const [isMorningPreludeOpen, setIsMorningPreludeOpen] = useState(false);
 
-  // Onboarding Ceremony (first launch)
-  const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
-    try {
-      return localStorage.getItem("lifemirror_onboarding_completed") !== "true";
-    } catch {
-      return false;
-    }
-  });
+  // Onboarding Ceremony (only opened explicitly if triggered; Day 1 lands straight on the river)
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
 
   const yesterdayStats = useMemo(() => {
     const yesterday = new Date();
@@ -493,6 +503,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
       setIsSpotlightOpen(false);
       setIsEpilogueOpen(false);
       setIsSoundtrackOpen(false);
+      setIsExportOpen(false);
       setIsMorningPreludeOpen(false);
       setIsOnboardingOpen(false);
       setIsAISetupOpen(false);
@@ -635,9 +646,6 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
       )}
       {!isZenMode && (
         <Header
-          theme={settings.theme}
-          resolvedTheme={settings.resolvedTheme}
-          setTheme={settings.setTheme}
           isIncognito={settings.isIncognito}
           trackingActive={settings.trackingActive}
           activeAppName={data.activeActivity?.app_name}
@@ -740,11 +748,19 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
           setIsEpilogueOpen={setIsEpilogueOpen}
           isSoundtrackModalOpen={isSoundtrackOpen}
           setIsSoundtrackModalOpen={setIsSoundtrackOpen}
+          isExportOpen={isExportOpen}
+          setIsExportOpen={setIsExportOpen}
+          mainTab={mainTab}
+          setMainTab={setMainTab}
           onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
+          onOpenDistractionSettings={() => {
+            setSettingsDefaultTab("focus");
+            settings.setShowSettings(true);
+          }}
           mirrorInsights={data.mirrorInsights}
         />
 
-        {!isZenMode && (
+        {!isZenMode && (mainTab === "timeline" || settings.showSettings) && (
           <>
             {/* Flexible Resizer Divider Bar between Timeline and Sidepanel */}
             <div
@@ -799,6 +815,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                     onSupportClick={() => setIsSupportOpen(true)}
                     onDonateClick={() => setIsDonateOpen(true)}
                     initialTab={settingsDefaultTab}
+                    onClose={() => settings.setShowSettings(false)}
                     onAiConnectionTested={settings.setIsAiAvailable}
                     excludedDomains={settings.excludedDomains}
                     unattachedNotes={settings.unattachedNotes}
@@ -817,6 +834,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                     onRevokeCloudAccess={settings.revokeCloudAccess}
                     vaultStatus={vaultStatus}
                     onVaultStatusChange={onVaultStatusChange}
+                    activeIntention={focus.activeIntention}
                   />
                   </Suspense>
                 </ErrorBoundary>
@@ -837,6 +855,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                   clearChat={localAI.clearChat}
                   isAiAvailable={settings.isAiAvailable}
                   onAILockedClick={handleAILockedClick}
+                  onOpenAISettings={handleOpenAISettings}
                   mirrorInsights={data.mirrorInsights}
                   activeIntention={focus.activeIntention}
                   onStartSanctum={toggleZenMode}

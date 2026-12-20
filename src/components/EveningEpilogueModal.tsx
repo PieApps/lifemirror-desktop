@@ -29,6 +29,7 @@ interface EveningEpilogueModalProps {
   activeIntention?: string;
   intentAlignmentPct?: number | null;
   tomorrowShift?: string;
+  onReflectionSaved?: () => Promise<void> | void;
 }
 
 export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
@@ -46,6 +47,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   activeIntention,
   intentAlignmentPct = null,
   tomorrowShift,
+  onReflectionSaved,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isSealing, setIsSealing] = useState(false);
@@ -56,6 +58,10 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   const [reelProgress, setReelProgress] = useState(0);
   const [isExportingPostcard, setIsExportingPostcard] = useState(false);
   const [postcardCopied, setPostcardCopied] = useState(false);
+  const [reflectionInput, setReflectionInput] = useState("");
+  const [isSavingReflection, setIsSavingReflection] = useState(false);
+  const [reflectionSaved, setReflectionSaved] = useState(false);
+  const [localPersonalReflections, setLocalPersonalReflections] = useState<string[]>([]);
   const reelRafRef = useRef<number | null>(null);
   const reelTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -64,6 +70,9 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     setIsPlayingReel(false);
     setActiveReelIndex(null);
     setReelProgress(0);
+    setReflectionInput("");
+    setReflectionSaved(false);
+    setLocalPersonalReflections([]);
     if (reelRafRef.current !== null) {
       cancelAnimationFrame(reelRafRef.current);
       reelRafRef.current = null;
@@ -87,6 +96,15 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   // Extract a clean reflection text from synthesis markdown if available
@@ -102,6 +120,63 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
     }
     return null;
   })();
+
+  // Extract personal reflections from ## 💭 Personal Reflections in synthesisMarkdown
+  const personalReflections = (() => {
+    const items: string[] = [];
+    if (synthesisMarkdown) {
+      const lines = synthesisMarkdown.split('\n');
+      const startIdx = lines.findIndex(l => l.trim().startsWith('##') && l.includes('Personal Reflections'));
+      if (startIdx !== -1) {
+        for (let i = startIdx + 1; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (line.startsWith('##')) break;
+          if (!line) continue;
+          const cleaned = line.replace(/^[-*]\s+/, '').trim();
+          if (cleaned && !items.includes(cleaned)) {
+            items.push(cleaned);
+          }
+        }
+      }
+    }
+    for (const localNote of localPersonalReflections) {
+      if (!items.includes(localNote)) {
+        items.push(localNote);
+      }
+    }
+    return items;
+  })();
+
+  const handleSavePersonalReflection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = reflectionInput.trim();
+    if (!trimmed || isSavingReflection) return;
+    setIsSavingReflection(true);
+    try {
+      await invoke('add_journal', {
+        notes: trimmed,
+        activityId: null,
+        activityIds: null,
+      });
+      try {
+        await invoke('compile_period_note', {
+          periodType,
+          dateKey: dateStr,
+          skipAi: true,
+        });
+      } catch {}
+      await onReflectionSaved?.();
+      sound.playIgniteFocus();
+      setLocalPersonalReflections(prev => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+      setReflectionInput("");
+      setReflectionSaved(true);
+      setTimeout(() => setReflectionSaved(false), 3000);
+    } catch {
+      logger.error("EveningEpilogueModal", "save_personal_reflection_failed");
+    } finally {
+      setIsSavingReflection(false);
+    }
+  };
 
   // Extract up to 4 distinct highlights from chapters/episodes
   const highlights = episodes
@@ -175,9 +250,13 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
 
   const handleCopy = async () => {
     const titlePrefix = periodType === "week" ? "🌟 Weekly Review" : periodType === "month" ? "🌌 Monthly Review" : "🌅 Daily Review";
+    const personalBlock = personalReflections.length > 0
+      ? `Personal Reflections:\n${personalReflections.map(r => `- ${r}`).join('\n')}\n\n`
+      : '';
     const textToCopy = `${titlePrefix} — ${dateStr}\n` +
       `⏱️ Total Time: ${formatDuration(totalFocusSeconds)} across ${episodesCount} Sessions\n\n` +
       (cleanReflection ? `"${cleanReflection}"\n\n` : '') +
+      personalBlock +
       `Top Projects:\n` +
       highlights.map((h, i) => `#${i + 1} ${h.title} (${h.app} · ${formatDuration(h.duration)})`).join('\n') +
       `\n\nSaved privately with LifeMirror Desktop.`;
@@ -234,8 +313,17 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-300">
-      <div className="relative w-full max-w-2xl glass rounded-3xl shadow-2xl border border-amber-500/25 overflow-hidden bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-300"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={periodType === "week" ? "Weekly Review" : periodType === "month" ? "Monthly Review" : "Daily Review"}
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto glass rounded-3xl shadow-2xl border border-amber-500/25 bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300"
+      >
         
         {/* Golden Hour Ambient Specular Glow */}
         <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
@@ -243,11 +331,11 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
         {/* Modal Header */}
         <div className="flex items-center justify-between px-7 py-5 border-b border-[var(--border-color)]/60">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-xs">
+            <div className="w-9 h-9 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-400 shadow-xs">
               {periodType === "week" ? <Sparkles className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </div>
             <div>
-              <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-widest block">
+              <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-widest block">
                 {periodType === "week" ? "Week in Review" : periodType === "month" ? "Month in Review" : "Day in Review"}
               </span>
               <h3 className="text-base font-semibold text-[var(--text-color)]">
@@ -269,7 +357,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
           {/* Hero River Miniature Visualization */}
           <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-500/10 via-violet-500/5 to-transparent border border-amber-500/20 relative overflow-hidden">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                 <Compass className="w-3.5 h-3.5" />
                 <span>{periodType === "week" ? "Your Week" : periodType === "month" ? "Your Month" : "Your Day"}</span>
               </span>
@@ -342,8 +430,8 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                 <span className="text-[9px] text-[var(--text-muted)] block">All tracked apps</span>
               </div>
               <div title="Focused work & creation time">
-                <span className="text-[10px] uppercase tracking-wider text-violet-500 dark:text-violet-400 block">Focus Time</span>
-                <span className="text-sm font-bold text-[var(--text-color)] font-mono">{formatDuration(deepFocusSeconds)}</span>
+                <span className="text-[10px] uppercase tracking-wider text-violet-700 dark:text-violet-400 block">Focus Time</span>
+                <span className="text-sm font-bold text-[var(--text-color)] tabular-nums">{formatDuration(deepFocusSeconds)}</span>
                 <span className="text-[9px] text-[var(--text-muted)] block">Deep work</span>
               </div>
               <div>
@@ -357,15 +445,61 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
             </div>
           </div>
 
-          {/* Biographer's Literary Reflection */}
-          <div className="p-4 rounded-2xl bg-[var(--bg-color)]/60 border border-[var(--border-color)]">
-            <span className="text-[10px] font-bold text-amber-500 dark:text-amber-400 uppercase tracking-widest flex items-center gap-1.5 mb-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Reflection</span>
-            </span>
-            <p className="text-xs sm:text-sm text-[var(--text-color)] leading-relaxed italic font-serif">
-              "{cleanReflection || 'A dedicated day of craftsmanship and quiet persistence. Your digital mind moved through chapters of focus, leaving meaningful artifacts along the river of time.'}"
+          {/* Biographer's Literary Reflection & Personal Closing Line */}
+          <div className="p-4 rounded-2xl bg-[var(--surface-color)] border border-[var(--border-color)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Reflection</span>
+              </span>
+              {reflectionSaved && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-500">
+                  <Check className="w-3 h-3" />
+                  Saved to Today&apos;s Review
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-[var(--text-color)] leading-relaxed text-pretty max-w-[60ch]">
+              {cleanReflection || 'A dedicated day of craftsmanship and quiet persistence. Your digital mind moved through chapters of focus, leaving meaningful artifacts along the river of time.'}
             </p>
+
+            {personalReflections.length > 0 && (
+              <ul className="space-y-1.5 pt-2 border-t border-[var(--border-color)]/60">
+                {personalReflections.map((note, idx) => (
+                  <li key={idx} className="text-xs text-[var(--text-color)]/90 italic pl-2.5 border-l-2 border-amber-500/40">
+                    “{note}”
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {periodType === "day" && (
+              <form onSubmit={handleSavePersonalReflection} className="flex items-center gap-2 pt-1">
+                <label htmlFor="epilogue-reflection-input" className="sr-only">
+                  One honest sentence to close the day
+                </label>
+                <input
+                  id="epilogue-reflection-input"
+                  type="text"
+                  value={reflectionInput}
+                  onChange={(e) => setReflectionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                      e.preventDefault();
+                    }
+                  }}
+                  placeholder="One honest sentence to close the day..."
+                  className="flex-1 px-3 py-1.5 rounded-xl bg-[var(--card-bg)] border border-[var(--border-color)] text-xs text-[var(--text-color)] focus:outline-none focus:border-amber-500/50 placeholder:text-[var(--text-muted)]/60 min-w-0"
+                />
+                <button
+                  type="submit"
+                  disabled={!reflectionInput.trim() || isSavingReflection}
+                  className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-semibold transition-all cursor-pointer shrink-0"
+                >
+                  {isSavingReflection ? "Saving..." : "Save"}
+                </button>
+              </form>
+            )}
           </div>
 
           {/* Intention vs. Reality & Tomorrow's 1% Shift */}
@@ -373,7 +507,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               {activeIntention && activeIntention !== "false" && intentAlignmentPct !== null && (
                 <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/20">
-                  <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider block">
+                  <span className="text-[10px] font-bold text-violet-700 dark:text-violet-400 uppercase tracking-wider block">
                     Intention vs. Reality
                   </span>
                   <span className="font-semibold text-[var(--text-color)] mt-1 block">
@@ -383,7 +517,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               )}
               {tomorrowShift && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
-                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">
+                  <span className="text-[10px] font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider block">
                     Tomorrow's 1% Shift
                   </span>
                   <span className="text-[var(--text-color)] mt-1 block leading-snug">
@@ -397,7 +531,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
           {/* Key Flow Highlights */}
           {highlights.length > 0 && (
             <div className="space-y-2">
-              <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
+              <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider block">
                 Top Projects
               </span>
               <div className="space-y-1.5">
@@ -408,30 +542,26 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
                       key={i}
                       className={`flex items-center justify-between p-2.5 rounded-xl border text-xs transition-all duration-300 ${
                         isReelActive
-                          ? "border-amber-400/80 bg-amber-500/20 scale-[1.02] shadow-[0_0_20px_rgba(245,158,11,0.3)] ring-1 ring-amber-400/50"
-                          : "border-[var(--border-color)]/50 bg-black/5 dark:bg-white/5"
+                          ? "border-amber-500/80 bg-amber-500/15 scale-[1.01] shadow-sm ring-1 ring-amber-400/50"
+                          : "border-[var(--border-color)] bg-[var(--surface-color)]"
                       }`}
                     >
-                      <div className="flex items-center gap-2 truncate pr-2">
+                      <div className="flex items-center gap-2.5 truncate pr-2">
                         <span
-                          className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md shrink-0 transition-colors ${
-                            isReelActive
-                              ? "text-black bg-amber-400 font-extrabold border border-amber-300"
-                              : "text-amber-400 bg-amber-400/10 border border-amber-400/20"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+                            isReelActive ? "bg-amber-500" : "bg-amber-600/50 dark:bg-amber-400/50"
                           }`}
-                        >
-                          #{i + 1}
-                        </span>
-                        <span className={`font-semibold truncate transition-colors ${isReelActive ? "text-amber-300 dark:text-amber-200" : "text-[var(--text-color)]"}`}>
+                        />
+                        <span className={`font-semibold truncate transition-colors ${isReelActive ? "text-amber-900 dark:text-amber-200" : "text-[var(--text-color)]"}`}>
                           {h.title}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] font-mono text-[var(--text-muted)] hidden sm:inline">
+                        <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
                           {h.app}
                         </span>
-                        <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md transition-colors ${
-                          isReelActive ? "bg-amber-400 text-black" : "text-[var(--text-color)] bg-black/5 dark:bg-white/10"
+                        <span className={`text-xs tabular-nums font-semibold px-2 py-0.5 rounded-md transition-colors ${
+                          isReelActive ? "bg-amber-500 text-black" : "text-[var(--text-color)] bg-black/5 dark:bg-white/10"
                         }`}>
                           {formatDuration(h.duration)}
                         </span>

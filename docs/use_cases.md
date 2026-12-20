@@ -29,12 +29,12 @@ Because every Semantic Memory block is embedded into a dense vector space using 
 LifeMirror doesn't just passively record; it actively helps you maintain flow state.
 
 **How it works:**
-At the top of the timeline, you can type an "Active Intention" (e.g., *"Writing the Q3 Marketing Plan"*). While this intention is active, the local AI continuously evaluates your real-time window switches against your stated goal.
+At the top of the daily river, you can type a Daily Goal (`"What matters today?"`, e.g., *"Writing the Q3 Marketing Plan"*), or configure the **Distraction Blocker** in **Settings → Privacy** to guard either **With Goal** or **Always**. Rules evaluate active application names, window titles, and browser URLs—and when goal-keyword exemptions are enabled, sites mentioned in your goal (such as YouTube Studio while *"Publish YouTube launch video"*) are automatically allowed.
 
 **Example Use Case:**
-- **Scenario:** You declare your intention: *"Fixing the React timeline bugs."*
+- **Scenario:** You declare your goal: *"Fixing the React timeline bugs."*
 - **Action:** Ten minutes later, you open Twitter/X.
-- **Intervention:** The AI immediately flags this as a deviation from your intention. It records a `DistractionEvent` (deflecting the distraction) and updates the red "Distractions Deflected" badge on your UI, gently nudging you back to your IDE without breaking your privacy by sending data to the cloud.
+- **Intervention:** The tracker flags the distraction against your rules and records a `DistractionEvent`, surfacing a gentle reminder toast showing your active goal (with a 1-click 5-minute snooze or deep-link to Privacy settings) and plotting a shielded marker on your river without sending data to the cloud.
 
 ## 4. Cryptographic Incognito Mode
 Because LifeMirror operates entirely on your local machine, your privacy is paramount. 
@@ -75,9 +75,9 @@ LifeMirror bridges the gap between passive OS tracking and active second-brain n
 **Example Use Case:**
 - **Scenario:** You want to maintain a rich personal wiki in Obsidian documenting your engineering breakthroughs, but you constantly forget to write daily notes or manually link files.
 - **Action:** 
-  1. Click **"Day Note"** in the timeline header to compile today's review.
+  1. Click **"Review"** in the timeline header (or **"Close the day →"** at the bottom of the river) to compile today's review and save it to Notes.
   2. Click on a 2-hour coding session on the S-Curve timeline, open the **Session Note** tab, and click **"✨ Enrich with AI"**.
-  3. Click **"Open in Obsidian"** in the header.
+  3. Switch to the **Notes** tab (or click the folder/external open icon inside Notes to open it in Obsidian).
 - **Result:** 
   - LifeMirror compiles an executive daily review (`periodic/daily_2026-11-16.md`) with an Executive KPI strip (Active Duration, Top Project, Coverage) and clean human-readable links to your major work sessions.
   - Your deep-dive session is saved to `sessions/20261116_1430_backend-refactor.md` with an AI-synthesized breakthrough summary, touched files, and an append entry in `log.md`.
