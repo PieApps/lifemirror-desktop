@@ -65,6 +65,7 @@ When building an update package for the Chrome Web Store, compress the runtime e
 ## Community & Social Links
 
 - **Official Website**: [https://pieapps.github.io/lifemirror-desktop.web/](https://pieapps.github.io/lifemirror-desktop.web/)
+- **Demo Video**: [https://www.youtube.com/watch?v=Cmg2agnnyKA](https://www.youtube.com/watch?v=Cmg2agnnyKA)
 - **YouTube**: [https://www.youtube.com/@pieapps](https://www.youtube.com/@pieapps)
 - **X (Twitter)**: [https://x.com/pieapps](https://x.com/pieapps)
 - **Facebook**: [https://www.facebook.com/vrpieapps](https://www.facebook.com/vrpieapps)

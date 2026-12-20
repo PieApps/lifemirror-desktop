@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — LifeMirror Desktop Companion
 
-> Last Updated: 2026-11-16
+> Last Updated: 2026-12-20
 
 ---
 
@@ -56,6 +56,7 @@ SUPPORT & LINKS
 • GitHub Repository: https://github.com/PieApps/lifemirror-desktop
 • Issue Tracker & Support: https://github.com/PieApps/lifemirror-desktop/issues
 • Contact Email: vrpieapps@gmail.com
+• Demo Video (YouTube): https://www.youtube.com/watch?v=Cmg2agnnyKA
 • YouTube: https://www.youtube.com/@pieapps
 • X (Twitter): https://x.com/pieapps
 • Facebook: https://www.facebook.com/vrpieapps
@@ -86,6 +87,7 @@ English
 | Screenshot 4 [RECOMMENDED] | 1280×800 or 640×400 | ⬜ Recommended | LifeMirror Desktop timeline displaying synced web tab cards alongside desktop app sessions |
 | Small Promo Tile [OPTIONAL] | 440×280 | ⬜ Optional | Promo graphic with LifeMirror branding |
 | Marquee Tile [OPTIONAL] | 1400×560 | ⬜ Optional | Wide banner graphic |
+| YouTube Promo Video [RECOMMENDED] | 1440×900 (85s) | ✅ Ready | `https://www.youtube.com/watch?v=Cmg2agnnyKA` (paste into Chrome Web Store Developer Console → Store Listing → Graphic assets) |
 
 ---
 
