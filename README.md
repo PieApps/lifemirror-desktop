@@ -43,7 +43,7 @@ Designed to replace intrusive corporate time-trackers with a calm, keyboard-frie
 
 ## 📦 Installing Pre-Built Binaries
 
-Pre-compiled desktop binaries are available under GitHub [Releases](../../releases). Because LifeMirror Desktop is an independent open-source project distributed without paid commercial signing certificates, your operating system will display a standard first-run prompt:
+Pre-compiled desktop binaries are available under GitHub [Releases](../../releases) (releases up to `v1.5.0` are legacy MIT; see [`LICENSE.md`](LICENSE.md) and [`EULA.md`](EULA.md) for current terms). Because LifeMirror Desktop is an independent source-available project distributed without paid commercial signing certificates, your operating system will display a standard first-run prompt:
 
 * **Windows 10 / 11**: Click **More info** → **Run anyway** on the Microsoft Defender SmartScreen dialog.
 * **macOS (Sequoia 15+)**: Open the app once to trigger the warning, then go to **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway**.
@@ -281,3 +281,13 @@ Output: `src-tauri/target/release/bundle/dmg/lifemirror-desktop_x.x.x_x64.dmg`
 | [Developer Docs](docs/DEVELOPER.md) | IPC commands, Knowledge Vault architecture, Wayland focus hooks, S-curve geometry, packaging |
 | [Development Environment](docs/development-environment.md) | Concurrent dev/prod isolation, database paths, and data management scripts |
 | [Workflow Guide](docs/WORKFLOW.md) | Step-by-step instructions for safely implementing future changes |
+
+---
+
+## 📄 Licensing & Contributions
+
+- **Source Code ([`LICENSE.md`](LICENSE.md))**: Source-available for public inspection, security/privacy auditing, reproducible-build verification, and personal non-commercial self-compilation (`v1.6.0+`). Prior releases up to and including `v1.5.0` remain under their historical MIT publication.
+- **Official Binaries ([`EULA.md`](EULA.md))**: Pre-compiled official installers and commercial-use licenses are governed by [`EULA.md`](EULA.md). Redistribution of compiled binaries or unauthorized commercial use is prohibited.
+- **Third-Party Notices ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md))**: Generated attributions for bundled Rust crates (including SQLCipher and vendored OpenSSL) and frontend dependencies.
+- **Tooling Carve-Out**: [`tools/tauri-mcp/`](tools/tauri-mcp/) remains separately licensed under its own MIT License ([`tools/tauri-mcp/LICENSE`](tools/tauri-mcp/LICENSE)).
+- **Contributing ([`CONTRIBUTING.md`](CONTRIBUTING.md))**: Bug reports are welcome; pull requests require agreement to the Contributor License Agreement (CLA).

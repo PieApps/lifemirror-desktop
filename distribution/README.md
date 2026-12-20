@@ -1,6 +1,12 @@
-# 📦 LifeMirror Desktop: Zero-Cost Distribution Guide
+# 📦 LifeMirror Desktop: Legacy v1.5.0 Distribution Guide
 
-This directory contains configuration files and manifests for publishing LifeMirror Desktop to official, free community package managers across Windows and macOS.
+> [!WARNING]
+> **Legacy Reference Only (`<= v1.5.0` / MIT):**  
+> The templates and notes in `distribution/` reflect the legacy `v1.5.0` MIT distribution setup. From `v1.6.0+` onward, LifeMirror Desktop is **source-available** under [`LICENSE.md`](../LICENSE.md) (official binaries governed by [`EULA.md`](../EULA.md)).  
+> - Do **not** submit these manifests for `v1.6.0+` without updating `License:` / `LicenseUrl:` and official binary URLs.  
+> - Note: **SignPath Foundation**'s free open-source tier requires an OSI-approved license and is not eligible for source-available releases (`v1.6.0+`).
+
+This directory contains historical configuration files and manifests for publishing LifeMirror Desktop `v1.5.0` to community package managers across Windows and macOS.
 
 ---
 

@@ -45,6 +45,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright © 2026 PieApps. All rights reserved.",
+    "licenseFile": "../EULA.md",
+    "resources": {
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../LICENSE.md": "LICENSE.md"
+    },
     "shortDescription": "LifeMirror Desktop is a privacy-first, local productivity reflection tool.",
     "longDescription": "LifeMirror Desktop captures operating system activity logs and browser tab focus histories natively, records them securely in a local encrypted database, and visualizes your day as a winding timeline serpentine infographic. It processes logs using a locally running AI model (Ollama) to compile daily mindfulness cards entirely offline, ensuring no user data ever leaves your computer.",
     "icon": [

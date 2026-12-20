@@ -8,7 +8,7 @@ Welcome to LifeMirror Desktop! This privacy-first utility turns your raw daily a
 
 ### Packaged Desktop Binaries (First-Time Launch Guide)
 
-Because LifeMirror Desktop is an independent open-source utility distributed without commercial signing certificates, your operating system will display a standard first-run warning when launching downloaded binaries:
+Because LifeMirror Desktop is an independent, source-available utility distributed without commercial signing certificates, your operating system will display a standard first-run warning when launching downloaded binaries:
 
 * **Windows 10 / 11 (SmartScreen)**:
   When the blue *"Windows protected your PC"* message appears:

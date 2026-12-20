@@ -2,6 +2,7 @@
   "name": "lifemirror-desktop",
   "private": true,
   "version": "1.5.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "type": "module",
   "scripts": {
     "dev": "vite",
