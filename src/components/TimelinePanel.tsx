@@ -56,7 +56,7 @@ interface TimelinePanelProps {
   activeIntention: string;
   intentionInput: string;
   setIntentionInput: (v: string) => void;
-  handleStartFocus: () => void;
+  handleStartFocus: (overrideIntention?: string) => void | Promise<void>;
   handleStopFocus: () => void;
 
   // Actions
@@ -76,7 +76,6 @@ interface TimelinePanelProps {
   setIsExportOpen?: (open: boolean) => void;
   mainTab?: "timeline" | "vault";
   setMainTab?: (tab: "timeline" | "vault") => void;
-  onOpenMorningPrelude?: () => void;
   onOpenDistractionSettings?: () => void;
   mirrorInsights?: MirrorInsightsData | null;
 }
@@ -121,7 +120,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   setIsExportOpen: propSetIsExportOpen,
   mainTab: propMainTab,
   setMainTab: propSetMainTab,
-  onOpenMorningPrelude,
   onOpenDistractionSettings,
   mirrorInsights = null,
 }) => {
@@ -149,7 +147,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   });
   const [focusElapsedSecs, setFocusElapsedSecs] = useState(0);
   const [activeRulesCount, setActiveRulesCount] = useState(0);
+  const [isEditingGoal, setIsEditingGoal] = useState(false);
+  const [editingGoalText, setEditingGoalText] = useState("");
   const milestoneChimedRef = useRef<Set<number>>(new Set());
+
+  React.useEffect(() => {
+    if (!activeIntention) {
+      setIsEditingGoal(false);
+    }
+  }, [activeIntention]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -626,6 +632,56 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           {viewMode === "daily" && selectedDate === getLocalDateString() && !isZenMode && (
             <div className="px-5 sm:px-7 pt-5 pb-1">
               {activeIntention ? (
+                isEditingGoal ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const trimmed = editingGoalText.trim();
+                      if (trimmed) {
+                        sound.playIgniteFocus();
+                        await handleStartFocus(trimmed);
+                      } else {
+                        sound.playClearFocus();
+                        handleStopFocus();
+                      }
+                      setIsEditingGoal(false);
+                    }}
+                    className="flex items-center gap-2 pb-2 border-b border-violet-500/40"
+                  >
+                    <label htmlFor="edit-daily-intention-input" className="sr-only">
+                      Edit today&apos;s goal
+                    </label>
+                    <input
+                      id="edit-daily-intention-input"
+                      type="text"
+                      autoFocus
+                      value={editingGoalText}
+                      onChange={(e) => setEditingGoalText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setIsEditingGoal(false);
+                        } else if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
+                      placeholder="What matters today?"
+                      className="flex-1 bg-transparent border-none text-base sm:text-lg font-semibold tracking-tight text-[var(--text-color)] focus:outline-none placeholder:text-[var(--text-muted)]/55 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingGoal(false)}
+                      className="px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] rounded-lg transition-colors cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 text-xs font-semibold text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors cursor-pointer shrink-0"
+                    >
+                      Save ↵
+                    </button>
+                  </form>
+                ) : (
                 <div className="group flex items-baseline justify-between gap-3 pb-2 border-b border-[var(--border-color)]/50">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0 shadow-[0_0_8px_rgba(139,92,246,0.65)]" />
@@ -652,20 +708,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       </button>
                     )}
                     <div className="flex items-center gap-1.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
-                      {onOpenMorningPrelude && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sound.playClick();
-                            onOpenMorningPrelude();
-                          }}
-                          className="p-1.5 rounded-lg hover:bg-violet-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
-                          title="Edit today's goal"
-                          aria-label="Edit today's goal"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        id="edit-daily-goal-btn"
+                        type="button"
+                        onClick={() => {
+                          sound.playClick();
+                          setEditingGoalText(activeIntention);
+                          setIsEditingGoal(true);
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-violet-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                        title="Edit today's goal"
+                        aria-label="Edit today's goal"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -679,6 +735,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     </div>
                   </div>
                 </div>
+                )
               ) : (
                 <form
                   onSubmit={(e) => {

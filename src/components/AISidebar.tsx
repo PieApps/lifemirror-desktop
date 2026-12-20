@@ -26,7 +26,7 @@ interface AISidebarProps {
   mirrorInsights?: MirrorInsightsData | null;
   activeIntention?: string;
   onStartSanctum?: () => void;
-  onOpenMorningPrelude?: () => void;
+  onFocusDailyGoal?: () => void;
 }
 
 export const AISidebar: React.FC<AISidebarProps> = ({
@@ -49,7 +49,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
   mirrorInsights = null,
   activeIntention,
   onStartSanctum,
-  onOpenMorningPrelude,
+  onFocusDailyGoal,
 }) => {
   const activeMessages = isIncognito ? volatileChatHistory : chatMessages;
 
@@ -61,7 +61,7 @@ export const AISidebar: React.FC<AISidebarProps> = ({
         mirrorInsights={mirrorInsights}
         activeIntention={activeIntention}
         onStartSanctum={onStartSanctum}
-        onOpenMorningPrelude={onOpenMorningPrelude}
+        onFocusDailyGoal={onFocusDailyGoal}
       />
 
       {/* Header: AI Companion */}

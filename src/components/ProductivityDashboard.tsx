@@ -10,7 +10,7 @@ interface ProductivityDashboardProps {
   mirrorInsights?: MirrorInsightsData | null;
   activeIntention?: string;
   onStartSanctum?: () => void;
-  onOpenMorningPrelude?: () => void;
+  onFocusDailyGoal?: () => void;
 }
 
 export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
@@ -18,7 +18,7 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
   mirrorInsights = null,
   activeIntention,
   onStartSanctum,
-  onOpenMorningPrelude,
+  onFocusDailyGoal,
 }) => {
   const [patternIdx, setPatternIdx] = useState(0);
 
@@ -36,8 +36,8 @@ export const ProductivityDashboard: React.FC<ProductivityDashboardProps> = ({
     sound.playClick();
     if (activeCard.ctaAction === "zen") {
       onStartSanctum?.();
-    } else if (activeCard.ctaAction === "prelude") {
-      onOpenMorningPrelude?.();
+    } else if (activeCard.ctaAction === "goal") {
+      onFocusDailyGoal?.();
     }
   };
 

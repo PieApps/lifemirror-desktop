@@ -7,7 +7,7 @@ import type { MirrorInsightsData } from "../types";
 import type { ProductivityMetrics } from "./analytics";
 import { formatDuration } from "../utils/formatDuration";
 
-export type MirrorActionKind = "zen" | "prelude" | "none";
+export type MirrorActionKind = "zen" | "goal" | "none";
 
 export interface MirrorCard {
   id: string;
@@ -126,7 +126,7 @@ export function buildMirrorCards(
       truth: `${domainsLabel} worked as useful research—averaging ${formatDuration(Math.max(1, backend.bridge_avg_secs))} and returning to focus ${backend.bridge_return_pct}% of the time.`,
       evidence: "Helpful reference that supports your main work.",
       ctaLabel: activeIntention && activeIntention !== "false" ? "Enter Focus Mode (⌘D)" : "Set Daily Goal",
-      ctaAction: activeIntention && activeIntention !== "false" ? "zen" : "prelude",
+      ctaAction: activeIntention && activeIntention !== "false" ? "zen" : "goal",
       tomorrowShift: `Keep quick lookups inside ${backend.bridge_domains[0]} anchored to active sprints.`,
     });
   }
@@ -166,7 +166,7 @@ export function buildMirrorCards(
       truth: `${backend.golden_window_pct}% of your focused work lands between ${windowStr}.${streakText}`,
       evidence: `Based on ${backend.active_days} active days stored locally.`,
       ctaLabel: activeIntention && activeIntention !== "false" ? "Enter Focus Mode (⌘D)" : "Set Daily Goal",
-      ctaAction: activeIntention && activeIntention !== "false" ? "zen" : "prelude",
+      ctaAction: activeIntention && activeIntention !== "false" ? "zen" : "goal",
       tomorrowShift: `Guard ${windowStr} for ${backend.top_project || "your main work"}.`,
     });
   }
@@ -199,7 +199,7 @@ export function buildMirrorCards(
       truth: "No focus blocks yet. One focused session unlocks your peak hours and insights.",
       evidence: "100% local & encrypted on your computer.",
       ctaLabel: "Set Daily Goal",
-      ctaAction: "prelude",
+      ctaAction: "goal",
       tomorrowShift: "Begin tomorrow with a clear 45-minute intention.",
     });
   }

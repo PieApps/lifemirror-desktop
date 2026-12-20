@@ -322,7 +322,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
         aria-modal="true"
         aria-label={periodType === "week" ? "Weekly Review" : periodType === "month" ? "Monthly Review" : "Daily Review"}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto glass rounded-3xl shadow-2xl border border-amber-500/25 bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300"
+        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto no-scrollbar glass rounded-3xl shadow-2xl border border-amber-500/25 bg-gradient-to-b from-[var(--card-bg)] via-[var(--bg-color)] to-[var(--bg-color)] animate-in zoom-in-95 duration-300"
       >
         
         {/* Golden Hour Ambient Specular Glow */}

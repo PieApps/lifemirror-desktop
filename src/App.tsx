@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef, lazy, Suspense } from "react";
+import { useEffect, useMemo, useState, useRef, useCallback, lazy, Suspense } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./hooks/useSettings";
@@ -36,7 +36,6 @@ const AISetupModal = lazy(() => import("./components/AISetupModal").then((m) => 
 const SearchResultsOverlay = lazy(() => import("./components/SearchResultsOverlay").then((m) => ({ default: m.SearchResultsOverlay })));
 const ResumeLoadingSkeleton = lazy(() => import("./components/ResumeLoadingSkeleton").then((m) => ({ default: m.ResumeLoadingSkeleton })));
 const ResumeContextCard = lazy(() => import("./components/ResumeContextCard").then((m) => ({ default: m.ResumeContextCard })));
-const MorningPreludeModal = lazy(() => import("./components/MorningPreludeModal").then((m) => ({ default: m.MorningPreludeModal })));
 const OnboardingModal = lazy(() => import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal })));
 
 function createTimelineNodeFromSearchResult(
@@ -270,14 +269,28 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     };
   }, [settings.setShowSettings]);
 
+  const focusDailyGoalInput = useCallback(() => {
+    setMainTab("timeline");
+    data.setSelectedDate(getLocalDateString());
+    data.setViewMode("daily");
+    if (isZenMode) setIsZenMode(false);
+    setTimeout(() => {
+      const input = document.getElementById("daily-intention-input") as HTMLInputElement | null;
+      if (input) {
+        input.focus();
+        input.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else {
+        document.getElementById("edit-daily-goal-btn")?.click();
+      }
+    }, 60);
+  }, [data, isZenMode]);
+
   const quickCommands = useMemo(() => {
     return buildQuickCommands({
       onOpenEpilogue: () => {
         setIsEpilogueOpen(true);
       },
-      onOpenPrelude: () => {
-        setIsMorningPreludeOpen(true);
-      },
+      onOpenPrelude: focusDailyGoalInput,
       onToggleZen: () => {
         toggleZenMode();
       },
@@ -315,7 +328,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
       theme: settings.theme,
       isNotesView: mainTab === "vault",
     });
-  }, [isZenMode, settings.isIncognito, settings.theme, isSoundEnabled, mainTab, data, settings, toggleSound]);
+  }, [isZenMode, settings.isIncognito, settings.theme, isSoundEnabled, mainTab, data, settings, toggleSound, focusDailyGoalInput]);
 
   // Resizable main sidepanel state (min 300px, max 750px, persisted)
   const [sidepanelWidth, setSidepanelWidth] = useState<number>(() => {
@@ -434,26 +447,8 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
     return computeMetrics(data.activities, data.distractionEvents, focus.activeIntention);
   }, [data.activities, data.distractionEvents, focus.activeIntention]);
 
-  // Morning Prelude opens on explicit user request (no unsolicited morning popup)
-  const [isMorningPreludeOpen, setIsMorningPreludeOpen] = useState(false);
-
   // Onboarding Ceremony (only opened explicitly if triggered; Day 1 lands straight on the river)
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
-
-  const yesterdayStats = useMemo(() => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = getLocalDateString(yesterday);
-    const yesterdayItems = data.weeklySummaries.filter(s => s.date === yesterdayStr);
-    const totalDuration = yesterdayItems.reduce((acc, s) => acc + s.total_duration, 0);
-    const sortedApps = [...yesterdayItems].sort((a, b) => b.total_duration - a.total_duration);
-    const dominantApp = sortedApps[0]?.app_name;
-    return {
-      totalDuration,
-      dominantApp,
-      episodeCount: yesterdayItems.length
-    };
-  }, [data.weeklySummaries]);
 
   useEffect(() => {
     const onVis = () => {
@@ -504,7 +499,6 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
       setIsEpilogueOpen(false);
       setIsSoundtrackOpen(false);
       setIsExportOpen(false);
-      setIsMorningPreludeOpen(false);
       setIsOnboardingOpen(false);
       setIsAISetupOpen(false);
       setSearchSelectedTimelineNode(null);
@@ -752,7 +746,6 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
           setIsExportOpen={setIsExportOpen}
           mainTab={mainTab}
           setMainTab={setMainTab}
-          onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
           onOpenDistractionSettings={() => {
             setSettingsDefaultTab("focus");
             settings.setShowSettings(true);
@@ -859,7 +852,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                   mirrorInsights={data.mirrorInsights}
                   activeIntention={focus.activeIntention}
                   onStartSanctum={toggleZenMode}
-                  onOpenMorningPrelude={() => setIsMorningPreludeOpen(true)}
+                  onFocusDailyGoal={focusDailyGoalInput}
                 />
               )}
             </div>
@@ -986,33 +979,6 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
             }}
             currentOllamaUrl={settings.ollamaUrl}
             currentOllamaModel={settings.ollamaModel}
-          />
-        </Suspense>
-      )}
-
-      {/* Morning Prelude Dawn Awakening Modal */}
-      {isMorningPreludeOpen && (
-        <Suspense fallback={null}>
-          <MorningPreludeModal
-            isOpen={isMorningPreludeOpen}
-            initialIntention={focus.activeIntention}
-            onClose={() => {
-              try {
-                const today = getLocalDateString();
-                localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
-              } catch {}
-              setIsMorningPreludeOpen(false);
-            }}
-            onStartFocus={async (intent) => {
-              try {
-                const today = getLocalDateString();
-                localStorage.setItem(`lifemirror_morning_prelude_${today}`, "true");
-              } catch {}
-              await focus.handleStartFocus(intent);
-              sound.playFocusIgnite();
-            }}
-            yesterdayStats={yesterdayStats}
-            mirrorInsights={data.mirrorInsights}
           />
         </Suspense>
       )}
