@@ -37,6 +37,11 @@ export function extractVaultFileDate(file: DatedVaultFile): Date | null {
     return new Date(Number(compactMatch[1]), Number(compactMatch[2]) - 1, Number(compactMatch[3]));
   }
 
+  const memoirMatch = stem.match(/^memoir_[a-z0-9]+_(\d{4})[_-]?(\d{2})[_-]?(\d{2})$/i);
+  if (memoirMatch) {
+    return new Date(Number(memoirMatch[1]), Number(memoirMatch[2]) - 1, Number(memoirMatch[3]));
+  }
+
   if (file.updated_at) {
     const parsed = new Date(file.updated_at);
     if (!Number.isNaN(parsed.getTime())) return parsed;

@@ -7,6 +7,7 @@ import { getLocalDateString } from "../hooks/useActivityData";
 import { logger } from "../utils/logger";
 import type { VaultFileItem } from "./WikiVaultView";
 import { isFileInHorizon, type TimeHorizon } from "../utils/memoirFilter";
+import { formatPeriodicTitle, formatRawSessionTitle, toReadableWords } from "../utils/vaultFormatting";
 
 interface MemoirModalProps {
   isOpen: boolean;
@@ -84,7 +85,7 @@ export const MemoirModal: React.FC<MemoirModalProps> = ({
 ## Daily & Weekly Summaries
 
 ${periodicFiles.length > 0 ? periodicFiles.slice(0, 10).map((f) => {
-  const name = f.name.replace(/\.md$/, "").replace(/_/g, " ");
+  const name = formatPeriodicTitle(f.name);
   return `- [[${f.name.replace(/\.md$/, "")}|${name}]]${f.updated_at ? ` · ${f.updated_at}` : ""}`;
 }).join("\n") : "*No daily or weekly summaries in this period.*"}
 
@@ -93,7 +94,7 @@ ${periodicFiles.length > 0 ? periodicFiles.slice(0, 10).map((f) => {
 ## Projects
 
 ${projectFiles.length > 0 ? projectFiles.map((p) => {
-  const title = p.name.replace(/\.md$/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const title = toReadableWords(p.name.replace(/\.md$/, ""));
   return `- [[${p.name.replace(/\.md$/, "")}|${title}]]`;
 }).join("\n") : "*Your active projects will appear here as you work.*"}
 
@@ -102,7 +103,7 @@ ${projectFiles.length > 0 ? projectFiles.map((p) => {
 ## Recent Sessions
 
 ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
-  const title = s.name.replace(/\.md$/, "").replace(/^\d{8}_\d{4}_/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const title = formatRawSessionTitle(s.name) || toReadableWords(s.name.replace(/\.md$/, ""));
   return `- [[${s.name.replace(/\.md$/, "")}|${title}]]`;
 }).join("\n") : "*No saved session notes in this period.*"}
 `;
@@ -125,7 +126,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
     if (!onSaveToVault) return;
     setIsSaving(true);
     try {
-      const timeSlug = getLocalDateString().replace(/-/g, "");
+      const timeSlug = getLocalDateString().replace(/-/g, "_");
       const path = `periodic/memoir_${horizon}_${timeSlug}.md`;
       await onSaveToVault(path, compiledMarkdown);
       sound.playCelebration();

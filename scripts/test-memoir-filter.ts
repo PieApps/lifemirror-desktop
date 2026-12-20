@@ -12,6 +12,14 @@ const augSession = { name: "20260815_1200_summer.md", updated_at: "" };
 
 assert.equal(extractVaultFileDate(decDaily)?.getMonth(), 11);
 assert.equal(extractVaultFileDate(novSession)?.getMonth(), 10);
+assert.equal(
+  extractVaultFileDate({ name: "memoir_30days_2026_11_24.md", updated_at: "" })?.getDate(),
+  24
+);
+assert.equal(
+  extractVaultFileDate({ name: "memoir_30days_20261124.md", updated_at: "" })?.getMonth(),
+  10
+);
 
 // Month (Dec 2026)
 assert.equal(isFileInHorizon(decDaily, "month", now), true);

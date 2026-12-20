@@ -8,6 +8,25 @@ use crate::vault_manager::VaultManager;
 
 pub const DEFAULT_VAULT_SETTING_KEY: &str = "vault_directory";
 
+/// Collapses non-alphanumeric runs into single hyphens for clean session filenames.
+fn slugify_session_segment(input: &str, max_chars: usize) -> String {
+    let raw = input
+        .to_lowercase()
+        .replace(|c: char| !c.is_alphanumeric(), "-");
+    let collapsed = raw
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let truncated: String = collapsed.chars().take(max_chars).collect();
+    let trimmed = truncated.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "session".to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Converts an RFC3339 timestamp to local `YYYYMMDD` so vault filenames match local calendar days.
 pub fn local_date_compact(ts: &str) -> String {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
@@ -253,12 +272,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
     for item in rows.flatten() {
         let (id, title, summary, timestamp) = item;
         let date_part = local_date_compact(&timestamp);
-        let clean_slug = title.to_lowercase()
-            .replace(|c: char| !c.is_alphanumeric(), "-")
-            .trim_matches('-')
-            .chars()
-            .take(30)
-            .collect::<String>();
+        let clean_slug = slugify_session_segment(&title, 30);
         let filename = format!("{date_part}_session_{id}_{clean_slug}.md");
         let file_path = sessions_dir.join(&filename);
 
@@ -330,7 +344,7 @@ pub fn sync_recent_sessions_to_vault(db: &DbState, vault_path: &Path) -> Result<
                 for item in raw_rows.flatten() {
                     let (id, app, title, dur, start, url) = item;
                     let date_part = local_date_compact(&start);
-                    let clean_slug = app.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "-");
+                    let clean_slug = slugify_session_segment(&app, 40);
                     let filename = format!("{date_part}_act_{id}_{clean_slug}.md");
                     let file_path = sessions_dir.join(&filename);
 

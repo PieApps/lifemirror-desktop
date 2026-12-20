@@ -2,6 +2,7 @@ import React from "react";
 import { ExternalLink, ChevronRight, Clock, Rocket, Calendar, Sparkles } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { logger } from "./logger";
+import { formatRawSessionTitle } from "./vaultFormatting";
 
 interface MarkdownRendererProps {
   content: string;
@@ -75,7 +76,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         if (match[1] !== undefined) {
           // [[wikilink]]
           const target = match[1].replace(/\\\|/g, "|").trim();
-          const alias = (match[2] ? match[2].replace(/\\\|/g, "|").trim() : null) || target;
+          const rawLabel = (match[2] ? match[2].replace(/\\\|/g, "|").trim() : null) || target;
+          const alias = formatRawSessionTitle(rawLabel) ?? rawLabel;
           elements.push(
             <button
               key={`wiki-${match.index}`}

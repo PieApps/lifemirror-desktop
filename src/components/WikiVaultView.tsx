@@ -4,9 +4,11 @@ import { logger } from "../utils/logger";
 import {
   Folder, FileText, Search, Plus, ExternalLink,
   Edit2, Check, RefreshCw, Copy, CheckCheck, BookOpen,
-  ChevronRight, Trash2, Calendar, FolderOpen
+  ChevronRight, Trash2, Calendar, FolderOpen,
+  ArrowLeft, ArrowRight
 } from "lucide-react";
 import { MarkdownRenderer } from "../utils/markdownRenderer";
+import { formatPeriodicTitle, formatRawSessionTitle, toReadableWords } from "../utils/vaultFormatting";
 import { ConfirmModal } from "./ConfirmModal";
 import { MemoirModal } from "./MemoirModal";
 import { getLocalDateString } from "../hooks/useActivityData";
@@ -35,108 +37,58 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
 
   if (file.category === "periodic") {
     if (stem.startsWith("daily_")) {
-      const datePart = stem.replace("daily_", "");
-      try {
-        const [y, m, d] = datePart.split("-").map(Number);
-        const dateObj = new Date(y, m - 1, d);
-        if (!isNaN(dateObj.getTime())) {
-          const weekday = dateObj.toLocaleDateString("en-US", { weekday: "short" });
-          const month = dateObj.toLocaleDateString("en-US", { month: "short" });
       return {
-        title: `${weekday}, ${month} ${d} Review`,
+        title: formatPeriodicTitle(stem),
         badge: "Daily",
         badgeColor: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
       };
     }
-  } catch {
-    // fallback
-  }
-  return {
-    title: `Daily Review (${datePart})`,
-    badge: "Daily",
-    badgeColor: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
-  };
-    }
 
     if (stem.startsWith("weekly_")) {
-      const weekPart = stem.replace("weekly_", "");
-      const match = weekPart.match(/(\d{4})-W(\d{2})/);
-      if (match) {
-        return {
-          title: `Week ${parseInt(match[2], 10)} Review`,
-          badge: "Weekly",
-          badgeColor: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
-        };
-      }
       return {
-        title: `Weekly Review (${weekPart})`,
+        title: formatPeriodicTitle(stem),
         badge: "Weekly",
         badgeColor: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
       };
     }
 
     if (stem.startsWith("monthly_")) {
-      const monthPart = stem.replace("monthly_", "");
-      try {
-        const [y, m] = monthPart.split("-").map(Number);
-        const dateObj = new Date(y, m - 1, 1);
-        if (!isNaN(dateObj.getTime())) {
-          const monthName = dateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-          return {
-            title: `${monthName} Review`,
-            badge: "Monthly",
-            badgeColor: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
-          };
-        }
-      } catch {
-        // fallback
-      }
       return {
-        title: `Monthly Review (${monthPart})`,
+        title: formatPeriodicTitle(stem),
         badge: "Monthly",
         badgeColor: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
+      };
+    }
+
+    if (stem.startsWith("memoir_")) {
+      return {
+        title: formatPeriodicTitle(stem),
+        badge: "Memoir",
+        badgeColor: "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-400 border-fuchsia-500/30",
       };
     }
   }
 
   if (file.category === "sessions") {
-    const parts = stem.split("_");
-    let timeLabel = "";
-    const nameParts = [...parts];
-
-    if (parts[0] && /^\d{8}$/.test(parts[0])) {
-      nameParts.shift();
-    }
-    if (nameParts[0] && /^\d{4,6}$/.test(nameParts[0])) {
-      const rawTime = nameParts.shift()!;
-      timeLabel = `${rawTime.slice(0, 2)}:${rawTime.slice(2, 4)}`;
-    }
-
-    const cleanTitle = nameParts
-      .join(" ")
-      .replace(/-/g, " ")
-      .replace(/\b\w/g, (c) => c.toUpperCase()) || "Session Note";
-
+    const formatted = formatRawSessionTitle(stem);
     return {
-      title: timeLabel ? `${timeLabel} – ${cleanTitle}` : cleanTitle,
+      title: formatted || toReadableWords(stem) || "Session Note",
       badge: "Session",
       badgeColor: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
     };
   }
 
   if (file.category === "projects") {
-    const cleanTitle = stem.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return {
-      title: cleanTitle,
+      title: toReadableWords(stem),
       badge: "Project",
       badgeColor: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
     };
   }
 
   if (file.category === "topics") {
-    const cleanTitle = stem.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
     return {
-      title: cleanTitle,
+      title: toReadableWords(stem),
       badge: "Topic",
       badgeColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
     };
@@ -188,6 +140,10 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePat
   const [newNoteCategory, setNewNoteCategory] = useState<"projects" | "topics">("projects");
   const [isMemoirModalOpen, setIsMemoirModalOpen] = useState<boolean>(false);
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
+  const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1,
+  });
 
   // Deletion modal state
   const [noteToDelete, setNoteToDelete] = useState<VaultFileItem | null>(null);
@@ -241,6 +197,16 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePat
   // Active load guard to prevent race conditions during rapid file selection
   const activeLoadPathRef = useRef<string>("");
 
+  const pushHistory = useCallback((relativePath: string) => {
+    setNavHistory((prev) => {
+      if (prev.index >= 0 && prev.stack[prev.index] === relativePath) {
+        return prev;
+      }
+      const nextStack = [...prev.stack.slice(0, prev.index + 1), relativePath].slice(-100);
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  }, []);
+
   // Load vault file index
   const loadVaultStructure = useCallback(async (preferredFileRelPath?: string) => {
     setIsLoading(true);
@@ -270,6 +236,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePat
       }
 
       if (targetFile) {
+        pushHistory(targetFile.relative_path);
         setSelectedFile(targetFile);
         await loadFileContent(targetFile.relative_path);
       }
@@ -278,7 +245,7 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePat
     } finally {
       setIsLoading(false);
     }
-  }, [initialRelativePath]);
+  }, [initialRelativePath, pushHistory]);
 
   const loadFileContent = async (relativePath: string) => {
     activeLoadPathRef.current = relativePath;
@@ -306,10 +273,72 @@ export const WikiVaultView: React.FC<WikiVaultViewProps> = ({ initialRelativePat
     loadVaultStructure();
   }, [loadVaultStructure]);
 
+  const fileByPath = useMemo(() => {
+    const map = new Map<string, VaultFileItem>();
+    for (const f of files) {
+      map.set(f.relative_path, f);
+    }
+    return map;
+  }, [files]);
+
+  const prevHistoryIndex = useMemo(() => {
+    for (let i = navHistory.index - 1; i >= 0; i--) {
+      if (fileByPath.has(navHistory.stack[i])) return i;
+    }
+    return -1;
+  }, [navHistory, fileByPath]);
+
+  const nextHistoryIndex = useMemo(() => {
+    for (let i = navHistory.index + 1; i < navHistory.stack.length; i++) {
+      if (fileByPath.has(navHistory.stack[i])) return i;
+    }
+    return -1;
+  }, [navHistory, fileByPath]);
+
+  const prevHistoryFile = prevHistoryIndex !== -1 ? fileByPath.get(navHistory.stack[prevHistoryIndex]) ?? null : null;
+  const nextHistoryFile = nextHistoryIndex !== -1 ? fileByPath.get(navHistory.stack[nextHistoryIndex]) ?? null : null;
+
   const handleSelectFile = (file: VaultFileItem) => {
+    pushHistory(file.relative_path);
     setSelectedFile(file);
     loadFileContent(file.relative_path);
   };
+
+  const handleGoBack = useCallback(() => {
+    if (prevHistoryIndex === -1 || !prevHistoryFile) return;
+    setNavHistory((prev) => ({ ...prev, index: prevHistoryIndex }));
+    setSelectedFile(prevHistoryFile);
+    loadFileContent(prevHistoryFile.relative_path);
+  }, [prevHistoryIndex, prevHistoryFile]);
+
+  const handleGoForward = useCallback(() => {
+    if (nextHistoryIndex === -1 || !nextHistoryFile) return;
+    setNavHistory((prev) => ({ ...prev, index: nextHistoryIndex }));
+    setSelectedFile(nextHistoryFile);
+    loadFileContent(nextHistoryFile.relative_path);
+  }, [nextHistoryIndex, nextHistoryFile]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft" && prevHistoryIndex !== -1) {
+        e.preventDefault();
+        handleGoBack();
+      } else if (e.key === "ArrowRight" && nextHistoryIndex !== -1) {
+        e.preventDefault();
+        handleGoForward();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleGoBack, handleGoForward, prevHistoryIndex, nextHistoryIndex]);
 
   const handleSaveFile = async () => {
     if (!selectedFile) return;
@@ -627,17 +656,51 @@ created: "${getLocalDateString()}"
             <>
               {/* Document Header & Actions */}
               <div className="px-4 py-3 sm:px-5 border-b border-[var(--border-color)] flex items-center justify-between gap-3 bg-[var(--card-bg)]">
-                <div className="min-w-0">
-                  {(() => {
-                    const currentDisplay = getNoteDisplayInfo(selectedFile);
-                    return (
-                      <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                        <span className="capitalize">{selectedFile.category}</span>
-                        <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
-                        <span className="text-[var(--text-color)] font-semibold truncate">{currentDisplay.title}</span>
-                      </div>
-                    );
-                  })()}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleGoBack}
+                      disabled={!prevHistoryFile}
+                      className={`flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[var(--border-color)] text-xs font-medium transition-colors ${
+                        prevHistoryFile
+                          ? "text-[var(--text-color)] hover:bg-[var(--border-color)] cursor-pointer"
+                          : "text-[var(--text-muted)] opacity-40 cursor-not-allowed"
+                      }`}
+                      title={prevHistoryFile ? `Back to ${getNoteDisplayInfo(prevHistoryFile).title} (Alt+Left)` : "No previous note"}
+                      aria-label={prevHistoryFile ? `Back to ${getNoteDisplayInfo(prevHistoryFile).title}` : "Go back"}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Back</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGoForward}
+                      disabled={!nextHistoryFile}
+                      className={`p-1.5 rounded-lg border border-[var(--border-color)] transition-colors ${
+                        nextHistoryFile
+                          ? "text-[var(--text-color)] hover:bg-[var(--border-color)] cursor-pointer"
+                          : "text-[var(--text-muted)] opacity-40 cursor-not-allowed"
+                      }`}
+                      title={nextHistoryFile ? `Forward to ${getNoteDisplayInfo(nextHistoryFile).title} (Alt+Right)` : "No next note"}
+                      aria-label={nextHistoryFile ? `Forward to ${getNoteDisplayInfo(nextHistoryFile).title}` : "Go forward"}
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="min-w-0">
+                    {(() => {
+                      const currentDisplay = getNoteDisplayInfo(selectedFile);
+                      return (
+                        <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                          <span className="capitalize shrink-0">{selectedFile.category}</span>
+                          <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
+                          <span className="text-[var(--text-color)] font-semibold truncate">{currentDisplay.title}</span>
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
