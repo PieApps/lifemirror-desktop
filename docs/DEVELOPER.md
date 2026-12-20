@@ -620,8 +620,8 @@ To prevent directory traversal attacks or malicious relative paths from writing 
 * **Executive KPI Dashboard Strips:**
   * Outputs standardized markdown metadata (`<!-- executive-kpi -->`) parsed by the frontend to render high-contrast summary tiles: Active Time, Top Project, Review Horizon, and Coverage.
   * Outputs breadcrumb navigation markup (`> [[index|🏠 Knowledge Vault]] > ...`) for 1-click drill-up.
-* **Memoir Horizon Filtering (`MemoirModal.tsx`, `src/utils/memoirFilter.ts`):**
-  * Extracts local calendar dates from periodic and session filenames (`extractVaultFileDate`) and filters notes across `30days`, `month`, `quarter`, and `all` horizons (`isFileInHorizon`), verified by [scripts/test-memoir-filter.ts](file:///var/www/pieapps/lifemirror-desktop/scripts/test-memoir-filter.ts).
+* **Summary Report Period Filtering (`MemoirModal.tsx`, `src/utils/memoirFilter.ts`):**
+  * Extracts local calendar dates from periodic and session filenames (`extractVaultFileDate`) and filters notes across `30days`, `month`, `quarter`, and `all` periods (`isFileInHorizon`), verified by [scripts/test-memoir-filter.ts](file:///var/www/pieapps/lifemirror-desktop/scripts/test-memoir-filter.ts).
 
 ### 4. Safe Note Deletion & Reference Scrubbing
 * **`delete_vault_file(relative_path)`**:

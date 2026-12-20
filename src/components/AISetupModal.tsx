@@ -156,14 +156,14 @@ export const AISetupModal: React.FC<AISetupModalProps> = ({
                 <span className="text-[10px] text-[var(--text-muted)]">You're in control</span>
               </div>
               <h3 id="ai-setup-modal-title" className="text-lg sm:text-xl font-bold text-[var(--text-color)] leading-snug">
-                {activeTab === "overview" && "Choose How You Want AI Reflections to Work"}
+                {activeTab === "overview" && "Choose How AI Works"}
                 {activeTab === "local" && "Set Up On-Device AI"}
-                {activeTab === "cloud" && "Set Up Online Service (Your API Key)"}
+                {activeTab === "cloud" && "Set Up Cloud AI (Your Key)"}
               </h3>
               <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-                {activeTab === "overview" && "LifeMirror works as a full privacy-first activity tracker on its own. Choose whether you'd like AI reflections locally, online, or not at all."}
+                {activeTab === "overview" && "LifeMirror tracks your day privately without AI. Choose whether to enable AI summaries locally, in the cloud, or leave AI off."}
                 {activeTab === "local" && "All AI runs directly on this machine. No prompts or activity logs ever leave your computer."}
-                {activeTab === "cloud" && "Connect a fast online AI service using your personal API key. Fast and lightweight."}
+                {activeTab === "cloud" && "Connect a fast online AI service using your personal API key."}
               </p>
             </div>
 
@@ -181,7 +181,7 @@ export const AISetupModal: React.FC<AISetupModalProps> = ({
                       <div className="flex items-center gap-2">
                         <Cpu className="w-4 h-4 text-emerald-400" />
                         <span className="text-sm font-bold text-[var(--text-color)]">
-                          Private: Runs on your computer
+                          On-Device (Ollama)
                         </span>
                         <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                           100% Offline
@@ -221,7 +221,7 @@ export const AISetupModal: React.FC<AISetupModalProps> = ({
                       <div className="flex items-center gap-2">
                         <Cloud className="w-4 h-4 text-violet-400" />
                         <span className="text-sm font-bold text-[var(--text-color)]">
-                          Faster: Uses an online service
+                          Cloud AI (Your Key)
                         </span>
                         <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-400 border border-violet-500/30">
                           0 MB Download
@@ -421,7 +421,7 @@ export const AISetupModal: React.FC<AISetupModalProps> = ({
                       }`}
                     >
                       <span className="block text-xs font-semibold">OpenRouter</span>
-                      <span className="text-[9px] text-sky-400">Aggregator</span>
+                      <span className="text-[9px] text-sky-400">Multiple Models</span>
                     </button>
                   </div>
                 </div>
@@ -484,7 +484,7 @@ export const AISetupModal: React.FC<AISetupModalProps> = ({
                 {/* Model Configuration */}
                 <div>
                   <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-                    Model Identifier
+                    Model
                   </label>
                   <input
                     type="text"

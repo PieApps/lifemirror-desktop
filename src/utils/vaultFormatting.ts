@@ -126,12 +126,12 @@ export function formatPeriodicTitle(nameOrStem: string): string {
     const match = stem.match(/^memoir_([a-z0-9]+)_(\d{4})[_-]?(\d{2})[_-]?(\d{2})$/i);
     if (match) {
       const horizonLabels: Record<string, string> = {
-        "30days": "30-Day Memoir",
-        month: "Monthly Memoir",
-        quarter: "Quarterly Memoir",
-        all: "Archive Memoir",
+        "30days": "30-Day Report",
+        month: "Monthly Report",
+        quarter: "Quarterly Report",
+        all: "Summary Report",
       };
-      const label = horizonLabels[match[1].toLowerCase()] || "Memoir";
+      const label = horizonLabels[match[1].toLowerCase()] || "Summary Report";
       const dateLabel = formatCompactVaultDate(`${match[2]}${match[3]}${match[4]}`);
       return dateLabel ? `${label} (${dateLabel})` : label;
     }

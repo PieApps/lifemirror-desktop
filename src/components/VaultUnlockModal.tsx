@@ -176,14 +176,14 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
             </h1>
             <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
               {isNeedsSetup
-                ? "All activity logs, notes, and reflections are encrypted locally with SQLCipher + Argon2id before touching disk."
+                ? "All activity, notes, and summaries are encrypted locally on your device before being saved."
                 : isMissingMeta
-                ? "Your encrypted database exists, but its .vault_meta.json key metadata file is missing. Restore your backed-up metadata file or archive and start fresh below."
+                ? "Your encrypted database exists, but its .vault_meta.json recovery file is missing. Restore that file or archive and start fresh below."
                 : isPendingRecovery
                 ? "A previous passphrase change was interrupted before finishing. Enter your new (or previous) passphrase to safely complete recovery."
                 : isFatal
                 ? status.error || "The local encrypted vault encountered a startup error."
-                : "Enter your vault passphrase to decrypt your local timeline and resume tracking."}
+                : "Enter your passphrase to unlock your timeline and resume tracking."}
             </p>
           </div>
         </div>
@@ -277,7 +277,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 className="mt-0.5 rounded accent-violet-600"
               />
               <span>
-                <strong>No Passphrase Recovery:</strong> LifeMirror has no account or recovery servers. If I lose this passphrase and my OS credential store is unavailable, my encrypted database cannot be recovered.
+                <strong>No Passphrase Recovery:</strong> LifeMirror has no account or recovery servers. If I lose this passphrase and my system keychain is unavailable, my encrypted database cannot be recovered.
               </span>
             </label>
 
@@ -295,12 +295,12 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Deriving key & creating vault...</span>
+                  <span>Creating encrypted vault...</span>
                 </>
               ) : (
                 <>
                   <KeyRound className="w-4 h-4" />
-                  <span>Initialize Encrypted Vault</span>
+                  <span>Create Encrypted Vault</span>
                 </>
               )}
             </button>

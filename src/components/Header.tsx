@@ -57,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2 shrink-0">
         {/* Unified tracking status pill */}
         {isIncognito ? (
-          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-amber-950/40 border border-amber-800/40 text-amber-400 text-[10px] sm:text-xs font-semibold">
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-amber-950/40 border border-amber-800/40 text-amber-400 text-[10px] sm:text-xs font-semibold" title="Incognito mode — tracking is paused">
             <ShieldAlert className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Incognito</span>
           </div>

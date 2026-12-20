@@ -100,7 +100,7 @@ export const SetPassphraseModal: React.FC<SetPassphraseModalProps> = ({
       if (msg === "VAULT_BUSY" || msg.includes("VAULT_BUSY")) {
         setBusyLockGuidance(true);
         setErrorMsg(
-          "Vault rekey paused safely because another process (such as Chrome/Chromium running the LifeMirror browser extension) holds an active database lock. Your existing data and key were left completely untouched."
+          "Passphrase update paused safely because another process (such as your browser running the LifeMirror extension) has the database open. Your existing data and passphrase were not changed."
         );
       } else {
         setErrorMsg(msg);
@@ -137,10 +137,10 @@ export const SetPassphraseModal: React.FC<SetPassphraseModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-[var(--text-color)]">
-                {isLegacy ? "Set Vault Passphrase" : "Overwrite Vault Passphrase"}
+                {isLegacy ? "Set Vault Passphrase" : "Change Vault Passphrase"}
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Re-encrypts your local SQLCipher database using Argon2id
+                Re-encrypts your local database with a new passphrase
               </p>
             </div>
           </div>
@@ -161,11 +161,11 @@ export const SetPassphraseModal: React.FC<SetPassphraseModalProps> = ({
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
               <div className="space-y-1">
                 <p className="font-semibold text-emerald-200">
-                  Vault rekeyed successfully!
+                  Passphrase updated!
                 </p>
                 <p className="text-[11px] text-emerald-300/90">
-                  Your database is unlocked with your new passphrase. Back up your{" "}
-                  <code className="font-mono">.vault_meta.json</code> metadata (non-secret salt & KDF settings) in case you ever need disaster recovery.
+                  Your database is unlocked with your new passphrase. Save a backup of{" "}
+                  <code className="font-mono">.vault_meta.json</code> (recovery metadata, no password inside) in case you ever need disaster recovery.
                 </p>
               </div>
             </div>
@@ -257,7 +257,7 @@ export const SetPassphraseModal: React.FC<SetPassphraseModalProps> = ({
               <div className="rounded-xl bg-amber-500/15 border border-amber-500/35 p-3 text-xs text-amber-200 space-y-1.5">
                 <div className="flex items-center gap-1.5 font-semibold">
                   <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Close Browser Windows to Rekey</span>
+                  <span>Close Browser Windows to Continue</span>
                 </div>
                 <p className="text-[11px] leading-relaxed text-amber-200/90">
                   Close Chrome, Chromium, Edge, or Brave windows using the LifeMirror browser extension, wait 1–2 seconds, then click Retry below.
@@ -289,12 +289,12 @@ export const SetPassphraseModal: React.FC<SetPassphraseModalProps> = ({
                 {submitting ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Rekeying encrypted vault...</span>
+                    <span>Updating passphrase...</span>
                   </>
                 ) : busyLockGuidance ? (
-                  <span>Retry Rekey</span>
+                  <span>Try Again</span>
                 ) : (
-                  <span>Apply Passphrase</span>
+                  <span>Save Passphrase</span>
                 )}
               </button>
             </div>

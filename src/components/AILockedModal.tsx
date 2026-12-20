@@ -102,14 +102,14 @@ export const AILockedModal: React.FC<AILockedModalProps> = ({
               <div>
                 <span className="font-bold text-violet-400 flex items-center gap-1.5">
                   <Cloud className="w-3.5 h-3.5" />
-                  Cloud API
+                  Cloud AI (Your Key)
                 </span>
                 <p className="text-[11px] text-[var(--text-muted)] leading-relaxed mt-1">
-                  Lightning fast with Google Gemini, Groq, or OpenAI using your own private API key.
+                  Fast summaries with Google Gemini, Groq, or OpenAI using your personal API key.
                 </p>
               </div>
               <span className="text-[10px] font-mono text-violet-400/80 font-semibold block mt-1">
-                ● High-Speed Synthesis
+                ● Zero Download
               </span>
             </div>
           </div>

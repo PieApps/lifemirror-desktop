@@ -3,7 +3,7 @@
 This guide details how to install, configure, and manage **Ollama** on different operating systems (macOS, Windows, and Linux) to power **LifeMirror**'s local mindfulness reflection engine.
 
 > [!NOTE]
-> **Prefer not to install local models?** LifeMirror is local-first by default, but also supports an opt-in **Online Service (Cloud AI)** mode via Bring Your Own Key (Groq, OpenAI, OpenRouter) with zero download footprint. You can also skip AI setup entirely and use LifeMirror purely as an offline tracker. See the [AI Integration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md) for details.
+> **Prefer not to install local models?** LifeMirror is local-first by default, but also supports an opt-in **Cloud AI (Your Key)** mode (Gemini, Groq, OpenAI, OpenRouter) with zero download footprint. You can also choose **AI Off (Tracking Only)** and use LifeMirror purely as an offline tracker. See the [AI Integration Guide](file:///var/www/pieapps/lifemirror-desktop/docs/AI_INTEGRATION.md) for details.
 
 ---
 
@@ -64,7 +64,7 @@ This guide details how to install, configure, and manage **Ollama** on different
 
 Once Ollama is installed and running, you need to download (pull) a model. By default, LifeMirror uses **`llama3.2`** (a fast, lightweight 3-billion parameter model ideal for local summaries) and **`nomic-embed-text`** for semantic search.
 
-> **💡 New in LifeMirror:** You no longer need to use the terminal to pull models! Simply open the LifeMirror Desktop application, and click the **Download Model Native** button on the dashboard to install the required models directly within the app.
+> **💡 New in LifeMirror:** You no longer need to use the terminal to pull models! When prompted for Smart Search embeddings, simply click **Download Model** in the app banner to install the required model directly.
 
 If you prefer to use the terminal, you can pull the model manually:
 
@@ -148,11 +148,11 @@ If running Ollama as a systemd service:
 
 1. Start **LifeMirror Desktop**.
 2. Open settings by clicking the **Settings Gear Icon** ⚙️ in the top-right corner.
-3. Configure the following inputs in the **Local AI** tab:
-   - **Ollama Host URL:** `http://localhost:11434` (must point to a local loopback address: localhost / 127.0.0.1 / ::1)
-   - **Ollama Model:** `llama3.2` (or the specific model you pulled, e.g., `llama3`, `mistral`)
-   - **AI Processing Mode:**
-     - **On-Demand (Recommended):** Keeps your cooling fans silent and battery preserved by suspending continuous background forward passes. AI runs only when you request reflections, chat, or project catch-up briefs.
-     - **Continuous Background:** For desktop workstations with dedicated GPUs that prefer autonomous background pre-computation.
+3. Configure the following inputs in the **AI** tab (**On-Device (Ollama)**):
+   - **Server URL** (under *Advanced: Ollama server URL*): `http://localhost:11434` (must point to a local loopback address: localhost / 127.0.0.1 / ::1)
+   - **Local Model:** `llama3.2` (or the specific model you pulled, e.g., `llama3`, `mistral`)
+   - **When AI Runs:**
+     - **On-Demand (Recommended):** Keeps your cooling fans silent and battery preserved by suspending background passes. AI runs only when you click **Summarize with AI**, ask a question in **Ask LifeMirror**, or click **Resume Last Task**.
+     - **Continuous:** Summarizes in the background (uses more battery; best for plugged-in desktop workstations).
 4. **Thermal & Fan Behavior:** In On-Demand mode, LifeMirror never hammers Ollama in the background. If you stop or shut down Ollama, LifeMirror fails fast within milliseconds without hanging or generating retry storms, keeping your timeline tracking fully functional.
-5. Close settings and click **Reflect with AI** on your dashboard.
+5. Click **Connect & Test**, then close Settings and click **Summarize with AI** in any Session Drawer.

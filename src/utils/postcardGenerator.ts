@@ -69,10 +69,10 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
   ctx.fillStyle = isWeekly ? "#c084fc" : "#fbbf24";
   ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
   const badgeLabel = isWeekly
-    ? "🌟 LIFEMIRROR WEEKLY OPUS • TAPESTRY"
+    ? "LIFEMIRROR WEEKLY SUMMARY"
     : isMonthly
-    ? "🌌 LIFEMIRROR MONTHLY OPUS"
-    : "🌅 LIFEMIRROR RETROSPECTIVE";
+    ? "LIFEMIRROR MONTHLY SUMMARY"
+    : "LIFEMIRROR DAILY SUMMARY";
   ctx.fillText(badgeLabel, badgeX + 16, badgeY + 18);
 
   // Formatted Date
@@ -101,7 +101,7 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
   ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
   ctx.font = "bold 11px monospace";
   ctx.textAlign = "right";
-  ctx.fillText("100% OFFLINE • ENCRYPTED SILICON", width - 50, 68);
+  ctx.fillText("100% LOCAL & ENCRYPTED", width - 50, 68);
   ctx.textAlign = "left";
 
   // 4. Glowing Serpentine River Line
@@ -233,7 +233,7 @@ export async function generateFlowPostcard(data: PostcardData): Promise<Blob> {
   // 8. Footer Brand Watermark
   ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
   ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
-  ctx.fillText("LifeMirror Desktop · The Cognitive River", 50, height - 32);
+  ctx.fillText("LifeMirror Desktop", 50, height - 32);
 
   ctx.textAlign = "right";
   ctx.font = "11px monospace";

@@ -68,17 +68,17 @@ export const MemoirModal: React.FC<MemoirModalProps> = ({
 
     const totalInHorizon = periodicFiles.length + projectFiles.length + sessionFiles.length + topicFiles.length;
 
-    return `# Memoir of Focus & Craft
+    return `# Summary Report
 
-> **Time Horizon**: ${horizonLabels[horizon]} · **Compiled**: ${dateFormatted}
+> **Period**: ${horizonLabels[horizon]} · **Created**: ${dateFormatted}
 
 ## Overview
 
-- **Notes in Horizon**: ${totalInHorizon}
+- **Total Notes**: ${totalInHorizon}
 - **Daily & Weekly Reviews**: ${periodicFiles.length}
 - **Projects**: ${projectFiles.length}
 - **Saved Sessions**: ${sessionFiles.length}
-- **Topics**: ${topicFiles.length}
+- **General Notes**: ${topicFiles.length}
 
 ---
 
@@ -148,7 +148,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
         className="relative w-full max-w-4xl bg-[var(--card-bg)] border border-[var(--border-color)] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200"
         role="dialog"
         aria-modal="true"
-        aria-label="Memoir"
+        aria-label="Summary Report"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header Sheen */}
@@ -162,10 +162,10 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[var(--text-color)] tracking-tight">
-                Memoir
+                Summary Report
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Combines your daily summaries and project notes into one document.
+                Combines your reviews, projects, and sessions into one document.
               </p>
             </div>
           </div>
@@ -230,7 +230,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
               onClick={onClose}
               className="p-2 text-[var(--text-muted)] hover:text-[var(--text-color)] hover:bg-black/5 dark:hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
               title="Close"
-              aria-label="Close Memoir"
+              aria-label="Close Summary Report"
             >
               <X className="w-4 h-4" />
             </button>
@@ -251,7 +251,7 @@ ${sessionFiles.length > 0 ? sessionFiles.slice(0, 10).map((s) => {
                 value={compiledMarkdown}
                 onChange={(e) => setCustomMarkdown(e.target.value)}
                 className="w-full h-[55vh] font-mono text-xs sm:text-sm p-5 rounded-2xl bg-[var(--bg-color)] border border-[var(--border-color)] text-[var(--text-color)] focus:outline-none focus:border-violet-500/50 resize-none leading-relaxed"
-                placeholder="Memoir Markdown Source..."
+                placeholder="Summary report Markdown..."
               />
             </div>
           )}

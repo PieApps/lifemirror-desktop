@@ -57,7 +57,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-violet-400" />
             <h3 className="text-lg font-semibold text-[var(--text-color)]">
-              {isMultiActivity ? "Session Remark" : "Add Remark"}
+              {isMultiActivity ? "Session Note" : "Add Note"}
             </h3>
           </div>
           <button
@@ -109,7 +109,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
 
           <div className="mb-5">
             <label className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2">
-              Notes
+              Your Note
             </label>
             <textarea
               value={notes}
@@ -137,7 +137,7 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
               className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-medium bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white transition-all cursor-pointer shadow-md shadow-violet-500/20"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? "Saving..." : "Save Remark"}</span>
+              <span>{saving ? "Saving..." : "Save Note"}</span>
             </button>
           </div>
         </form>

@@ -63,7 +63,7 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
     if (stem.startsWith("memoir_")) {
       return {
         title: formatPeriodicTitle(stem),
-        badge: "Memoir",
+        badge: "Report",
         badgeColor: "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-400 border-fuchsia-500/30",
       };
     }
@@ -89,15 +89,15 @@ export function getNoteDisplayInfo(file: VaultFileItem): NoteDisplayInfo {
   if (file.category === "topics") {
     return {
       title: toReadableWords(stem),
-      badge: "Topic",
+      badge: "General",
       badgeColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
     };
   }
 
   if (file.name === "index.md") {
     return {
-      title: "Notes Hub",
-      badge: "Hub",
+      title: "Notes Index",
+      badge: "Index",
       badgeColor: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-400 border-zinc-500/30",
     };
   }
@@ -601,10 +601,10 @@ created: "${getLocalDateString()}"
               type="button"
               onClick={() => setIsMemoirModalOpen(true)}
               className="inline-flex items-center gap-1.5 hover:text-[var(--text-color)] transition-colors cursor-pointer"
-              title="Compile a memoir from your notes"
+              title="Compile a summary report from your notes"
             >
               <BookOpen className="w-3.5 h-3.5 text-violet-500" />
-              <span>Memoir</span>
+              <span>Summary Report</span>
             </button>
             <div className="flex items-center gap-1">
               <button
@@ -803,7 +803,7 @@ created: "${getLocalDateString()}"
               <BookOpen className="w-8 h-8 text-violet-400/70" />
               <div className="space-y-1">
                 <h3 className="text-sm font-semibold text-[var(--text-color)]">No notes yet</h3>
-                <p className="text-xs text-[var(--text-muted)]">Start a project or topic note to begin writing.</p>
+                <p className="text-xs text-[var(--text-muted)]">Create a project or general note to begin writing.</p>
               </div>
               <button
                 type="button"
@@ -920,7 +920,7 @@ created: "${getLocalDateString()}"
       <ConfirmModal
         isOpen={isDeleteModalOpen}
         title="Move Note to Trash"
-        message={`Move "${noteToDelete?.name}" to the vault trash (.trash/)? Any references in index.md and log.md will be cleanly removed.`}
+        message={`Move "${noteToDelete?.name}" to the notes trash (.trash/)? Links to it in index.md and log.md will be removed.`}
         onConfirm={async () => {
           if (!noteToDelete) return;
           try {

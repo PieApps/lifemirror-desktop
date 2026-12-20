@@ -460,7 +460,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               )}
             </div>
             <p className="text-sm text-[var(--text-color)] leading-relaxed text-pretty max-w-[60ch]">
-              {cleanReflection || 'A dedicated day of craftsmanship and quiet persistence. Your digital mind moved through chapters of focus, leaving meaningful artifacts along the river of time.'}
+              {cleanReflection || 'No AI summary generated yet. Add a short closing note below or save today\u2019s highlights.'}
             </p>
 
             {personalReflections.length > 0 && (
@@ -508,7 +508,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               {activeIntention && activeIntention !== "false" && intentAlignmentPct !== null && (
                 <div className="p-3 rounded-xl bg-violet-500/10 border border-violet-500/20">
                   <span className="text-[10px] font-bold text-violet-700 dark:text-violet-400 uppercase tracking-wider block">
-                    Intention vs. Reality
+                    Goal Alignment
                   </span>
                   <span className="font-semibold text-[var(--text-color)] mt-1 block">
                     {intentAlignmentPct}% aligned with “{activeIntention}”
@@ -518,7 +518,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               {tomorrowShift && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
                   <span className="text-[10px] font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider block">
-                    Tomorrow's 1% Shift
+                    Suggestion for Tomorrow
                   </span>
                   <span className="text-[var(--text-color)] mt-1 block leading-snug">
                     {tomorrowShift}
@@ -624,7 +624,7 @@ export const EveningEpilogueModal: React.FC<EveningEpilogueModalProps> = ({
               <button
                 onClick={handleCopy}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--card-bg)] hover:bg-[var(--border-color)] text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer whitespace-nowrap"
-                title="Copy Reflection Postcard to Clipboard"
+                title="Copy summary as text"
               >
                 {copied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />}
                 <span>{copied ? 'Copied' : 'Copy'}</span>

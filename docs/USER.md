@@ -45,18 +45,18 @@ npm run tauri dev
 
 ### Window Behavior, Vault Passphrase & Zero-Log Privacy
 * **Single-Instance Focus (Windows / Desktop)**: Launching LifeMirror again while it is minimized or hidden in the system tray brings the existing window back to the foreground cleanly without starting duplicate background work.
-* **Vault Passphrase Protection (Argon2id + SQLCipher)**:
-  * **First Launch**: New vaults require creating a local vault passphrase (with an explicit **No Passphrase Recovery** acknowledgment—LifeMirror has no cloud servers or backdoors to reset forgotten passphrases).
-  * **Legacy Vault Upgrade / Overwrite**: Open **Settings → Privacy → Vault Lock & Passphrase** and click **Set / Overwrite Vault Passphrase** to re-encrypt your existing database with Argon2id without losing any data.
-  * **Verify Before Cleanup & Metadata Export**: Use **Verify my passphrase** in Settings to confirm you remember your passphrase before removing old legacy `.vault_key` or pre-rekey backup files, and click **Export `.vault_meta.json`** (inside the expandable **Recovery & Archives** section) to keep a backup copy of your non-secret salt and KDF parameters. Leftover archive/locked files (`.vault_key.archive.*`, `*.locked.bak`, `.archive.*`) are listed read-only in Settings and are never auto-deleted.
-  * **If Browser Extension Holds a Lock**: Close open Chrome/Chromium/Edge/Brave windows temporarily if prompted with `VAULT_BUSY` during a passphrase change, then retry.
-  * **Never-Reset Recovery Guarantee**: Wrong passphrases or missing `.vault_meta.json` never overwrite or erase your database. If you permanently lose access and need to start over, expand **"Start fresh (archive existing files)"** on the unlock screen and type `START FRESH` to safely archive existing files before creating a new vault.
-* **App Lock, Idle Timeout & "Require Passphrase on Launch"** (**Settings → Privacy → Vault Lock & Passphrase**):
-  * **Default Keyring Mode vs. Real Protection**: By default, LifeMirror caches your derived key in your OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service), so anyone with access to your unlocked OS session can open the app. Default mode only protects against keyring loss (via your passphrase + `.vault_meta.json`) and removes plaintext `.vault_key` files. **Real access protection across restarts exists only when "Require passphrase on launch" is enabled.**
-  * **"Lock Now"**: Immediately locks the active session in memory, suspends tracking and deep-work overlays, disables `⌘K` Spotlight, and switches the system tray menu to **Unlock LifeMirror** and **Quit**. In default keyring mode, this lock is **in-memory only**—restarting LifeMirror auto-unlocks from the OS keyring unless **Require passphrase on launch** is enabled.
-  * **"Require passphrase on launch"**: Clears the OS keyring cache and writes `vault_config.json` so your passphrase is required on every launch. To prevent accidental permanent lockout, enabling it requires a verified passphrase (either already verified via **Verify my passphrase** / fresh setup, or verified inline when toggling it on). Disabling it while unlocked re-caches the key in the OS keyring and restores auto-unlock.
-  * **Idle & Sleep/Session Auto-Lock**: Choose an idle timeout (**Off**, **5m**, **15m**, **30m**, **60m**) and optional **Lock on Windows lock or sleep** (`Win+L` / suspend on Windows, or **Lock when hidden to tray** on macOS/Linux). Auto-lock never interrupts an active passphrase rekey.
-  * **Companion Extension `LOCK` Behavior**: When **Require passphrase on launch** is enabled and LifeMirror Desktop is **closed or locked** (or if the headless native host cannot read the OS keyring), the companion extension displays a **`LOCK`** badge / **"Desktop Vault Locked"** banner and drops browser tab events while locked (events are not queued or replayed). Once you **open and unlock** LifeMirror Desktop, click **Retry** in the extension side panel to resume desktop sync via the same-user local IPC session bridge.
+* **Vault Passphrase Protection**:
+  * **First Launch**: New vaults require creating a local passphrase (with an explicit **No Passphrase Recovery** acknowledgment—LifeMirror has no cloud servers or backdoors to reset forgotten passphrases).
+  * **Device Key Upgrade / Change Passphrase**: Open **Settings → Privacy → Vault Lock & Passphrase** and click **Set Vault Passphrase** (or **Change Vault Passphrase**) to encrypt your existing database with your passphrase (AES-256) without losing any data.
+  * **Verify Before Cleanup & Recovery Metadata Backup**: Expand **Recovery, passphrase test & technical details** in Settings, use **Verify passphrase** to confirm you remember your passphrase before removing old key or backup files, and click **Export `.vault_meta.json`** to back up recovery metadata (contains no password). Leftover archive/locked files (`.vault_key.archive.*`, `*.locked.bak`, `.archive.*`) are listed read-only in Settings and are never auto-deleted.
+  * **If Browser Extension Holds a Lock**: Close open Chrome/Chromium/Edge/Brave windows temporarily if prompted during a passphrase update, then click **Try Again**.
+  * **Never-Reset Recovery Guarantee**: Wrong passphrases or missing `.vault_meta.json` never overwrite or erase your database. If you permanently lose access and need to start over, expand **"Forgot passphrase? Start fresh (archive existing files)"** on the unlock screen and type `START FRESH` to safely archive existing files before creating a new vault.
+* **App Lock, Idle Timeout & "Require passphrase on launch"** (**Settings → Privacy → Vault Lock & Passphrase**):
+  * **Default Keychain Mode vs. Real Protection**: By default, LifeMirror stores your active key in your system keychain (Windows Credential Manager / macOS Keychain / Linux Secret Service), so anyone with access to your unlocked computer session can open the app. Default mode protects against keychain loss (via your passphrase + `.vault_meta.json`) and removes plaintext `.vault_key` files. **Real access protection across restarts exists only when "Require passphrase on launch" is enabled.**
+  * **"Lock Now"**: Immediately locks the active session in memory, suspends tracking and overlays, disables `⌘K` search, and switches the system tray menu to **Unlock LifeMirror** and **Quit**. In default keychain mode, this lock is **in-memory only**—restarting LifeMirror unlocks automatically from your system keychain unless **Require passphrase on launch** is enabled.
+  * **"Require passphrase on launch"**: Clears the system keychain cache and writes `vault_config.json` so your passphrase is required every time LifeMirror opens. To prevent accidental permanent lockout, enabling it requires a verified passphrase (either already verified via **Verify passphrase** / fresh setup, or verified inline when toggling it on). Disabling it while unlocked re-caches the key in the system keychain and restores auto-unlock.
+  * **Idle & Sleep/Session Auto-Lock**: Choose an idle timeout (**Off**, **5m**, **15m**, **30m**, **60m**) and optional **Lock on screen lock or sleep** (`Win+L` / suspend on Windows, or **Lock when hidden to tray** on macOS/Linux). Auto-lock never interrupts an active passphrase update.
+  * **Companion Extension `LOCK` Behavior**: When **Require passphrase on launch** is enabled and LifeMirror Desktop is **closed or locked** (or if the headless native host cannot read the system keychain), the companion extension displays a **`LOCK`** badge / **"Desktop Vault Locked"** banner and drops browser tab events while locked (events are not queued or replayed). Once you **open and unlock** LifeMirror Desktop, click **Retry** in the extension side panel to resume desktop sync via the same-user local IPC session bridge.
 * **Zero-Log Runtime Diagnostics**: LifeMirror does not write application logs containing your window titles, URLs, search queries, SQL queries, passphrases, or encryption keys to disk or console output (diagnostics emit redacted category tags only).
 
 ---
@@ -98,36 +98,36 @@ When you enter your unlocked LifeMirror timeline, you are never blocked by a man
 ### Guided 3-Option Setup
 The setup dialog offers three clear choices tailored to your preferences and hardware:
 
-1. **Private: Runs on your computer (Local AI — Default & Recommended)**
+1. **On-Device (Ollama — Default & Recommended)**
    * **100% Offline:** All prompts and embeddings are processed locally. No analytical data or telemetry ever leaves your computer.
    * **Hardware Requirements:** Requires ~2.0 GB–4.0 GB of disk space per model. Best suited for computers with 16GB+ RAM.
-   * **In-App Installation:** If you have [Ollama](https://ollama.com) installed, LifeMirror detects it automatically on `http://localhost:11434`. You can download models (such as `llama3.2`) directly from the UI with a single click—no command line needed!
-2. **Faster: Uses an online service (Cloud AI — Bring Your Own Key)**
+   * **In-App Installation:** If you have [Ollama](https://ollama.com) installed, LifeMirror detects it automatically on `http://localhost:11434`. You can select and connect models (such as `llama3.2`) directly from Settings.
+2. **Cloud AI (Your Key)**
    * **Instant & Lightweight:** 0 MB download size; runs immediately with high performance even on older or resource-constrained laptops.
-   * **Supported Presets:** Groq (fast free tier with `llama-3.3-70b-versatile`), OpenAI (`gpt-4o-mini`), OpenRouter, or custom OpenAI-compatible endpoints.
-   * **Gated by Privacy Review:** Before saving your key, you must review and confirm the **Privacy & Data Impact Review**.
-3. **Track without AI (Skip for now)**
+   * **Supported Presets:** Gemini, Groq (fast free tier with `llama-3.3-70b-versatile`), OpenAI (`gpt-4o-mini`), or OpenRouter (Multiple Models).
+   * **Gated by Data Sharing Review:** Before saving your key, you must review and confirm the **Data Sharing Review**.
+3. **AI Off (Tracking Only)**
    * Run LifeMirror purely as an offline activity tracker and focus timer. You can configure AI at any time later.
 
 ---
 
-### Privacy Boundaries & Data Impact Review (Cloud Mode)
+### Privacy Boundaries & Data Sharing Review (Cloud Mode)
 If you opt into Cloud AI, LifeMirror enforces strict boundaries before transmitting any prompts:
-* **What Leaves Your Device:** Open application names (e.g. `VS Code`, `Chrome`), window and session titles, duration, and notes attached to reflections.
+* **What Leaves Your Device:** Open application names (e.g. `VS Code`, `Chrome`), window and session titles, duration, and session notes (only when generating summaries).
 * **What NEVER Leaves Your Device:**
   * **Incognito Sessions:** Automatically stripped before assembling prompts.
-  * **Excluded Domains:** Any websites on your privacy blacklist are permanently blocked from prompt payloads.
+  * **Excluded Domains:** Any websites on your exclusion list are permanently blocked from shared data.
   * **Sensory & OS Data:** Keystrokes, passwords, clipboard contents, screen captures, and your local SQLite database are never captured or transmitted.
-* **Live Payload Preview:** The setup modal displays the exact JSON payload from your last 3 actual sessions so you can inspect what would leave your machine before confirming.
+* **Preview of Data Sent:** The **Data Sharing Review** modal displays a live sample from your recent activity so you can inspect what would leave your machine before confirming.
 * **Cost Protection:** Background idle reflection loops are suspended in Cloud mode to prevent unexpected API bills while you are AFK.
-* **1-Click Revocation:** Click **"Delete Key & Revoke Cloud Access"** in **Settings → AI** at any time to purge your API key from encrypted storage and revert immediately to offline mode.
+* **1-Click Revocation:** Click **Delete Key** in **Settings → AI** at any time to remove your API key from encrypted storage and revert immediately to offline mode.
 
 ---
 
 ### AI Processing Modes
 Under **Settings → AI**, you can configure:
-* **On-Demand Mode (Recommended, Default):** Background neural network passes (idle reflections, automated tagging, vector embeddings) remain suspended. Intelligence runs strictly when you click *Reflect with AI*, query *Chat*, or open a *Catch-up* brief. This keeps your machine cool, fans silent, and battery life maximized.
-* **Continuous Background Mode:** Pre-indexes memory nodes in the background every 60 seconds (best suited for plugged-in desktop workstations with dedicated GPUs; automatically dormant on Cloud mode).
+* **On-Demand Mode (Recommended, Default):** Background model passes remain suspended. AI runs strictly when you click **Summarize with AI**, ask a question in **Ask LifeMirror**, or click **Resume Last Task**. This keeps your machine cool, fans silent, and battery life maximized.
+* **Continuous Background Mode:** Summarizes in the background every 60 seconds (uses more battery; best suited for plugged-in desktop workstations; automatically dormant on Cloud mode).
 * **Fail-Safe Circuit Breaker:** When Ollama is stopped or unreachable, LifeMirror detects it in sub-second time (600ms probe) and enters complete dormancy—no hanging connections, retry storms, or CPU spikes.
 
 ### Using Reflections and Chat
@@ -141,75 +141,76 @@ In the **Ask LifeMirror** sidebar on the right:
 
 ## 4. Key Application Features (v1.5.0)
 
-### 🌊 Living S-Curve River Timeline & The Estuary of Time
-Scroll through a winding serpentine infographic mapping your computer usage. Monitored active OS window sessions sit alongside browser tab events in context-aware chapters.
-* **The Estuary of Time:** The currently active task breathes with dual-frequency out-pulsing rings (`animate-ping` & `animate-pulse`), a glowing emerald halo, and a live `FLOWING · {duration}` badge ticking up smoothly second-by-second.
+### 🌊 S-Curve Timeline & Live Session Indicator
+Scroll through a winding serpentine timeline mapping your computer usage. Active OS window sessions sit alongside browser tab events in context-aware sessions.
+* **Live Session Indicator:** The currently active session breathes with concentric ripples, a glowing emerald halo, and a live `LIVE · {duration}` badge ticking up smoothly second-by-second.
 * **Timeline App Icons & Dynamic Favicons:** Displays dynamic website favicons and custom brand-colored vector icons (VS Code, Discord, Slack, terminal, Spotify, Figma, etc.) for popular desktop applications.
-* **Context-Aware Chapters & Compact / Expanded Cards:** Activities are automatically grouped by project/workspace affinity and tool flow (< 300s), absorbing fleeting micro-detours (< 120s) into focus purity metrics (`96% purity • 1 detour`). Use the **`Compact`** / **`Expanded`** toggle at the top of the river (or the minimize/maximize icon on any individual card) to control card density; in Compact mode, longer reflections show a 2-line preview with an inline **`more`** / **`less`** toggle.
-* **Truthful Session Drawer Breakdown:** Clicking any chapter opens the Session Drawer (`TimelineSidebar`), attributing browser tabs and editor files strictly to their matching parent application and time window without double-counting concurrent background events.
-* **Day 1 Zero-State Grace & Interactive Studio Demo River:** On a fresh morning or zero-activity day, click `[ ✨ Experience Interactive River (Demo) ]` to immediately explore a 3-node simulated river (`Figma`, `Cursor`, `Google Chrome`) with full keyboard haptics and a floating `[ Exit Demo ]` banner.
+* **Context-Aware Sessions & Compact / Expanded Cards:** Activities are automatically grouped by project/workspace affinity and tool flow (< 300s), absorbing fleeting detours (< 120s). Use the **`Compact`** / **`Expanded`** toggle at the top of the timeline (or the expand/collapse icon on any individual card) to control card density; in Compact mode, longer notes show a 2-line preview with an inline **`more`** / **`less`** toggle.
+* **Truthful Session Drawer Breakdown:** Clicking any session opens the Session Drawer (`TimelineSidebar`), attributing browser tabs and editor files strictly to their matching parent application and time window without double-counting concurrent background events.
+* **Day 1 Empty State & Sample Day Preview:** On a fresh morning or zero-activity day, click **Preview Sample Day** to explore a 3-node simulated timeline (`Figma`, `Cursor`, `Google Chrome`) with full keyboard navigation and a floating **Exit Demo** banner.
 
 ---
 
-### 🎹 Keyboard Instrument Navigation & Tactile Audio Haptics
-LifeMirror is designed to be played like a fine musical instrument without reaching for your mouse:
-* **`J` / `K`**: Glide down and up the river nodes with acoustic woodblock ticks.
-* **`Space`**: Open and inspect the highlighted node's Journey Trail drawer.
-* **`Escape`**: Dismiss drawers, overlays, and modals instantly (or cancel an inline note edit inside the drawer first).
-* **`⌘M` / `Ctrl+M`**: Toggle the tactile Web Audio synthesizer on or off (also configurable with a live **Preview** button in **Settings → General → Sound Effects**).
-* **`⌘D` / `Ctrl+D`**: Toggle the distraction-free **Focus Mode** instrument.
-* **`⌘K` / `Ctrl+K`**: Summon the Universal Celestial Spotlight Command Palette.
+### 🎹 Keyboard Navigation & Sound Effects
+LifeMirror is designed to be navigated quickly without reaching for your mouse:
+* **`J` / `K`**: Navigate down and up timeline sessions.
+* **`Space`**: Open and inspect the highlighted session's **Details** drawer.
+* **`R`**: Open the **Add Note** dialog for the highlighted session.
+* **`Escape`**: Dismiss drawers, overlays, and modals instantly (or cancel an inline edit inside the drawer first).
+* **`⌘M` / `Ctrl+M`**: Toggle sound effects on or off (also configurable with a live **Preview** button in **Settings → General → Sound Effects**).
+* **`⌘D` / `Ctrl+D`**: Toggle distraction-free **Focus Mode**.
+* **`⌘K` / `Ctrl+K`**: Open the global search and command palette.
 
 ---
 
-### ⚡ Universal ⌘K Celestial Spotlight Command Palette
+### ⚡ Universal ⌘K Search & Commands
 Press **`⌘K`** (or click the search bar in the header) from anywhere in the application—even inside Focus Mode—to open the global command palette:
-* **Instant Actions**: Execute core workflows immediately (`Wrap Up Day`, `Set Today's Goal`, `Enter / Exit Focus Mode`, `Mute / Enable Sound Effects`, `Switch Theme to Light / Dark / System`, `Export Markdown`, `Turn On / Off Incognito`, `Focus Soundtrack`, `Jump to Today`, `Open Notes / Switch to Timeline`, `Settings`).
-* **Omni-Search**: Search across past chapters, memories, and app categories with instant arrow-key navigation (`↑` / `↓`) and `Enter` execution.
-* **Category Filter Pills**: Quickly filter between `All Results`, `Actions`, `Memories`, and `Chapters`.
+* **Instant Actions**: Execute core workflows immediately (`Wrap Up Day`, `Set Today's Goal`, `Enter / Exit Focus Mode`, `Mute / Enable Sound Effects`, `Switch Theme to Light / Dark / System`, `Export Markdown`, `Turn On / Off Incognito`, `Focus Music`, `Jump to Today`, `Open Notes / Switch to Timeline`, `Settings`).
+* **Omni-Search**: Search across past notes and sessions with instant arrow-key navigation (`↑` / `↓`) and `Enter` execution.
+* **Category Filter Pills**: Quickly filter between `All Results`, `Actions`, `Notes`, and `Sessions`.
 
 ---
 
-### 🌅 Daily Goal & Morning Prelude
-Begin your day with conscious intention rather than reactive distraction—without unsolicited startup popups:
-* **Inline Daily Goal Anchor**: Type directly into **"What matters today?"** at the top of today's river and press `Enter` (`Set ↵`). When active, your goal anchors to the top of the river with a `Guarded` shield badge (when distraction rules are active), a 1-click edit pencil (`✏️`) to open the Daily Goal modal, and a `Done` button.
-* **1-Click Presets (`Set Today's Goal`)**: Open via `⌘K` → **Set Today's Goal** or the pencil button to select from preset tags (`⚡ Deep Architecture Refactor`, `🎨 Design & Polish UI`, `🐛 Bug Triage & Hardening`, `📝 Writing & Strategy`) or write your own custom focus goal.
+### 🌅 Daily Goal
+Begin your day with a clear focus rather than reactive distraction—without unsolicited startup popups:
+* **Inline Daily Goal Anchor**: Type directly into **"What matters today?"** at the top of today's timeline and press `Enter` (`Set ↵`). When active, your goal anchors to the top of the timeline with a `Guarded` shield badge (when distraction rules are active), a 1-click edit pencil (`✏️`), and a `Done` button.
+* **Quick Focus (`Set Today's Goal`)**: Open via `⌘K` → **Set Today's Goal** or click the pencil button to edit your focus goal.
 
 ---
 
-### 🌙 Daily, Weekly & Monthly Reviews + Flow Postcards
-Close your day and week with intentional celebration rather than cognitive fatigue:
-* **Review Ceremony (`Review` / `Weekly Review` / `Monthly Review`)**: Click **Review** in the timeline toolbar (or **Close the day →** at the bottom of today's river) to compile the period note and open the review modal. Review your top sculpted chapters, add inline **Personal Reflections** right inside the modal, read the AI's synthesis, and watch a 5-second cinematic playback reel of your flow.
-* **📸 "Proof of Craft" High-Resolution Flow Postcard Exporter**:
-  Click `[ 📸 Export Postcard ]` (or `[ 📸 Export Tapestry ]`) to instantly generate a 1200x675 2x Retina dark-mode visual artifact. Features ambient auroras, serpentine milestone paths, purity metrics, top craft chapters, and literary quotes. Automatically copies the PNG image to your system clipboard and downloads the file.
+### 🌙 Daily, Weekly & Monthly Reviews + Shareable Summary Images
+Close your day and week with a clear summary of your progress:
+* **Review (`Review` / `Weekly Review` / `Monthly Review`)**: Click **Review** in the timeline toolbar (or **Close the day →** at the bottom of today's timeline) to compile the period note and open the review modal. Review your top projects, add a closing sentence, read the AI summary, and replay your highlights.
+* **📸 Shareable Summary Image (`Share Image`)**:
+  Click **Share Image** to generate a 1200x675 2x Retina dark-mode PNG summary card with your total time, sessions, focus score, and top work. Automatically copies the image to your system clipboard and downloads the PNG file.
 * **Save to Notes**: Click **Save to Notes** to permanently save the compiled review into your local Markdown Notes folder.
 
 ---
 
-### 🛡️ 1-Click Privacy Scalpel & Physical Erasure
-* **Drawer-Header Domain Exclusion**: Inspect any chapter in the Session Drawer and click `[ 🛡️ ]` to instantly exclude the dominant domain and scrub historical logs without leaving the timeline.
-* **Granular Journey Scalpel**: Every row in the Journey Trail breakdown features an inline `[ 🛡️ ]` button to surgically exclude specific sub-domains or web applications.
-* **Domain Exclusion Settings**: Open **Settings → Privacy → Excluded Domains (Never Track)** to manage exclusions, preview purges, or toggle quick preset pills (`chase.com`, `paypal.com`, `bankofamerica.com`, `wellsfargo.com`, `mychart.org`).
-* **Physical Erasure**: Deleting activities executes SQLite's `PRAGMA secure_delete = ON` and WAL truncation, overwriting freed pages on disk. Personal notes remain safe in unattached storage (**View Notes**).
+### 🛡️ 1-Click Website Exclusion & Physical Erasure
+* **Drawer-Header Website Exclusion**: Inspect any session in the Session Drawer and click `[ 🛡️ ]` to exclude the dominant domain and delete its past history from LifeMirror without leaving the timeline.
+* **Per-Item Exclusion**: Every browser row in **Activity Breakdown** features an inline `[ 🛡️ ]` button to exclude specific domains or web apps.
+* **Excluded Domains Settings**: Open **Settings → Privacy → Excluded Domains (Never Track)** to manage exclusions, preview deleted history counts, or pick quick presets (`chase.com`, `paypal.com`, `bankofamerica.com`, `wellsfargo.com`, `mychart.org`).
+* **Physical Erasure**: Deleting activities executes SQLite's `PRAGMA secure_delete = ON` and WAL truncation, overwriting freed pages on disk. Personal notes remain safe in **Saved Session Notes** (**View Notes**).
 * **URL Sanitization & Search Query Masking**: Strips query parameters (`?token=...`, `#...`) and automatically masks search queries across major search engines (Google, Bing, DuckDuckGo, Brave, etc.) to the engine name.
 
 ---
 
 ### 🧘 Focus Mode (`⌘D`) & Distraction Blocker
-* **Focus Mode (`⌘D`)**: Opens a calm, distraction-free **Focus Instrument** featuring your active goal (or inline goal prompt), a breathing 90-minute SVG progress ring with live elapsed timer and `25m` / `50m` / `90m` milestone chimes, Soundtrack selector, and `Pick Up Last Thread`.
+* **Focus Mode (`⌘D`)**: Opens a calm, distraction-free view featuring your active goal (or inline goal prompt), a breathing 90-minute SVG progress ring with live elapsed timer and `25m` / `50m` / `90m` milestone chimes, **Focus Music** selector, and **Resume Last Task**.
 * **Distraction Blocker (`Settings → Privacy → Distraction Blocker`)**:
   * **Guard Modes**: Choose **With Goal** (active only when Today's Goal is set) or **Always** (guard continuously).
-  * **Goal-Keyword Exemptions**: Optionally exempt rules mentioned in Today's Goal (e.g., setting `"Publish YouTube demo"` allows `youtube.com` for that session).
-  * **URL-Aware Matching & 5-Minute Snooze**: Evaluates app names, window titles, and browser URLs against your active rules (seeded with `youtube`, `twitter`, `reddit`, `netflix`). The gentle reminder toast displays your active goal, snoozes for 5 minutes when dismissed, and links straight to **Settings → Privacy**.
-* **Incognito Mode**: Instantly freezes focus tracking and tab logging, displays a glassmorphic privacy blur, and shifts AI memory to volatile RAM.
+  * **Allow if mentioned in Today's Goal**: Optionally allow blocked sites mentioned in Today's Goal (e.g., setting `"Publish YouTube demo"` allows `youtube.com` for that session).
+  * **URL-Aware Matching & 5-Minute Break**: Evaluates app names, window titles, and browser URLs against your active rules (seeded with `youtube`, `twitter`, `reddit`, `netflix`). The gentle **Focus Reminder** toast displays your active goal, snoozes for 5 minutes (**5m Break**), and links straight to **Settings → Privacy**.
+* **Incognito Mode**: Instantly pauses focus tracking and tab logging, displays a blur overlay, and keeps any temporary AI chat in memory only.
 
 ---
 
 ---
 
-## 5. Knowledge Vault & Autonomous LLM Wiki
+## 5. Local Markdown Notes & Folders
 
-LifeMirror Desktop includes an autonomous **Knowledge Vault & LLM Wiki** inspired by Andrej Karpathy's personal LLM Wiki architecture and Steve Krug's classic usability handbook *Don't Make Me Think*. It bridges the gap between passive computer activity tracking and active personal knowledge management.
+LifeMirror Desktop includes a local **Notes** workspace that organizes your daily work into an Obsidian-compatible Markdown folder on your drive.
 
 ### Local-First & Obsidian-Native
 All notes are stored directly on your computer's filesystem in standard Markdown with YAML frontmatter:
@@ -264,7 +265,7 @@ Every periodic note opens with a clean executive dashboard strip:
 * 🚀 **Top Project:** Primary project name with icon.
 * 📅 **Review Horizon:** `Daily Review`, `Weekly Review`, or `Monthly Review`.
 * ✨ **Coverage:** Metric showing active days, weeks, or curated sessions.
-* **Interactive Breadcrumbs:** A clickable navigation bar at the top of every note (`> [[index|🏠 Hub]] > [[periodic/weekly_2026-W47|📅 Week 47]] > **Day Review**`) allows instant 1-click drill-up.
+* **Interactive Breadcrumbs:** A clickable navigation bar at the top of every note (`> [[index|🏠 Notes Index]] > [[periodic/weekly_2026-W47|📅 Week 47]] > **Day Review**`) allows instant 1-click drill-up.
 * **Native Markdown Tables:** Automatically renders clean tables with column alignment, hover states, and wikilink integration.
 
 ---
@@ -273,17 +274,16 @@ Every periodic note opens with a clean executive dashboard strip:
 You can compile and interact with notes without ever leaving your workflow:
 * **1-Click Review Button:** In the timeline header, click **Review** (or **Weekly Review** / **Monthly Review** when viewing weeks or months) to synthesize the selected period into your Markdown Notes folder.
 * **Session Drawer (`TimelineSidebar`):** Click any activity node on your serpentine timeline:
-  * **Activity Breakdown Tab:** View non-overlapping time slices, sub-events, domains, and durations attributed strictly to their matching parent apps.
-  * **Session Note Tab:** Click to generate a structured markdown note (with local human-readable timestamps and deduplicated reflections).
-  * **✨ Enrich with AI:** Summarize key breakthroughs and context using your local model.
-  * **Inline Editor:** Edit markdown directly with a built-in monospace editor.
-  * **Safe Deletion:** Move the note to the vault `.trash/` staging folder with a confirmation prompt.
+  * **Summary & Edit:** Read the auto-generated summary, click **Edit** to write your own, or click **Summarize with AI** to enrich it with your configured AI model.
+  * **Activity Breakdown:** View non-overlapping time slices, sub-events, domains, and durations attributed strictly to their matching parent apps.
+  * **Save to Notes / Open in Notes:** Save the session as a formatted Markdown file (and open it directly in your Notes folder or copy Markdown).
 
 ---
 
 ### Notes Explorer (`WikiVaultView`)
 Click **"Notes"** in the top navigation tab (or press `⌘K` → **Open Notes**) to enter the full-screen notes browser:
-* **Clean 1-Row Shelf Filters:** Filter notes across **`All`**, **`Reviews`** (daily/weekly/monthly summaries), **`Projects`**, and **`General`** (topics & hub), while raw auto-generated `sessions/` logs and `log.md` stay hidden unless you actively search.
-* **Clean Reading Mode:** YAML frontmatter metadata stays hidden behind the glass while executive KPI tiles and clickable `[[wikilinks]]` remain front and center.
+* **Clean 1-Row Shelf Filters:** Filter notes across **`All`**, **`Reviews`** (daily/weekly/monthly summaries), **`Projects`**, and **`General`** (general notes & index), while raw auto-generated `sessions/` logs and `log.md` stay hidden unless you actively search.
+* **Summary Report:** Click **Summary Report** at the bottom-left of the Notes sidebar to combine your reviews, projects, and sessions across **30 Days**, **Month**, **Quarter**, or **All** into one Markdown report.
+* **Clean Reading Mode:** YAML frontmatter metadata stays hidden while summary KPI tiles and clickable `[[wikilinks]]` remain front and center.
 * **Note Management:** Create new notes (`+`), search titles and paths with real-time filtering, edit raw markdown, or archive the notes folder safely to `.trash/` via **Settings → General → Notes Folder → Reset & archive notes folder…**.
 * **Flexible Width Sidepanels:** Drag the vertical divider bar (`cursor-col-resize`) to adjust the sidebar explorer width (220px–600px). Your custom width is automatically saved and remembered.

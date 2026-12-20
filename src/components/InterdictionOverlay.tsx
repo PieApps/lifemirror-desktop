@@ -134,7 +134,7 @@ export function InterdictionOverlay() {
       </div>
       
       <div className="absolute bottom-8 text-sm text-gray-500 font-medium">
-        Press <kbd className="px-2 py-1 bg-gray-800 rounded font-mono text-xs text-gray-400 mx-1 border border-gray-700">Double-Esc</kbd> to emergency dismiss.
+        Press <kbd className="px-2 py-1 bg-gray-800 rounded font-mono text-xs text-gray-400 mx-1 border border-gray-700">Esc</kbd> twice to dismiss.
       </div>
     </div>
   );

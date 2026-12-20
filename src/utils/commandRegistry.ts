@@ -65,7 +65,7 @@ export function buildQuickCommands(handlers: {
     {
       id: "toggle_zen",
       title: handlers.isZenMode ? "Exit Focus Mode" : "Enter Focus Mode",
-      subtitle: "Distraction-free focus instrument",
+      subtitle: "Distraction-free focus timer",
       icon: React.createElement(Maximize2, { className: "w-4 h-4 text-violet-400" }),
       category: "system",
       shortcut: "⌘D",
@@ -74,7 +74,7 @@ export function buildQuickCommands(handlers: {
     {
       id: "toggle_sound",
       title: handlers.isSoundEnabled ? "Mute Sound Effects" : "Enable Sound Effects",
-      subtitle: handlers.isSoundEnabled ? "Mute tactile audio cues" : "Play subtle sound cues",
+      subtitle: handlers.isSoundEnabled ? "Mute sound cues" : "Play subtle sound cues",
       icon: React.createElement(handlers.isSoundEnabled ? VolumeX : Volume2, { className: "w-4 h-4 text-violet-400" }),
       category: "system",
       shortcut: "⌘M",
@@ -128,7 +128,7 @@ export function buildQuickCommands(handlers: {
       ? [{
           id: "toggle_notes",
           title: handlers.isNotesView ? "Switch to Timeline" : "Open Notes",
-          subtitle: handlers.isNotesView ? "Return to your daily river" : "Browse and write Markdown notes",
+          subtitle: handlers.isNotesView ? "Return to today's timeline" : "Browse and write Markdown notes",
           icon: React.createElement(BookOpen, { className: "w-4 h-4 text-violet-400" }),
           category: "navigation" as const,
           action: handlers.onToggleNotes,

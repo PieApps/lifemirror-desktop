@@ -40,7 +40,7 @@ export const CATEGORIES: Record<ActivityCategory, CategoryInfo> = {
     borderClass: "border-amber-200 dark:border-amber-800/30",
   },
   other: {
-    name: "Other Activities",
+    name: "Other",
     color: "#6b7280", // gray-500
     bgClass: "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300",
     borderClass: "border-zinc-200 dark:border-zinc-700/50",

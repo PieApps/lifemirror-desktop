@@ -148,13 +148,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   Step 1 of 3
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-color)] tracking-tight">
-                  A bicycle for your creative mind.
+                  See your day clearly.
                 </h2>
                 <p className="text-sm text-[var(--text-muted)] leading-relaxed pt-1">
-                  Most productivity tools treat you like a surveillance subject—logging timesheets, micromanaging tabs, and inducing guilt.
-                </p>
-                <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                  LifeMirror is built on a different premise: <strong className="text-[var(--text-color)] font-semibold">see your day clearly</strong>. It quietly groups your work into meaningful sessions without timers or clutter.
+                  LifeMirror quietly groups your work into meaningful sessions without manual timers or clutter.
                 </p>
               </div>
 
@@ -171,7 +168,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 </div>
                 <div className="p-3.5 rounded-2xl bg-[var(--surface-color)]/70 border border-[var(--border-color)] space-y-1">
                   <span className="text-base">📖</span>
-                  <p className="text-xs font-bold text-[var(--text-color)]">Local Notes</p>
+                  <p className="text-xs font-bold text-[var(--text-color)]">Notes Folder</p>
                   <p className="text-[11px] text-[var(--text-muted)]">Markdown notes stored right on your drive.</p>
                 </div>
               </div>
@@ -236,9 +233,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <Lock className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-xs font-bold text-[var(--text-color)]">SQLCipher AES-256 Vault</p>
+                    <p className="text-xs font-bold text-[var(--text-color)]">Encrypted on Your Device (AES-256)</p>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                      Every window title, browser domain, and personal note is sealed in an encrypted SQLite database on your local drive.
+                      Every window title, website, and personal note is saved in an encrypted local database on your drive.
                     </p>
                   </div>
                 </div>
@@ -248,9 +245,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <CheckCircle className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-xs font-bold text-[var(--text-color)]">Zero Cloud Telemetry</p>
+                    <p className="text-xs font-bold text-[var(--text-color)]">Zero Tracking or Analytics</p>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                      No Google Analytics, no telemetry beacons, no diagnostic pings. LifeMirror functions seamlessly 100% offline.
+                      No analytics, crash reports, or hidden network requests. LifeMirror works 100% offline.
                     </p>
                   </div>
                 </div>
@@ -270,10 +267,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   Step 3 of 3
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-color)] tracking-tight">
-                  Choose how summaries work.
+                  Choose how AI summaries work.
                 </h2>
                 <p className="text-sm text-[var(--text-muted)] leading-relaxed pt-1">
-                  Choose how your day will be synthesized. You can change this anytime in Settings.
+                  Pick how your day is summarized. You can change this anytime in Settings.
                 </p>
               </div>
 
@@ -323,14 +320,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         Zero RAM
                       </span>
                     </div>
-                    <p className="text-xs font-bold text-[var(--text-color)]">Online Service</p>
+                    <p className="text-xs font-bold text-[var(--text-color)]">Cloud AI (Your Key)</p>
                     <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      Gemini, Groq, or OpenAI with your private key. Instant, zero download.
+                      Gemini, Groq, or OpenAI with your personal API key. Instant, zero download.
                     </p>
                   </div>
                   <div className="mt-3 flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400 font-semibold">
                     <Check className={`w-3.5 h-3.5 ${selectedMode === "cloud" ? "opacity-100" : "opacity-0"}`} />
-                    <span>{selectedMode === "cloud" ? "Selected" : "Choose Online"}</span>
+                    <span>{selectedMode === "cloud" ? "Selected" : "Choose Cloud AI"}</span>
                   </div>
                 </button>
 
@@ -348,17 +345,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <div className="flex items-center justify-between">
                       <Compass className="w-4 h-4 text-[var(--text-muted)]" />
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-zinc-500/15 text-[var(--text-muted)]">
-                        Passive
+                        Tracking Only
                       </span>
                     </div>
-                    <p className="text-xs font-bold text-[var(--text-color)]">Pure Tracking</p>
+                    <p className="text-xs font-bold text-[var(--text-color)]">AI Off</p>
                     <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                       No AI processing. Track app time and focus without summaries.
                     </p>
                   </div>
                   <div className="mt-3 flex items-center gap-1 text-[11px] text-[var(--text-color)] font-semibold">
                     <Check className={`w-3.5 h-3.5 ${selectedMode === "off" ? "opacity-100" : "opacity-0"}`} />
-                    <span>{selectedMode === "off" ? "Selected" : "Choose Passive"}</span>
+                    <span>{selectedMode === "off" ? "Selected" : "Choose Tracking Only"}</span>
                   </div>
                 </button>
               </div>
@@ -405,7 +402,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span>{isDetectingOllama ? "Checking..." : "Auto-Detect Ollama"}</span>
+                    <span>{isDetectingOllama ? "Checking..." : "Check for Ollama"}</span>
                   </button>
                 </div>
               )}

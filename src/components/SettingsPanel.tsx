@@ -185,7 +185,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setIsClearingVault(true);
     try {
       const archiveRel = await invoke<string>("clear_and_archive_vault");
-      setVaultSaveMessage(`Vault safely archived to ${archiveRel} and reset.`);
+      setVaultSaveMessage(`Notes folder archived to ${archiveRel} and reset.`);
       setTimeout(() => setVaultSaveMessage(null), 5000);
       setIsClearVaultModalOpen(false);
     } catch (err) {
@@ -207,11 +207,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     try {
       const saved = await invoke<string>("set_vault_directory", { path: vaultPathInput });
       setVaultPathInput(saved);
-      setVaultSaveMessage("Vault location updated successfully!");
+      setVaultSaveMessage("Notes folder updated.");
       setTimeout(() => setVaultSaveMessage(null), 3000);
     } catch (err) {
       logger.error("SettingsPanel", "set_vault_dir_failed");
-      setVaultSaveMessage("Failed to update vault path");
+      setVaultSaveMessage("Failed to update notes folder path.");
     } finally {
       setIsSavingVaultPath(false);
     }
@@ -1214,7 +1214,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
               <label className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-color)]/60 cursor-pointer">
                 <div className="min-w-0">
-                  <span className="text-xs font-medium text-[var(--text-color)] block">Exempt rules mentioned in Today&apos;s Goal</span>
+                  <span className="text-xs font-medium text-[var(--text-color)] block">Allow if mentioned in Today&apos;s Goal</span>
                   <span className="text-[11px] text-[var(--text-muted)] block">
                     e.g. &ldquo;Publish YouTube demo&rdquo; allows youtube.com
                   </span>
@@ -1354,8 +1354,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div>
                   <span className="font-semibold block">Excluded: {purgeReportToast.domain}</span>
                   <p className="text-[11px] text-emerald-300/80 mt-0.5">
-                    Purged {purgeReportToast.sub_sessions_purged} tab visit(s) and {purgeReportToast.activity_logs_purged} window log(s).
-                    {purgeReportToast.attached_notes_detached > 0 && ` ${purgeReportToast.attached_notes_detached} note(s) preserved.`}
+                    Removed {purgeReportToast.sub_sessions_purged} browser visit(s) and {purgeReportToast.activity_logs_purged} app log(s).
+                    {purgeReportToast.attached_notes_detached > 0 && ` ${purgeReportToast.attached_notes_detached} note(s) kept.`}
                   </p>
                 </div>
               </div>
@@ -1366,7 +1366,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <FileText className="w-4 h-4 text-violet-400 shrink-0" />
                   <span className="text-xs text-[var(--text-color)] truncate">
-                    {localUnattachedNotes.length} preserved reflection note(s)
+                    {localUnattachedNotes.length} saved session note(s)
                   </span>
                 </div>
                 <button
@@ -1453,7 +1453,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           {entry.domain}
                         </span>
                         <span className="text-[10px] text-[var(--text-muted)] block">
-                          {entry.include_subdomains ? "*.subdomains" : "Exact host"}
+                          {entry.include_subdomains ? "Includes subdomains" : "Exact site only"}
                         </span>
                       </div>
                       <button
@@ -1598,7 +1598,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         {selectedAiMode === "cloud" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
                       <Cloud className="w-4 h-4 text-violet-400 shrink-0" aria-hidden="true" />
-                      <span>Online Service (Cloud)</span>
+                      <span>Cloud AI (Your Key)</span>
                     </div>
                     {selectedAiMode === "cloud" ? (
                       cloudApiKey ? (
@@ -1938,7 +1938,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       { id: "gemini", name: "Gemini", tag: "Free AI Studio", tagCls: "text-emerald-500 dark:text-emerald-400", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
                       { id: "groq", name: "Groq", tag: "Fast / Free Tier", tagCls: "text-emerald-500 dark:text-emerald-400", url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
                       { id: "openai", name: "OpenAI", tag: "gpt-4o-mini", tagCls: "text-[var(--text-muted)]", url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-                      { id: "openrouter", name: "OpenRouter", tag: "Aggregator", tagCls: "text-sky-500 dark:text-sky-400", url: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free" },
+                      { id: "openrouter", name: "OpenRouter", tag: "Multiple Models", tagCls: "text-sky-500 dark:text-sky-400", url: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free" },
                     ].map((p) => (
                       <button
                         key={p.id}
@@ -2069,7 +2069,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     className="text-xs text-[var(--text-muted)] hover:text-[var(--text-color)] underline inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>Inspect Payload &amp; Privacy</span>
+                    <span>Preview Shared Data</span>
                   </button>
 
                   <button
@@ -2260,17 +2260,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="p-3.5 rounded-xl bg-[var(--surface-color)]/70 border border-[var(--border-color)] space-y-2 text-xs">
               <span className="font-semibold text-[var(--text-color)] block">Existing History in LifeMirror:</span>
               <div className="flex items-center justify-between text-[var(--text-muted)]">
-                <span>Matching browser tab visits:</span>
+                <span>Browser visits:</span>
                 <span className="font-semibold font-mono text-[var(--text-color)]">{purgePreview.sub_sessions_count}</span>
               </div>
               <div className="flex items-center justify-between text-[var(--text-muted)]">
-                <span>Matching window activity logs:</span>
+                <span>App activity logs:</span>
                 <span className="font-semibold font-mono text-[var(--text-color)]">{purgePreview.activity_logs_count}</span>
               </div>
               {purgePreview.attached_notes_count > 0 && (
                 <div className="flex items-center justify-between text-violet-400 font-medium pt-1 border-t border-[var(--border-color)]/50">
-                  <span>Attached journal notes:</span>
-                  <span>{purgePreview.attached_notes_count} (will be preserved in Unattached Notes)</span>
+                  <span>Attached notes:</span>
+                  <span>{purgePreview.attached_notes_count} (kept in Saved Notes)</span>
                 </div>
               )}
 
@@ -2309,10 +2309,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 />
                 <div>
                   <span className="text-xs font-semibold text-[var(--text-color)] block">
-                    Also delete existing history from LifeMirror (recommended)
+                    Delete past history for this site (recommended)
                   </span>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                    Permanently purges matching visits, window titles, and AI summaries from LifeMirror's local database. Chrome's own history is untouched.
+                    Permanently deletes matching visits, window titles, and AI summaries from LifeMirror. Your browser&apos;s own history is untouched.
                   </p>
                 </div>
               </label>
@@ -2334,10 +2334,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 />
                 <div>
                   <span className="text-xs font-semibold text-[var(--text-color)] block">
-                    Only stop tracking from now on
+                    Keep past history, stop tracking going forward
                   </span>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                    Keep previous history in LifeMirror, but never log or record visits to this domain in the future.
+                    Keeps earlier activity in LifeMirror, and stops recording visits to this site from now on.
                   </p>
                 </div>
               </label>
@@ -2346,7 +2346,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {/* Reassurance notes */}
             <div className="p-2.5 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-[11px] text-emerald-400 flex items-center gap-2">
               <Shield className="w-3.5 h-3.5 shrink-0" />
-              <span>Chrome's own browsing history will not be touched.</span>
+              <span>Your browser&apos;s own history will not be touched.</span>
             </div>
 
             {/* Action buttons */}
@@ -2365,13 +2365,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onClick={handleConfirmExclude}
                 className="flex-1 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
               >
-                {isPurging ? (
+                  {isPurging ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Purging...</span>
+                    <span>Removing...</span>
                   </>
                 ) : (
-                  <span>Exclude Domain</span>
+                  <span>Exclude Site</span>
                 )}
               </button>
             </div>
@@ -2392,7 +2392,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="flex items-center gap-2.5">
                 <FileText className="w-5 h-5 text-violet-400" />
                 <h3 className="text-base font-semibold text-[var(--text-color)]">
-                  Unattached Reflection Notes
+                  Saved Session Notes
                 </h3>
               </div>
               <button
@@ -2404,13 +2404,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             <p className="text-xs text-[var(--text-muted)]">
-              These notes were preserved when their timeline events were purged during domain exclusion. Your personal reflections are never lost.
+              These notes were kept when their timeline entries were deleted during site exclusion. Your personal notes are never lost.
             </p>
 
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {localUnattachedNotes.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)] italic py-4 text-center">
-                  No unattached notes found.
+                  No saved notes found.
                 </p>
               ) : (
                 localUnattachedNotes.map((note, index) => (
@@ -2464,7 +2464,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       <ConfirmModal
         isOpen={isClearVaultModalOpen}
         title="Clear & Archive Notes"
-        message="This will archive all current notes (projects, topics, sessions, periodic) into a timestamped snapshot in .trash/ and reset your vault index. Your encrypted SQLite database history is completely untouched. Are you sure you want to proceed?"
+        message="This moves all Markdown notes (projects, topics, sessions, reviews) into a timestamped backup in .trash/ and resets your notes index. Your activity history is untouched. Continue?"
         onConfirm={handleClearVault}
         onCancel={() => setIsClearVaultModalOpen(false)}
       />

@@ -130,7 +130,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
                 <Clock className="w-4 h-4 text-violet-400" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">Total Focused</div>
+                <div className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">Total Time</div>
                 <div className="text-sm font-bold font-mono text-[var(--text-color)]">{formatDuration(totalMonthlySecs)}</div>
               </div>
             </div>
@@ -311,7 +311,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
 
           <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] bg-[var(--bg-color)]/50 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] w-fit">
             <Clock className="w-3.5 h-3.5 text-violet-400" />
-            <span>Total Focused: {formatDuration(totalMonthlySecs)}</span>
+            <span>Total Time: {formatDuration(totalMonthlySecs)}</span>
           </div>
 
           {/* List of categories with progress meters */}

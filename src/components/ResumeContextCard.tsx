@@ -43,7 +43,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
         <div>
           <div className="flex items-center space-x-3 mb-1">
             <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-500 to-purple-600">
-              Resume Context
+              Where You Left Off
             </h1>
             <span className="px-3 py-1 bg-[var(--border-color)] rounded-full text-xs font-medium">
               {projectName}
@@ -52,7 +52,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
           <p className="text-[var(--text-muted)] text-sm flex items-center space-x-2">
             <span>Branch: <code className="bg-[var(--border-color)] px-1.5 py-0.5 rounded text-xs">{context.branch}</code></span>
             <span>•</span>
-            <span>Est. {context.time_to_resume} to flow</span>
+            <span>Est. {context.time_to_resume} to get back up to speed</span>
           </p>
         </div>
         <button 
@@ -89,7 +89,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
             <h2 className="text-sm font-semibold uppercase tracking-wider text-indigo-500 mb-3 flex items-center justify-between">
               <div className="flex items-center">
                 <span className="w-2 h-2 rounded-full bg-indigo-500 mr-2"></span>
-                Next Suggested Task
+                Suggested Next Step
               </div>
               <span className="text-xs bg-indigo-500/20 px-2 py-1 rounded text-indigo-400">
                 {context.confidence}% Confidence
@@ -103,7 +103,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
           {/* Summary */}
           <div className="bg-[var(--bg-color)] rounded-lg p-5 border border-[var(--border-color)]">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">
-              Session Summary
+              What You Were Doing
             </h2>
             <p className="text-[var(--text-color)] whitespace-pre-wrap">
               {context.summary}
@@ -169,7 +169,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
           {/* Documentation */}
           <div className="bg-[var(--bg-color)] rounded-lg p-4 border border-[var(--border-color)]">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">
-              Documentation
+              Links &amp; Docs
             </h2>
             <div className="space-y-2">
               {context.documentation?.map((d, i) => {
@@ -206,7 +206,7 @@ export const ResumeContextCard = ({ context, projectName, onClose }: Props) => {
           {context.journal && context.journal.length > 0 && (
             <div className="bg-yellow-500/10 rounded-lg p-4 border border-yellow-500/20">
               <h2 className="text-sm font-semibold uppercase tracking-wider text-yellow-600 mb-2">
-                Journal Notes
+                Your Notes
               </h2>
               <ul className="text-sm text-[var(--text-color)] space-y-2">
                 {context.journal.map((n, i) => (

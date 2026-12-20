@@ -446,7 +446,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         <div className="flex-1 flex flex-col items-center justify-between p-6 sm:p-10 text-center relative overflow-y-auto">
           {/* Quiet Top Bar */}
           <div className="w-full max-w-2xl flex items-center justify-between text-xs text-[var(--text-muted)]">
-            <span className="font-mono tracking-wider uppercase">Focus Instrument · ⌘D</span>
+            <span className="font-mono tracking-wider uppercase">Focus Mode · ⌘D</span>
             {onToggleZenMode && (
               <button
                 type="button"
@@ -468,7 +468,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             <div className="space-y-2 w-full">
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-500">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Unbroken Craft</span>
+                <span>Focus Session</span>
               </div>
               {activeIntention ? (
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-color)]">
@@ -544,7 +544,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       {formatDuration(focusElapsedSecs)}
                     </span>
                     <span className="text-xs text-[var(--text-muted)] mt-1">
-                      {mins >= 90 ? "deep block complete" : `next chime · ${nextMilestone}m`}
+                      {mins >= 90 ? "90m goal reached" : `Next chime at ${nextMilestone}m`}
                     </span>
                   </div>
                 </div>
@@ -591,14 +591,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-color)]/60 hover:bg-violet-500/10 border border-[var(--border-color)] hover:border-violet-500/30 text-xs font-semibold text-[var(--text-color)] transition-all cursor-pointer disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-violet-500" />
-                  <span>{isResuming ? "Loading thread..." : "Pick Up Last Thread"}</span>
+                  <span>{isResuming ? "Loading summary..." : "Resume Last Task"}</span>
                 </button>
               )}
             </div>
           </div>
 
           <p className="text-xs text-[var(--text-muted)]">
-            {metrics.totalActiveTime > 0 ? `${formatDuration(metrics.buildSecs)} focused today` : "Quiet focus active"}
+            {metrics.totalActiveTime > 0 ? `${formatDuration(metrics.buildSecs)} focused today` : "Focus mode is active"}
           </p>
         </div>
       ) : mainTab === "vault" ? (

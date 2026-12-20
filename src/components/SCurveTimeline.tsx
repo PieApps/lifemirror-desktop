@@ -1367,11 +1367,11 @@ export function SCurveTimeline({
           <div
             className="inline-flex items-center p-0.5 rounded-xl bg-black/5 dark:bg-white/5 border border-[var(--border-color)] gap-0.5"
             role="group"
-            aria-label="S-Curve box view mode"
+            aria-label="Timeline card view mode"
           >
             {([
-              { id: 'minimized', label: 'Compact', Icon: Minimize2, title: 'Compact box view' },
-              { id: 'maximized', label: 'Expanded', Icon: Maximize2, title: 'Expand all reflections and boxes' },
+              { id: 'minimized', label: 'Compact', Icon: Minimize2, title: 'Show compact session cards' },
+              { id: 'maximized', label: 'Expanded', Icon: Maximize2, title: 'Expand all session notes and details' },
             ] as const).map(({ id, label, Icon, title }) => {
               const active = globalBoxView === id && Object.keys(boxViewOverrides).length === 0;
               return (
@@ -1715,7 +1715,7 @@ export function SCurveTimeline({
                           )}
                           <span className="truncate">
                             {node.isShield
-                              ? (node.distractionEvents && node.distractionEvents.length > 1 ? `${node.distractionEvents.length} Blocked` : 'Shielded')
+                              ? (node.distractionEvents && node.distractionEvents.length > 1 ? `${node.distractionEvents.length} Blocked` : 'Blocked')
                               : (node.dominantProject || 
                                  node.domain_tag || 
                                  (node.url ? extractDomain(node.url) : '') || 
@@ -1746,8 +1746,8 @@ export function SCurveTimeline({
                               setNodeViewMode(nodeKey, isMaximized ? 'minimized' : 'maximized');
                             }}
                             aria-expanded={isMaximized}
-                            aria-label={isMaximized ? "Minimize box" : "Maximize box"}
-                            title={isMaximized ? "Minimize box" : "Maximize box"}
+                            aria-label={isMaximized ? "Collapse card" : "Expand card"}
+                            title={isMaximized ? "Collapse card" : "Expand card"}
                             className="p-1 rounded-md text-[var(--text-muted)] hover:text-violet-600 dark:hover:text-violet-300 hover:bg-violet-500/10 focus-visible:outline-2 focus-visible:outline-violet-500 transition-colors cursor-pointer"
                           >
                             {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
@@ -1821,8 +1821,8 @@ export function SCurveTimeline({
                               onAddJournal(node);
                             }}
                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 focus-visible:outline-2 focus-visible:outline-violet-500 transition-colors cursor-pointer"
-                            title={trimmedNotes ? "Edit reflection" : "Add reflection"}
-                            aria-label={trimmedNotes ? "Edit reflection" : "Add reflection"}
+                            title={trimmedNotes ? "Edit note" : "Add note"}
+                            aria-label={trimmedNotes ? "Edit note" : "Add note"}
                           >
                             {trimmedNotes ? (
                               <>
@@ -1854,17 +1854,17 @@ export function SCurveTimeline({
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">J</kbd>
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">K</kbd>
-              <span>Move</span>
+              <span>Navigate</span>
             </span>
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">Space</kbd>
-              <span>Inspect</span>
+              <span>Details</span>
             </span>
             <span className="opacity-30">•</span>
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 font-bold text-[var(--text-color)]">R</kbd>
-              <span>Remark</span>
+              <span>Add Note</span>
             </span>
           </div>
         </div>

@@ -428,7 +428,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
 
                   {isSelected && (
                     <div className="shrink-0 flex items-center gap-1 text-[11px] font-mono text-violet-400 font-semibold self-center">
-                      <span>Inspect</span>
+                      <span>Details</span>
                       <CornerDownLeft className="w-3.5 h-3.5" />
                     </div>
                   )}

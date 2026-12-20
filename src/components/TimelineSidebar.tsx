@@ -217,14 +217,14 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
       ? preview.activity_logs_count + preview.sub_sessions_count
       : 0;
     const message = preview
-      ? `Exclude "${domainToExclude}" (and subdomains) from future tracking? Found ${totalMatches} matching entries (${preview.activity_logs_count} activities, ${preview.sub_sessions_count} browser events) — confirming will permanently purge them from local history.`
-      : `Exclude "${domainToExclude}" (and subdomains) from future tracking and purge matching local history?`;
+      ? `Stop tracking "${domainToExclude}" (and subdomains) and delete ${totalMatches} past entries (${preview.activity_logs_count} app logs, ${preview.sub_sessions_count} browser visits) from LifeMirror?`
+      : `Stop tracking "${domainToExclude}" (and subdomains) and delete matching local history?`;
 
     setConfirmModal({
       isOpen: true,
-      title: "1-Click Privacy Exclusion",
+      title: "Exclude Website",
       message,
-      confirmLabel: "Exclude & Purge",
+      confirmLabel: "Exclude & Delete",
       onConfirm: async () => {
         try {
           await invoke("add_excluded_domain", {
@@ -613,7 +613,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">
-                Reflection
+                Summary
               </h3>
               {summaryText && !isEditing && (
                 <button
@@ -713,13 +713,13 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">
-                  Moments <span className="tabular-nums">({timelineItems.length})</span>
+                  Activity Breakdown <span className="tabular-nums">({timelineItems.length})</span>
                 </h3>
               </div>
 
               <div className="space-y-2">
                 {timelineItems.map((event, idx) => {
-                  const formattedDur = event.duration > 0 ? getFormatDuration(event.duration) : "Ref";
+                  const formattedDur = event.duration > 0 ? getFormatDuration(event.duration) : "Open";
                   const domainOrApp = extractDomain(event.url) || event.app;
 
                   return (
@@ -784,7 +784,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                             )}
                             <span
                               className="text-xs font-medium tabular-nums text-[var(--text-muted)] pl-1"
-                              title={event.duration === 0 ? "Concurrent reference tab" : undefined}
+                              title={event.duration === 0 ? "Open in background while working" : undefined}
                             >
                               {formattedDur}
                             </span>

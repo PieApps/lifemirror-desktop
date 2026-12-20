@@ -325,7 +325,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({
               {hoveredHeatCell.dayName} at {String(hoveredHeatCell.hour).padStart(2, "0")}:00
             </div>
             <div className="text-[var(--text-muted)] font-mono mt-0.5">
-              Active Focus: {formatDuration(hoveredHeatCell.duration)}
+              Active Time: {formatDuration(hoveredHeatCell.duration)}
             </div>
           </div>,
           document.body

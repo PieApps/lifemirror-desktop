@@ -292,7 +292,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
             }`}
           >
             <Compass className="w-3.5 h-3.5" />
-            <span>Streaming & Curated Radio</span>
+            <span>Streaming &amp; Radio</span>
           </button>
         </div>
 
@@ -307,7 +307,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
                   <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
                   <div className="truncate">
                     <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-zinc-500 block">
-                      Local Library Directory
+                      Music Folder
                     </span>
                     <span className="text-xs font-mono text-zinc-300 truncate block">
                       {musicDir || (isLoadingTracks ? "Discovering local music folder..." : "No music directory configured")}
@@ -330,9 +330,9 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-violet-400 font-mono">
-                    Offline Audio Library ({localTracks.length} Tracks Found)
+                    Local Tracks ({localTracks.length})
                   </span>
-                  <span className="text-[10px] text-zinc-500">1-click to play in native media player</span>
+                  <span className="text-[10px] text-zinc-500">Click to play in your music player</span>
                 </div>
 
                 {isLoadingTracks ? (
@@ -377,7 +377,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
 
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-[10px] font-semibold text-zinc-500 group-hover:text-violet-300 flex items-center gap-1 transition-colors">
-                              <span>Play in System Player</span>
+                              <span>Play</span>
                               <ExternalLink className="w-3 h-3" />
                             </span>
                           </div>
@@ -394,7 +394,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
               {/* Quick Streaming Apps */}
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-violet-400 font-mono block mb-2">
-                  Launch Streaming Application
+                  Music Apps
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {STREAMING_APPS.map((app) => (
@@ -417,7 +417,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
               {/* Curated Deep Work Radios */}
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-violet-400 font-mono block mb-2">
-                  Curated Focus Radios (1-Click YouTube Streams)
+                  Focus Playlists (YouTube)
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {CURATED_STREAMS.map((stream) => (
@@ -452,7 +452,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
                     <Bookmark className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Personal Focus Bookmark</span>
+                    <span>Saved Link</span>
                   </div>
                   {!savedCustomBookmark && !showAddCustom && (
                     <button
@@ -544,7 +544,7 @@ export function FocusSoundtrackModal({ isOpen, onClose, onSelectSoundtrackTitle 
             {lastLaunched && (
               <span className="flex items-center gap-1.5 text-emerald-400 text-[11px]">
                 <Check className="w-3.5 h-3.5" />
-                <span>Active Companion: <strong className="text-white">{lastLaunched}</strong></span>
+                <span>Now Playing: <strong className="text-white">{lastLaunched}</strong></span>
               </span>
             )}
           </div>

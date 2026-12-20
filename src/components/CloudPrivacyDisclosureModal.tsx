@@ -88,7 +88,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
     openai: {
       url: "https://openai.com/policies/privacy-policy/",
       label: "OpenAI Privacy Policy",
-      costNotice: "OpenAI charges pay-as-you-go per token (~$0.01 for ~50 reflections with gpt-4o-mini).",
+      costNotice: "OpenAI charges pay-as-you-go by usage (~$0.01 for ~50 summaries with gpt-4o-mini).",
     },
     openrouter: {
       url: "https://openrouter.ai/privacy",
@@ -154,7 +154,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
                 <li>Names of open applications (e.g. Chrome, VS Code)</li>
                 <li>Session & window titles (e.g. active tab title, file name)</li>
                 <li>Time spent on sessions and timestamps</li>
-                <li>Your journal notes (only when generating reflections)</li>
+                <li>Your session notes (only when generating summaries)</li>
               </ul>
             </div>
 
@@ -208,7 +208,7 @@ export const CloudPrivacyDisclosureModal: React.FC<CloudPrivacyDisclosureModalPr
             >
               <span className="flex items-center gap-1.5">
                 <Eye className="w-3.5 h-3.5 text-sky-400" />
-                Live Payload Preview (Your actual recent data)
+                Preview of Data Sent (Sample from your recent activity)
               </span>
               <span className="text-[10px] font-mono text-sky-400 underline">
                 {showPayload ? "Hide" : "Show"}

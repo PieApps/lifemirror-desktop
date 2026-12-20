@@ -51,12 +51,13 @@ Dynamic dispatch is handled by `get_inference_provider(db: Arc<DbState>)`:
 
 ### B. Cloud AI: `CloudProvider` (Opt-In BYOK)
 * **Execution:** Uses standard OpenAI-compatible `/v1/chat/completions` and `/v1/embeddings` specifications via pooled Rust `reqwest::Client` singletons.
-* **Privacy:** Gated behind the **Privacy & Data Impact Review** modal requiring explicit user consent.
+* **Privacy:** Gated behind the **Data Sharing Review** modal requiring explicit user consent.
 * **Hardware Profile:** 0 MB download size; runs instantly on any laptop or resource-constrained machine.
 * **Supported Presets:**
+  * **Gemini:** Google AI Studio free tier (`gemini-2.5-flash`).
   * **Groq Cloud:** High-speed inference with generous free-tier access (`llama-3.3-70b-versatile`).
-  * **OpenAI:** Direct integration with `gpt-4o-mini` (pay-as-you-go).
-  * **OpenRouter:** Access to multiple hosted models (`meta-llama/llama-3.3-70b-instruct:free`).
+  * **OpenAI:** Direct integration with `gpt-4o-mini` (pay-as-you-go by usage).
+  * **OpenRouter:** Multiple models (`meta-llama/llama-3.3-70b-instruct:free`).
   * **Custom:** Any self-hosted or proxy endpoint implementing the OpenAI API standard.
 
 ---
@@ -71,8 +72,8 @@ Before any activity data is bundled into prompt rollups (`compileContextRollup` 
 * **Domain Exclusion List:** All events matching domains or subdomains on the user's blacklist are stripped.
 * **Never Transmitted:** Keystrokes, passwords, clipboard contents, screen captures, raw SQLite database files, and operating system credentials are fundamentally never captured or sent.
 
-### 2. Live Real-Data Payload Preview
-Rather than presenting generic boilerplate, the consent dialog queries the user's actual top 3 recent activity sessions via the `get_recent_preview_payload` IPC command. Users see the exact JSON structure and window titles before deciding to save their API key.
+### 2. Preview of Data Sent
+Rather than presenting generic boilerplate, the **Data Sharing Review** dialog queries the user's actual top 3 recent activity sessions via the `get_recent_preview_payload` IPC command. Users see the exact JSON structure and window titles before deciding to save their API key.
 
 ### 3. Server-Side Request Forgery (SSRF) Prevention
 To protect local and intranet services from malicious or misconfigured cloud endpoints, `src-tauri/src/inference/mod.rs` enforces `validate_cloud_url`:
@@ -84,11 +85,11 @@ To protect local and intranet services from malicious or misconfigured cloud end
 ### 4. Background Cost Suppression
 To prevent accidental billable API consumption while users are away from their keyboard:
 * The 10-minute idle summarizer (`start_idle_ai_summarizer` in `src-tauri/src/ai.rs`) inspects the active `ai_provider`.
-* If set to `"cloud"` or `"off"`, background idle summarization is suspended. Cloud inference only runs during active, user-initiated actions (*Reflect with AI* or *Chat*).
+* If set to `"cloud"` or `"off"`, background idle summarization is suspended. Cloud inference only runs during active, user-initiated actions (**Summarize with AI** or **Ask LifeMirror**).
 
 ### 5. Encrypted Key Storage & 1-Click Revocation
 * API keys are stored encrypted at rest inside the SQLCipher database.
-* The Settings panel features a **1-click Key Revocation** button that invokes `clear_cloud_ai_key`, immediately deleting the key from disk and reverting the application to offline mode.
+* The **Settings → AI** panel features a **Delete Key** button that invokes `clear_cloud_ai_key`, immediately deleting the key from disk and reverting the application to offline mode.
 
 ### 6. Provenance Badging
 Every generated reflection card is tagged with its source engine (e.g. `[Local: llama3.2]` or `[Cloud: Groq llama-3.3-70b-versatile]`), providing ongoing transparency about where data was processed.
@@ -98,7 +99,7 @@ Every generated reflection card is tagged with its source engine (e.g. `[Local: 
 ## 4. On-Demand vs. Continuous Processing Modes
 
 To ensure quiet, fanless operation and preserve laptop battery life:
-* **On-Demand Mode (Default & Recommended):** All background model inference (idle reflections, automated entity extraction, vector indexing) is paused. Intelligence activates strictly when the user clicks *Reflect with AI*, queries *Chat*, or opens a *Resume* brief.
+* **On-Demand Mode (Default & Recommended):** All background model inference (idle reflections, automated entity extraction, vector indexing) is paused. Intelligence activates strictly when the user clicks **Summarize with AI**, queries **Ask LifeMirror**, or opens **Resume Last Task**.
 * **Continuous Background Mode:** Memory queues pre-index nodes every 60 seconds and compute idle summaries every 10 minutes. Intended for desktop workstations with dedicated GPUs. When Cloud AI is active, continuous idle loops remain dormant to prevent API costs.
 
 ---

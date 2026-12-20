@@ -146,13 +146,13 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       if (matched) {
         setVerifyMessage({
           ok: true,
-          text: "Passphrase verified. Delayed cleanup of legacy key artifacts is now enabled.",
+          text: "Passphrase verified. You can now remove old key files below.",
         });
         await refreshStatus();
       } else {
         setVerifyMessage({
           ok: false,
-          text: "Passphrase did not match your current vault.",
+          text: "Passphrase did not match.",
         });
       }
     } catch (err) {
@@ -173,7 +173,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       downloadVaultMetaExport(exported);
       setActionFeedback({
         ok: true,
-        text: `Downloaded ${exported.filename} (non-secret KDF & salt metadata).`,
+        text: `Downloaded ${exported.filename} (recovery metadata — keep safe).`,
       });
     } catch (err) {
       setActionFeedback({
@@ -196,8 +196,8 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
         ok: true,
         text:
           report.deleted.length > 0
-            ? `Removed ${report.deleted.length} legacy key/backup file(s).`
-            : "No old key or pre-rekey backup files needed cleanup.",
+            ? `Removed ${report.deleted.length} old key/backup file(s).`
+            : "No old key or backup files needed cleanup.",
       });
     } catch (err) {
       if (handleVaultErrorSignal(err)) return;
@@ -236,7 +236,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
     } catch (err) {
       if (handleVaultErrorSignal(err)) return;
       if (isVaultBusyError(err)) {
-        setConfigError("Vault rekey is in progress. Please wait a moment and try again.");
+        setConfigError("Passphrase update is in progress. Please wait a moment and try again.");
       } else {
         const msg = typeof err === "string" ? err : "Failed to update lock settings.";
         if (msg.includes("PASSPHRASE_VERIFICATION_REQUIRED")) {
@@ -261,7 +261,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
       onVaultStatusChange?.(locked);
     } catch (err) {
       if (isVaultBusyError(err)) {
-        setConfigError("Cannot lock while vault rekey is in progress.");
+        setConfigError("Cannot lock while passphrase update is in progress.");
       } else {
         setConfigError(typeof err === "string" ? err : "Failed to lock vault.");
       }
@@ -325,11 +325,11 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
 
   const recoveryBannerText =
     status.recovery_notice === "rolled_back_pending_meta"
-      ? "Recovered cleanly from an interrupted rekey (previous key preserved)."
+      ? "Recovered cleanly from an interrupted passphrase change (previous passphrase kept)."
       : status.recovery_notice === "promoted_pending_meta"
-      ? "Recovered and finalized an interrupted vault passphrase update."
+      ? "Recovered and finished an interrupted passphrase update."
       : status.recovery_notice === "cleared_interrupted_rekey_flag"
-      ? "Finalized pending rekey metadata from the previous startup."
+      ? "Finished pending encryption metadata update from the previous startup."
       : null;
 
   const showRecoveryBadge = status.cleanable_artifacts.length > 0 || Boolean(recoveryBannerText);
@@ -357,7 +357,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
                 }`}
               >
                 {status.is_legacy
-                  ? "Legacy Key"
+                  ? "Device Key"
                   : status.rekey_confirmed
                   ? "Verified"
                   : "Passphrase Set"}
@@ -366,7 +366,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               {status.is_legacy
                 ? "Encrypted locally with a device key. Set a passphrase to lock manually."
-                : "Encrypted locally with AES-256 and your Argon2id passphrase."}
+                : "Encrypted locally with your passphrase (AES-256)."}
             </p>
           </div>
         </div>
@@ -382,7 +382,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           ) : (
             <Lock className="w-3.5 h-3.5" />
           )}
-          <span>{status.state === "busy" ? "Rekeying..." : "Lock Now"}</span>
+          <span>{status.state === "busy" ? "Updating..." : "Lock Now"}</span>
         </button>
       </div>
 
@@ -404,8 +404,8 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {vaultConfig.require_password_on_launch
-                  ? "Prompts every time LifeMirror opens (OS keyring cleared)."
-                  : "Unlocks automatically while your OS user session is unlocked."}
+                  ? "Asks for your passphrase every time LifeMirror opens."
+                  : "Unlocks automatically while your computer session is signed in."}
               </div>
             </div>
             <button
@@ -524,12 +524,12 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             <div>
               <div className="text-xs font-semibold text-[var(--text-color)]">
                 {platformCaps.os_session_lock_monitor
-                  ? "Lock on OS lock or sleep"
+                  ? "Lock on screen lock or sleep"
                   : "Lock when hidden to tray"}
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {platformCaps.os_session_lock_monitor
-                  ? "Locks automatically on screen lock or PC sleep."
+                  ? "Locks automatically when your screen locks or computer sleeps."
                   : "Locks when closing or hiding to the system tray."}
               </div>
             </div>
@@ -540,7 +540,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
             aria-checked={vaultConfig.lock_on_sleep}
             aria-label={
               platformCaps.os_session_lock_monitor
-                ? "Lock on OS lock or sleep"
+                ? "Lock on screen lock or sleep"
                 : "Lock when hidden to tray"
             }
             disabled={savingConfig || status.state === "busy"}
@@ -614,7 +614,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           {/* Concise security behavior note */}
           <ul className="text-[11px] text-[var(--text-muted)] space-y-1 list-disc pl-4 leading-relaxed">
             <li>
-              <strong>Lock Now</strong> clears the in-memory key; if &ldquo;Require passphrase on launch&rdquo; is off, restarting the app auto-unlocks from your OS keyring.
+              <strong>Lock Now</strong> clears the active key; if &ldquo;Require passphrase on launch&rdquo; is off, restarting the app unlocks automatically from your system keychain.
             </li>
             <li>
               With &ldquo;Require passphrase on launch&rdquo; on, the browser extension shows <code className="font-mono">LOCK</code> until you unlock the desktop app.
@@ -627,7 +627,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
               <div className="flex items-center justify-between">
                 <label htmlFor="verify-vault-passphrase" className="text-[11px] font-semibold text-[var(--text-color)] flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Test passphrase</span>
+                  <span>Verify passphrase</span>
                 </label>
                 {status.rekey_confirmed && (
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
@@ -716,7 +716,7 @@ export const VaultSecuritySection: React.FC<VaultSecuritySectionProps> = ({
           {/* Export metadata */}
           {!status.is_legacy && (
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-[var(--text-muted)]">Backup non-secret key salt metadata</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Back up key recovery metadata (contains no password)</span>
               <button
                 type="button"
                 disabled={exporting}
