@@ -1058,6 +1058,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow: hidden;
   transition: border-color 0.15s ease;
 }
 
@@ -1070,16 +1071,19 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .session-title-wrap {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  flex: 1;
   min-width: 0;
 }
 
 .session-body {
+  flex: 1;
   min-width: 0;
 }
 
@@ -1092,6 +1096,8 @@ body {
 }
 
 .session-title {
+  display: block;
+  max-width: 100%;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-main);
@@ -1106,11 +1112,18 @@ body {
   font-weight: 700;
   color: var(--text-main);
   text-decoration: none;
-  display: block;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  transition: color 0.15s ease;
+}
+
+.session-title-link > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 0.15s ease;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .session-title-link:hover {
@@ -1132,6 +1145,7 @@ body {
   font-size: 9px;
   opacity: 0.6;
   margin-left: 3px;
+  flex-shrink: 0;
   transition: opacity 0.15s ease, transform 0.15s ease;
   display: inline-block;
 }

@@ -19,8 +19,15 @@ const pendingNativeRpc = new Map(); // requestId -> { resolve, reject, timer }
 // Event callbacks for background orchestration
 const eventListeners = {
   sync_excluded_domains: [],
-  tracking_state: []
+  tracking_state: [],
+  connected: []
 };
+
+function notifyConnected() {
+  eventListeners.connected.forEach((cb) => {
+    try { cb(); } catch {}
+  });
+}
 
 export function addNativeEventListener(event, callback) {
   if (eventListeners[event]) {
@@ -130,6 +137,7 @@ export function getNativePort(force = false) {
     callNativeRpc({ event: "get_desktop_status" }, 1500)
       .then((res) => {
         if (res && typeof res.tracking_active === "boolean") {
+          const justConnected = !isNativeConnected;
           lastVaultError = null;
           isNativeConnected = true;
           chrome.storage.local.set({ desktop_connected: true }).catch(() => {});
@@ -139,6 +147,9 @@ export function getNativePort(force = false) {
             chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
           } else {
             chrome.action.setBadgeText({ text: "" });
+          }
+          if (justConnected) {
+            notifyConnected();
           }
         }
       })
@@ -226,6 +237,7 @@ export async function reconnectNative() {
       } else {
         chrome.action.setBadgeText({ text: "" });
       }
+      notifyConnected();
       return {
         connected: true,
         trackingActive: isDesktopTrackingActive,

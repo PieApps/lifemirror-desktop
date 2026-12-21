@@ -33,7 +33,12 @@ import {
   pruneOldData,
   purgeLegacyDailyStorage,
   getTodayKey,
+  getLocalDateString,
+  normalizeTabTitle,
   updateCategoryTag,
+  enqueuePendingTagUpdate,
+  flushPendingTagUpdates,
+  clearTitleDebounce,
   deleteSingleSession,
   clearLocalData,
   setPageMeta,
@@ -68,6 +73,9 @@ addNativeEventListener("tracking_state", (active) => {
   }
 });
 addNativeEventListener("sync_excluded_domains", handleDesktopSyncExcludedDomains);
+addNativeEventListener("connected", () => {
+  flushPendingTagUpdates(callNativeRpc).catch(() => {});
+});
 
 // ── Chrome Event Listeners ──────────────────────────────────────────────────
 chrome.idle.setDetectionInterval(60);
@@ -75,6 +83,7 @@ chrome.idle.onStateChanged.addListener(handleIdleChange);
 
 chrome.tabs.onActivated.addListener(handleTabActivated);
 chrome.tabs.onUpdated.addListener(handleTabUpdated);
+chrome.tabs.onRemoved?.addListener((tabId) => clearTitleDebounce(tabId));
 chrome.windows.onFocusChanged.addListener(handleWindowFocusChange);
 
 if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -165,7 +174,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return false;
   }
 
-  // Receive meta description from content.js
+  // Receive meta description (and settled SPA title) from content.js
   if (request.action === "page_meta") {
     if (!sender.tab || !sender.tab.url || sender.frameId !== 0) {
       return false;
@@ -175,20 +184,41 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return false;
     }
     const cleanTabUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(tabUrl);
+    if (request.url && typeof request.url === "string") {
+      const cleanReqUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(request.url);
+      if (cleanReqUrl && cleanReqUrl !== cleanTabUrl) {
+        return false;
+      }
+    }
     const tabHostname = extractHostname(tabUrl);
     if (isDomainExcluded(tabHostname)) {
       return false;
     }
+    let sanitizedDesc = null;
     if (request.description && typeof request.description === "string") {
-      const sanitized = request.description
+      const cleaned = request.description
         .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, " ")
         .replace(/[\[\]{}#*_`]/g, " ")
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 200);
-      if (sanitized.length > 0) {
-        setPageMeta(cleanTabUrl, sanitized);
+      if (cleaned.length > 0) {
+        sanitizedDesc = cleaned;
       }
+    }
+    let sanitizedTitle = null;
+    if (request.title && typeof request.title === "string") {
+      const normalizedTitle = normalizeTabTitle(request.title);
+      if (normalizedTitle.length > 0) {
+        sanitizedTitle = globalThis.LifeMirrorDomainRules.sanitizePageTitle(
+          tabHostname,
+          normalizedTitle,
+          tabUrl
+        );
+      }
+    }
+    if (sanitizedDesc || sanitizedTitle) {
+      setPageMeta(cleanTabUrl, sanitizedDesc, sanitizedTitle);
     }
     return false;
   }
@@ -243,11 +273,44 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  // 1-Click Easy Revise: User overrides category tag
+  // 1-Click Easy Revise: User overrides category tag for URL + revision date + future visits
   if (request.action === "update_tag") {
-    updateCategoryTag(request.domain, request.newCategory)
-      .then(() => sendResponse({ success: true }))
-      .catch((err) => sendResponse({ success: false, error: err.message }));
+    (async () => {
+      try {
+        const cleanUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(request.url || "");
+        const targetDate = (request.date || getLocalDateString()).trim();
+        const newCategory = request.newCategory;
+        if (!cleanUrl || !newCategory) {
+          sendResponse({ success: false, error: "Missing url or category" });
+          return;
+        }
+        await updateCategoryTag({ url: cleanUrl, date: targetDate, newCategory });
+        const { profileId } = getProfileIdentity();
+        try {
+          const ack = await callNativeRpc(
+            {
+              event: "update_tag",
+              url: cleanUrl,
+              date: targetDate,
+              tag: newCategory,
+              profileId: profileId || null
+            },
+            2500
+          );
+          if (!ack || ack.error) {
+            await enqueuePendingTagUpdate({ url: cleanUrl, date: targetDate, tag: newCategory, profileId });
+            sendResponse({ success: true, queued: true });
+            return;
+          }
+          sendResponse({ success: true, queued: false, updatedCount: ack.updatedCount || 0 });
+        } catch {
+          await enqueuePendingTagUpdate({ url: cleanUrl, date: targetDate, tag: newCategory, profileId });
+          sendResponse({ success: true, queued: true });
+        }
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
     return true;
   }
 

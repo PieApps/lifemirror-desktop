@@ -158,6 +158,30 @@
     {
       "raw_url": "https://admin:supersecret@internal.corp:8443/console?token=abc#view",
       "expected_url": "https://internal.corp:8443/console"
+    },
+    {
+      "raw_url": "https://www.youtube.com/watch?v=Cmg2agnnyKA&t=42s&si=track123#t=10",
+      "expected_url": "https://www.youtube.com/watch?v=Cmg2agnnyKA"
+    },
+    {
+      "raw_url": "https://www.youtube.com/watch?list=PLxyz&v=Cmg2agnnyKA&index=3",
+      "expected_url": "https://www.youtube.com/watch?v=Cmg2agnnyKA"
+    },
+    {
+      "raw_url": "https://www.youtube.com/playlist?si=abc&list=PLxyz",
+      "expected_url": "https://www.youtube.com/playlist?list=PLxyz"
+    },
+    {
+      "raw_url": "https://www.youtube.com/watch?t=10s",
+      "expected_url": "https://www.youtube.com/watch"
+    },
+    {
+      "raw_url": "https://www.youtube.com/results?search_query=private+medical+query",
+      "expected_url": "https://www.youtube.com/results"
+    },
+    {
+      "raw_url": "https://youtu.be/Cmg2agnnyKA?si=sharetoken&t=15",
+      "expected_url": "https://youtu.be/Cmg2agnnyKA"
     }
   ],
   "search_engine_vectors": [
@@ -180,6 +204,18 @@
       "host": "github.com",
       "raw_title": "PieApps/lifemirror-desktop: Privacy first timeline",
       "expected_title": "PieApps/lifemirror-desktop: Privacy first timeline"
+    },
+    {
+      "host": "www.youtube.com",
+      "url": "https://www.youtube.com/results?search_query=private+medical+query",
+      "raw_title": "private medical query - YouTube",
+      "expected_title": "YouTube Search"
+    },
+    {
+      "host": "www.youtube.com",
+      "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+      "raw_title": "LifeMirror Demo - YouTube",
+      "expected_title": "LifeMirror Demo - YouTube"
     }
   ]
 }

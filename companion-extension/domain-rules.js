@@ -134,8 +134,39 @@ function hostMatches(candidateHost, ruleDomain, includeSubdomains = true) {
   return cand.endsWith(`.${rule}`);
 }
 
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtube-nocookie.com"
+]);
+
+function getYoutubeAllowedParam(parsed) {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+  const path = parsed.pathname.toLowerCase();
+  if (path === "/watch") return "v";
+  if (path === "/playlist") return "list";
+  return null;
+}
+
+/**
+ * Checks whether a value is a navigable hostname (requires a dot, except localhost).
+ * Rejects bare words like "other", browser names, and category labels with spaces/emojis.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isNavigableHostname(value) {
+  if (!value || typeof value !== "string") return false;
+  const clean = value.trim().toLowerCase().replace(/\.+$/, "");
+  if (!clean || /\s/.test(clean)) return false;
+  if (clean === "localhost") return true;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(clean);
+}
+
 /**
  * Strips query parameters, hash fragments, and embedded authentication credentials from a URL.
+ * Preserves only allowlisted YouTube media identifiers (v on /watch, list on /playlist).
  * @param {string} rawUrl 
  * @returns {string}
  */
@@ -143,7 +174,15 @@ function sanitizeUrl(rawUrl) {
   if (!rawUrl) return "";
   try {
     const parsed = new URL(rawUrl);
-    parsed.search = "";
+    const allowedKey = getYoutubeAllowedParam(parsed);
+    const keptVal = allowedKey ? parsed.searchParams.get(allowedKey) : null;
+    if (allowedKey && keptVal) {
+      const kept = new URLSearchParams();
+      kept.set(allowedKey, keptVal);
+      parsed.search = `?${kept.toString()}`;
+    } else {
+      parsed.search = "";
+    }
     parsed.hash = "";
     parsed.username = "";
     parsed.password = "";
@@ -165,15 +204,32 @@ function sanitizeUrl(rawUrl) {
 }
 
 /**
- * Sanitizes page titles for search engines to prevent query terms from leaking.
+ * Sanitizes page titles for search engines (and YouTube search result pages)
+ * to prevent query terms from leaking.
  * @param {string} host 
  * @param {string} rawTitle 
+ * @param {string} [rawUrl=""]
  * @returns {string}
  */
-function sanitizePageTitle(host, rawTitle) {
+function sanitizePageTitle(host, rawTitle, rawUrl = "") {
   if (!host) return rawTitle || "";
-  let h = host.toLowerCase();
+  let h = host.toLowerCase().replace(/\.+$/, "");
   if (h.startsWith("www.")) h = h.slice(4);
+
+  if (YOUTUBE_HOSTS.has(h) && rawUrl) {
+    let path = "";
+    try {
+      path = new URL(rawUrl).pathname.toLowerCase();
+    } catch {
+      path = rawUrl.split("?")[0].split("#")[0].toLowerCase();
+    }
+    if (h === "music.youtube.com" && path === "/search") {
+      return "YouTube Music Search";
+    }
+    if (path === "/results") {
+      return "YouTube Search";
+    }
+  }
 
   if (h === "google.com" || h.startsWith("google.")) {
     return "Google Search";
@@ -217,6 +273,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     normalizeDomain,
     hostMatches,
+    isNavigableHostname,
     sanitizeUrl,
     sanitizePageTitle,
     BARE_SUFFIXES
@@ -227,6 +284,7 @@ if (typeof globalThis !== "undefined") {
   globalThis.LifeMirrorDomainRules = {
     normalizeDomain,
     hostMatches,
+    isNavigableHostname,
     sanitizeUrl,
     sanitizePageTitle,
     BARE_SUFFIXES

@@ -1,9 +1,23 @@
 import assert from "assert";
+import "../companion-extension/domain-rules.js";
 import "../companion-extension/search-utils.js";
 
+const { isNavigableHostname } = globalThis.LifeMirrorDomainRules;
 const { mapDesktopEventToSession, sessionMatchesQuery } = globalThis.LifeMirrorSearchUtils;
 
 console.log("🔍 Running Extension Search Verification Suite...");
+
+// 0. Test isNavigableHostname guards
+{
+  assert.strictEqual(isNavigableHostname("youtube.com"), true);
+  assert.strictEqual(isNavigableHostname("work.internal"), true);
+  assert.strictEqual(isNavigableHostname("127.0.0.1"), true);
+  assert.strictEqual(isNavigableHostname("localhost"), true);
+  assert.strictEqual(isNavigableHostname("other"), false, "'other' has no dot and must not be navigable");
+  assert.strictEqual(isNavigableHostname("💻 Development"), false, "Category tag must not be navigable");
+  assert.strictEqual(isNavigableHostname(""), false);
+  console.log("  ✅ Hostname navigability checks verified");
+}
 
 // 1. Test Desktop Event Mapping (primary_uri domain extraction before context_tag)
 {
@@ -15,11 +29,13 @@ console.log("🔍 Running Extension Search Verification Suite...");
     icon_url: "https://github.com/favicon.ico",
     timestamp: "2026-12-08T10:01:00Z",
     profile_label: "Work",
-    browser_name: "Chrome"
+    browser_name: "Chrome",
+    duration_seconds: 240
   });
 
   assert.strictEqual(mapped.domain, "github.com", "Domain should come from primary_uri hostname without www.");
   assert.strictEqual(mapped.tag, "💻 Development", "Tag should preserve context_tag");
+  assert.strictEqual(mapped.duration, 240, "Duration should preserve duration_seconds");
   assert.strictEqual(mapped.url, "https://www.github.com/pieapps/lifemirror-desktop/issues/42");
   assert.strictEqual(mapped.description, "Investigating sidepanel query bug");
 
@@ -28,7 +44,15 @@ console.log("🔍 Running Extension Search Verification Suite...");
     title: "Fallback Entry",
     context_tag: "work.internal"
   });
-  assert.strictEqual(fallbackMapped.domain, "work.internal", "Should fall back to context_tag when URI is invalid");
+  assert.strictEqual(fallbackMapped.domain, "work.internal", "Should fall back to context_tag when URI is invalid and tag is a hostname");
+
+  const categoryFallbackMapped = mapDesktopEventToSession({
+    primary_uri: "",
+    title: "Missing URI Entry",
+    context_tag: "💻 Development"
+  });
+  assert.strictEqual(categoryFallbackMapped.domain, "other", "Must NOT treat category emoji tag as domain");
+  assert.strictEqual(categoryFallbackMapped.tag, "💻 Development");
 
   const emptyMapped = mapDesktopEventToSession({});
   assert.strictEqual(emptyMapped.domain, "other", "Should fall back to 'other' when both URI and tag are missing");

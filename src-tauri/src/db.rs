@@ -199,6 +199,8 @@ pub struct SubSessionEvent {
     pub profile_label: Option<String>,
     #[serde(default)]
     pub browser_name: Option<String>,
+    #[serde(default)]
+    pub duration_seconds: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2514,13 +2516,15 @@ impl DbState {
                 processed BOOLEAN NOT NULL DEFAULT 0,
                 profile_id TEXT,
                 profile_label TEXT,
-                browser_name TEXT
+                browser_name TEXT,
+                duration_seconds INTEGER
             );",
             [],
         )?;
         let _ = conn.execute("ALTER TABLE sub_session_events ADD COLUMN profile_id TEXT;", []);
         let _ = conn.execute("ALTER TABLE sub_session_events ADD COLUMN profile_label TEXT;", []);
         let _ = conn.execute("ALTER TABLE sub_session_events ADD COLUMN browser_name TEXT;", []);
+        let _ = conn.execute("ALTER TABLE sub_session_events ADD COLUMN duration_seconds INTEGER;", []);
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sub_session_events_timestamp ON sub_session_events (timestamp);",
@@ -4050,7 +4054,7 @@ impl DbState {
         // Batch fetch all sub_events for all nodes on this day in 1 query
         let mut sub_map: std::collections::HashMap<i64, Vec<SubSessionEvent>> = std::collections::HashMap::new();
         let sub_sql = format!(
-            "SELECT sa.node_id, s.id, s.session_type, s.parent_app_name, s.title, s.primary_uri, s.icon_url, s.context_tag, s.metadata, s.timestamp, s.profile_id, s.profile_label, s.browser_name
+            "SELECT sa.node_id, s.id, s.session_type, s.parent_app_name, s.title, s.primary_uri, s.icon_url, s.context_tag, s.metadata, s.timestamp, s.profile_id, s.profile_label, s.browser_name, s.duration_seconds
              FROM sub_session_events s
              JOIN session_activities sa ON s.id = sa.raw_id
              WHERE sa.node_id IN ({}) AND sa.source = 'browser'
@@ -4074,6 +4078,7 @@ impl DbState {
                 profile_id: row.get(10).ok(),
                 profile_label: row.get(11).ok(),
                 browser_name: row.get(12).ok(),
+                duration_seconds: row.get(13).ok(),
             };
             Ok((node_id, event))
         })?;
@@ -4128,7 +4133,7 @@ impl DbState {
     pub fn get_sub_events_for_node(&self, node_id: i64) -> Result<Vec<crate::db::SubSessionEvent>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT s.id, s.session_type, s.parent_app_name, s.title, s.primary_uri, s.icon_url, s.context_tag, s.metadata, s.timestamp, s.profile_id, s.profile_label, s.browser_name
+            "SELECT s.id, s.session_type, s.parent_app_name, s.title, s.primary_uri, s.icon_url, s.context_tag, s.metadata, s.timestamp, s.profile_id, s.profile_label, s.browser_name, s.duration_seconds
              FROM sub_session_events s
              JOIN session_activities sa ON s.id = sa.raw_id
              WHERE sa.node_id = ?1 AND sa.source = 'browser'
@@ -4149,6 +4154,7 @@ impl DbState {
                 profile_id: row.get(9).ok(),
                 profile_label: row.get(10).ok(),
                 browser_name: row.get(11).ok(),
+                duration_seconds: row.get(12).ok(),
             })
         })?;
 
@@ -4301,9 +4307,9 @@ impl DbState {
         conn.execute(
             "INSERT INTO sub_session_events (
                 session_type, parent_app_name, title, primary_uri, icon_url,
-                context_tag, metadata, timestamp, profile_id, profile_label, browser_name
+                context_tag, metadata, timestamp, profile_id, profile_label, browser_name, duration_seconds
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 event.session_type,
                 event.parent_app_name,
@@ -4316,6 +4322,7 @@ impl DbState {
                 event.profile_id,
                 event.profile_label,
                 event.browser_name,
+                event.duration_seconds,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -4409,7 +4416,7 @@ impl DbState {
     pub fn get_sub_session_events_for_day(&self, date: &str) -> Result<Vec<SubSessionEvent>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, session_type, parent_app_name, title, primary_uri, icon_url, context_tag, metadata, timestamp, profile_id, profile_label, browser_name
+            "SELECT id, session_type, parent_app_name, title, primary_uri, icon_url, context_tag, metadata, timestamp, profile_id, profile_label, browser_name, duration_seconds
              FROM sub_session_events
              WHERE datetime(timestamp, 'localtime') >= datetime(?1 || ' 00:00:00')
                AND datetime(timestamp, 'localtime') <= datetime(?1 || ' 23:59:59', '+10 minutes')
@@ -4430,6 +4437,7 @@ impl DbState {
                 profile_id: row.get(9).ok(),
                 profile_label: row.get(10).ok(),
                 browser_name: row.get(11).ok(),
+                duration_seconds: row.get(12).ok(),
             })
         })?;
 
@@ -4478,7 +4486,7 @@ impl DbState {
 
         let mut sql = String::from(
             "SELECT id, session_type, parent_app_name, title, primary_uri, icon_url, \
-                    context_tag, metadata, timestamp, profile_id, profile_label, browser_name \
+                    context_tag, metadata, timestamp, profile_id, profile_label, browser_name, duration_seconds \
              FROM sub_session_events \
              WHERE 1=1"
         );
@@ -4553,6 +4561,7 @@ impl DbState {
                 profile_id: row.get(9).ok(),
                 profile_label: row.get(10).ok(),
                 browser_name: row.get(11).ok(),
+                duration_seconds: row.get(12).ok(),
             });
         }
 
@@ -4567,6 +4576,44 @@ impl DbState {
         Ok((events, next_cursor))
     }
 
+    pub fn update_sub_session_tag(
+        &self,
+        url: &str,
+        date: &str,
+        tag: &str,
+        profile_id: Option<&str>,
+    ) -> Result<usize> {
+        let clean_url = crate::domain_rules::sanitize_url(url);
+        let trimmed_date = date.trim();
+        let trimmed_tag = tag.trim();
+        if clean_url.is_empty() || trimmed_date.is_empty() || trimmed_tag.is_empty() {
+            return Ok(0);
+        }
+
+        let conn = self.conn.lock().unwrap();
+        let updated = if let Some(pid) = profile_id.filter(|p| !p.trim().is_empty()) {
+            conn.execute(
+                "UPDATE sub_session_events
+                 SET context_tag = ?1
+                 WHERE primary_uri = ?2
+                   AND datetime(timestamp, 'localtime') >= datetime(?3 || ' 00:00:00')
+                   AND datetime(timestamp, 'localtime') <= datetime(?3 || ' 23:59:59', '+10 minutes')
+                   AND profile_id = ?4",
+                params![trimmed_tag, clean_url, trimmed_date, pid],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE sub_session_events
+                 SET context_tag = ?1
+                 WHERE primary_uri = ?2
+                   AND datetime(timestamp, 'localtime') >= datetime(?3 || ' 00:00:00')
+                   AND datetime(timestamp, 'localtime') <= datetime(?3 || ' 23:59:59', '+10 minutes')",
+                params![trimmed_tag, clean_url, trimmed_date],
+            )?
+        };
+        Ok(updated)
+    }
+
     pub fn get_top_sites_summary(
         &self,
         date: Option<&str>,
@@ -4577,9 +4624,10 @@ impl DbState {
         let limit = limit.clamp(1, 50);
 
         let mut sql = String::from(
-            "SELECT COALESCE(context_tag, 'other') AS domain, \
+            "SELECT primary_uri, \
                     icon_url, \
-                    COUNT(*) AS visit_count \
+                    context_tag, \
+                    COALESCE(duration_seconds, 60) AS dur \
              FROM sub_session_events \
              WHERE primary_uri IS NOT NULL AND primary_uri != ''"
         );
@@ -4601,27 +4649,60 @@ impl DbState {
             }
         }
 
-        sql.push_str(" GROUP BY domain ORDER BY visit_count DESC LIMIT ?");
-        params.push(Box::new(limit as i64));
+        sql.push_str(" ORDER BY timestamp ASC");
 
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query(param_refs.as_slice())?;
 
-        let mut entries = Vec::new();
+        let mut by_domain: std::collections::HashMap<String, TopSiteEntry> = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {
-            let domain: String = row.get(0)?;
+            let uri: String = row.get(0)?;
             let icon_url: Option<String> = row.get(1)?;
-            let count: i64 = row.get(2)?;
-            let total_seconds = count * 60;
-            entries.push(TopSiteEntry {
-                domain,
-                icon_url,
-                tag: None,
-                total_seconds,
-                visit_count: count,
+            let context_tag: Option<String> = row.get(2)?;
+            let dur: i64 = row.get(3)?;
+
+            let extracted = extract_domain(&uri);
+            let domain = if extracted.is_empty() {
+                "other".to_string()
+            } else {
+                extracted
+            };
+
+            let tag_opt = context_tag.and_then(|t| {
+                let trimmed = t.trim().to_string();
+                if trimmed.is_empty() || trimmed == domain {
+                    None
+                } else {
+                    Some(trimmed)
+                }
             });
+
+            let entry = by_domain.entry(domain.clone()).or_insert_with(|| TopSiteEntry {
+                domain,
+                icon_url: None,
+                tag: None,
+                total_seconds: 0,
+                visit_count: 0,
+            });
+            entry.visit_count += 1;
+            entry.total_seconds += dur.max(0);
+            if let Some(icon) = icon_url.filter(|s| !s.trim().is_empty()) {
+                entry.icon_url = Some(icon);
+            }
+            if let Some(tag_val) = tag_opt {
+                entry.tag = Some(tag_val);
+            }
         }
+
+        let mut entries: Vec<TopSiteEntry> = by_domain.into_values().collect();
+        entries.sort_by(|a, b| {
+            b.visit_count
+                .cmp(&a.visit_count)
+                .then_with(|| b.total_seconds.cmp(&a.total_seconds))
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
+        entries.truncate(limit);
 
         Ok(entries)
     }
@@ -4686,42 +4767,53 @@ impl DbState {
             format!("WHERE {}", conditions.join(" AND "))
         };
 
-        let count_sql = format!(
-            "SELECT COUNT(*), COUNT(DISTINCT context_tag) FROM sub_session_events {}",
+        let summary_sql = format!(
+            "SELECT primary_uri, \
+                    context_tag, \
+                    COALESCE(duration_seconds, 60) AS dur, \
+                    CAST(strftime('%H', datetime(timestamp, 'localtime')) AS INTEGER) AS hour \
+             FROM sub_session_events {}",
             where_clause
         );
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let mut stmt = conn.prepare(&count_sql)?;
-        let (total_count, domains_count): (i64, i64) = stmt.query_row(param_refs.as_slice(), |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+        let mut stmt = conn.prepare(&summary_sql)?;
+        let mut rows = stmt.query(param_refs.as_slice())?;
 
-        let hourly_sql = format!(
-            "SELECT CAST(strftime('%H', datetime(timestamp, 'localtime')) AS INTEGER) as hour, \
-                    COUNT(*) as cnt \
-             FROM sub_session_events \
-             {} \
-             GROUP BY hour",
-            where_clause
-        );
-        let mut hourly_stmt = conn.prepare(&hourly_sql)?;
-        let mut hourly_rows = hourly_stmt.query(param_refs.as_slice())?;
+        let mut total_count: i64 = 0;
+        let mut total_active_seconds: i64 = 0;
+        let mut distinct_domains: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut hourly = vec![0i64; 24];
 
-        while let Some(row) = hourly_rows.next()? {
-            let hour: Option<usize> = row.get(0)?;
-            let cnt: i64 = row.get(1)?;
+        while let Some(row) = rows.next()? {
+            let primary_uri: Option<String> = row.get(0)?;
+            let context_tag: Option<String> = row.get(1)?;
+            let dur: i64 = row.get(2)?;
+            let hour: Option<usize> = row.get(3)?;
+
+            total_count += 1;
+            total_active_seconds += dur.max(0);
+
             if let Some(h) = hour {
                 if h < 24 {
-                    hourly[h] = cnt;
+                    hourly[h] += 1;
                 }
+            }
+
+            let dom = primary_uri
+                .as_deref()
+                .map(extract_domain)
+                .unwrap_or_default();
+            if !dom.is_empty() {
+                distinct_domains.insert(dom);
+            } else if let Some(tag) = context_tag.filter(|t| !t.trim().is_empty()) {
+                distinct_domains.insert(tag);
             }
         }
 
         Ok(DesktopTodaySummary {
-            total_active_seconds: total_count * 60,
+            total_active_seconds,
             context_switches: total_count,
-            domains_count,
+            domains_count: distinct_domains.len() as i64,
             hourly,
         })
     }
@@ -5748,6 +5840,7 @@ mod tests {
             profile_id: None,
             profile_label: None,
             browser_name: None,
+            duration_seconds: None,
         };
         db.insert_sub_session_event(&sub1).unwrap();
 
@@ -5828,6 +5921,7 @@ mod tests {
                 profile_id: Some("prof_work".to_string()),
                 profile_label: Some("Work".to_string()),
                 browser_name: Some("Chrome".to_string()),
+                duration_seconds: None,
             }).unwrap();
         }
 
@@ -5845,6 +5939,7 @@ mod tests {
                 profile_id: Some("prof_personal".to_string()),
                 profile_label: Some("Personal".to_string()),
                 browser_name: Some("Brave".to_string()),
+                duration_seconds: None,
             }).unwrap();
         }
 
@@ -5918,6 +6013,7 @@ mod tests {
             profile_id: Some("prof_1".to_string()),
             profile_label: Some("Work".to_string()),
             browser_name: Some("Chrome".to_string()),
+            duration_seconds: None,
         }).unwrap();
 
         db.insert_sub_session_event(&SubSessionEvent {
@@ -5933,6 +6029,7 @@ mod tests {
             profile_id: Some("prof_1".to_string()),
             profile_label: Some("Work".to_string()),
             browser_name: Some("Chrome".to_string()),
+            duration_seconds: None,
         }).unwrap();
 
         db.insert_sub_session_event(&SubSessionEvent {
@@ -5948,6 +6045,7 @@ mod tests {
             profile_id: Some("prof_1".to_string()),
             profile_label: Some("Work".to_string()),
             browser_name: Some("Chrome".to_string()),
+            duration_seconds: None,
         }).unwrap();
 
         // Multi-token AND match spanning URI + description
@@ -5983,6 +6081,153 @@ mod tests {
         assert_eq!(dev_page2.len(), 1);
         assert_eq!(dev_page2[0].title, "Fix search issue #42");
         assert!(cur2.is_none());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_top_sites_extracts_domain_and_preserves_category_tag() {
+        let temp_dir = std::env::temp_dir().join(format!("lifemirror_test_top_sites_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("test.db");
+
+        let key_store = MockKeyStore::new();
+        let db = DbState::init_or_migrate(&db_path, &key_store).unwrap();
+
+        let ts1 = "2026-12-08T10:00:00Z";
+        let ts2 = "2026-12-08T10:15:00Z";
+        let ts3 = "2026-12-08T10:30:00Z";
+        let local_date = chrono::DateTime::parse_from_rfc3339(ts1)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Chrome".to_string()),
+            title: "Video 1".to_string(),
+            primary_uri: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+            icon_url: Some("https://youtube.com/favicon.ico".to_string()),
+            context_tag: Some("🎬 Media / Learning".to_string()),
+            metadata: None,
+            timestamp: ts1.to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+            duration_seconds: Some(300),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Chrome".to_string()),
+            title: "Video 2".to_string(),
+            primary_uri: Some("https://www.youtube.com/watch?v=xyz789".to_string()),
+            icon_url: Some("https://youtube.com/favicon.ico".to_string()),
+            context_tag: Some("🎬 Media / Learning".to_string()),
+            metadata: None,
+            timestamp: ts2.to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+            duration_seconds: Some(900),
+        }).unwrap();
+
+        db.insert_sub_session_event(&SubSessionEvent {
+            id: None,
+            session_type: "Browser".to_string(),
+            parent_app_name: Some("Chrome".to_string()),
+            title: "Uncategorized Site".to_string(),
+            primary_uri: Some("https://example.org/docs".to_string()),
+            icon_url: None,
+            context_tag: Some("🌐 Other".to_string()),
+            metadata: None,
+            timestamp: ts3.to_string(),
+            profile_id: Some("prof_1".to_string()),
+            profile_label: Some("Work".to_string()),
+            browser_name: Some("Chrome".to_string()),
+            duration_seconds: Some(120),
+        }).unwrap();
+
+        let top = db.get_top_sites_summary(Some(&local_date), Some("prof_1"), 5).unwrap();
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].domain, "youtube.com");
+        assert_eq!(top[0].tag.as_deref(), Some("🎬 Media / Learning"));
+        assert_eq!(top[0].visit_count, 2);
+        assert_eq!(top[0].total_seconds, 1200);
+        assert_eq!(top[1].domain, "example.org");
+        assert_eq!(top[1].tag.as_deref(), Some("🌐 Other"));
+
+        let summary = db.get_desktop_today_summary(Some(&local_date), Some("prof_1")).unwrap();
+        assert_eq!(summary.domains_count, 2);
+        assert_eq!(summary.context_switches, 3);
+        assert_eq!(summary.total_active_seconds, 1320);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_update_sub_session_tag_by_url_and_date() {
+        let temp_dir = std::env::temp_dir().join(format!("lifemirror_test_retag_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let db_path = temp_dir.join("test.db");
+
+        let key_store = MockKeyStore::new();
+        let db = DbState::init_or_migrate(&db_path, &key_store).unwrap();
+
+        let today_ts1 = "2026-12-08T10:00:00Z";
+        let today_ts2 = "2026-12-08T14:00:00Z";
+        let yesterday_ts = "2026-12-07T10:00:00Z";
+        let target_date = chrono::DateTime::parse_from_rfc3339(today_ts1)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
+
+        // Two visits to the same video today, one visit to a different video today, one visit yesterday
+        for (uri, ts) in [
+            ("https://www.youtube.com/watch?v=vidA", today_ts1),
+            ("https://www.youtube.com/watch?v=vidA", today_ts2),
+            ("https://www.youtube.com/watch?v=vidB", today_ts1),
+            ("https://www.youtube.com/watch?v=vidA", yesterday_ts),
+        ] {
+            db.insert_sub_session_event(&SubSessionEvent {
+                id: None,
+                session_type: "Browser".to_string(),
+                parent_app_name: Some("Chrome".to_string()),
+                title: "Video".to_string(),
+                primary_uri: Some(uri.to_string()),
+                icon_url: None,
+                context_tag: Some("🎬 Media / Learning".to_string()),
+                metadata: None,
+                timestamp: ts.to_string(),
+                profile_id: Some("prof_1".to_string()),
+                profile_label: Some("Work".to_string()),
+                browser_name: Some("Chrome".to_string()),
+                duration_seconds: Some(120),
+            }).unwrap();
+        }
+
+        // Revise vidA on target_date (with extra tracking params in input URL)
+        let updated = db.update_sub_session_tag(
+            "https://www.youtube.com/watch?v=vidA&t=30s",
+            &target_date,
+            "💻 Development",
+            Some("prof_1"),
+        ).unwrap();
+        assert_eq!(updated, 2, "Must update both entries for vidA on target_date");
+
+        let (dev_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, None, Some("💻 Development")
+        ).unwrap();
+        assert_eq!(dev_hits.len(), 2);
+
+        let (media_hits, _) = db.get_sub_session_events_cursor_filtered(
+            None, Some("prof_1"), None, 10, None, Some("🎬 Media / Learning")
+        ).unwrap();
+        assert_eq!(media_hits.len(), 2, "vidB today and vidA yesterday must remain Media");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

@@ -114,12 +114,38 @@ export function hostMatches(candidateHost: string, ruleDomain: string, includeSu
   return cand.endsWith(`.${rule}`);
 }
 
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtube-nocookie.com"
+]);
+
+function getYoutubeAllowedParam(parsed: URL): string | null {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+  const path = parsed.pathname.toLowerCase();
+  if (path === "/watch") return "v";
+  if (path === "/playlist") return "list";
+  return null;
+}
+
 export function sanitizeUrl(rawUrl: string): string {
   if (!rawUrl) return "";
   try {
     const parsed = new URL(rawUrl);
-    parsed.search = "";
+    const allowedKey = getYoutubeAllowedParam(parsed);
+    const keptVal = allowedKey ? parsed.searchParams.get(allowedKey) : null;
+    if (allowedKey && keptVal) {
+      const kept = new URLSearchParams();
+      kept.set(allowedKey, keptVal);
+      parsed.search = `?${kept.toString()}`;
+    } else {
+      parsed.search = "";
+    }
     parsed.hash = "";
+    parsed.username = "";
+    parsed.password = "";
     return parsed.toString();
   } catch {
     let clean = rawUrl;

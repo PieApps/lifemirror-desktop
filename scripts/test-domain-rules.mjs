@@ -52,7 +52,7 @@ console.log(`✅ Passed ${vectors.url_sanitization_vectors.length} URL sanitizat
 
 // 4. Search Engine vectors
 for (const s of vectors.search_engine_vectors) {
-  const title = sanitizePageTitle(s.host, s.raw_title);
+  const title = sanitizePageTitle(s.host, s.raw_title, s.url || "");
   if (title !== s.expected_title) {
     console.error(`❌ Mismatch for search engine '${s.host}': expected ${s.expected_title}, got ${title}`);
     process.exit(1);

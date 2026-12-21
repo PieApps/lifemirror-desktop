@@ -3,6 +3,21 @@
  * Shared across Side Panel UI and Node verification tests.
  */
 
+function isHostnameFallback(value) {
+  if (
+    typeof globalThis !== "undefined" &&
+    globalThis.LifeMirrorDomainRules &&
+    typeof globalThis.LifeMirrorDomainRules.isNavigableHostname === "function"
+  ) {
+    return globalThis.LifeMirrorDomainRules.isNavigableHostname(value);
+  }
+  if (!value || typeof value !== "string") return false;
+  const clean = value.trim().toLowerCase().replace(/\.+$/, "");
+  if (!clean || /\s/.test(clean)) return false;
+  if (clean === "localhost") return true;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(clean);
+}
+
 /**
  * Maps a raw sub_session_events record from the Desktop SQLite host into
  * the normalized session shape rendered by the Side Panel stream.
@@ -17,7 +32,8 @@ function mapDesktopEventToSession(ev) {
     } catch {}
   }
   if (!domain) {
-    domain = (ev && ev.context_tag) || "other";
+    const candidateTag = ev && ev.context_tag;
+    domain = isHostnameFallback(candidateTag) ? candidateTag.trim() : "other";
   }
 
   return {
@@ -28,7 +44,9 @@ function mapDesktopEventToSession(ev) {
     tag: (ev && ev.context_tag) || "🌐 Other",
     favIconUrl: (ev && ev.icon_url) || "",
     timestamp: ev && ev.timestamp,
-    duration: 60,
+    duration: (ev && typeof ev.duration_seconds === "number" && ev.duration_seconds > 0)
+      ? ev.duration_seconds
+      : 60,
     profile_label: ev && ev.profile_label,
     browser_name: ev && ev.browser_name
   };

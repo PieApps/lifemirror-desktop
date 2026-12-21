@@ -157,6 +157,13 @@ enum NativeHostMsg {
         date: Option<String>,
         profile_id: Option<String>,
     },
+    UpdateTag {
+        request_id: String,
+        url: String,
+        date: String,
+        tag: String,
+        profile_id: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -333,6 +340,21 @@ struct ConsumerState {
     prev_time: Option<chrono::DateTime<Utc>>,
     prev_tracking_active: Option<bool>,
     parent_browser: String,
+}
+
+fn is_generic_title(title: &str) -> bool {
+    let t = title.trim();
+    t.is_empty() || matches!(t, "Web Page" | "YouTube" | "Untitled Tab")
+}
+
+fn profiles_match(a: Option<&str>, b: Option<&str>) -> bool {
+    a.unwrap_or("").trim() == b.unwrap_or("").trim()
+}
+
+fn local_date_of_timestamp(ts: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .ok()
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
 }
 
 fn process_native_message<W: Write>(
@@ -517,6 +539,53 @@ fn process_native_message<W: Write>(
                 write_native_json(writer, &resp);
             }
         },
+        NativeHostMsg::UpdateTag {
+            request_id,
+            url,
+            date,
+            tag,
+            profile_id,
+        } => {
+            let clean_url = crate::domain_rules::sanitize_url(&url);
+            let trimmed_date = date.trim();
+            let trimmed_tag = tag.trim();
+            if !clean_url.is_empty() && !trimmed_date.is_empty() && !trimmed_tag.is_empty() {
+                if let Some(prev) = state.prev_event.as_mut() {
+                    let uri_matches = prev.primary_uri.as_deref() == Some(clean_url.as_str());
+                    let prof_matches = profile_id
+                        .as_deref()
+                        .map(|p| p.trim())
+                        .filter(|p| !p.is_empty())
+                        .is_none_or(|p| profiles_match(prev.profile_id.as_deref(), Some(p)));
+                    let date_matches = local_date_of_timestamp(&prev.timestamp)
+                        .as_deref()
+                        == Some(trimmed_date);
+                    if uri_matches && prof_matches && date_matches {
+                        prev.context_tag = Some(trimmed_tag.to_string());
+                    }
+                }
+            }
+
+            match db.update_sub_session_tag(&clean_url, trimmed_date, trimmed_tag, profile_id.as_deref()) {
+                Ok(updated_count) => {
+                    let resp = serde_json::json!({
+                        "event": "tag_updated",
+                        "requestId": request_id,
+                        "updatedCount": updated_count,
+                    });
+                    write_native_json(writer, &resp);
+                }
+                Err(e) => {
+                    let resp = serde_json::json!({
+                        "event": "tag_updated",
+                        "requestId": request_id,
+                        "error": e.to_string(),
+                        "updatedCount": 0,
+                    });
+                    write_native_json(writer, &resp);
+                }
+            }
+        }
         NativeHostMsg::Tab(payload) => {
             let is_tracking_active = db
                 .get_setting("tracking_active")
@@ -550,9 +619,10 @@ fn process_native_message<W: Write>(
 
             let domain = extract_domain(&payload.url);
             if db.is_domain_excluded(&domain) {
-                if let Some(prev) = state.prev_event.take() {
+                if let Some(mut prev) = state.prev_event.take() {
                     let duration = (now - state.prev_time.unwrap()).num_seconds();
                     if duration >= min_sub_session_duration {
+                        prev.duration_seconds = Some(duration);
                         let _ = db.insert_sub_session_event(&prev);
                     }
                 }
@@ -565,8 +635,11 @@ fn process_native_message<W: Write>(
             }
 
             let sanitized_url = crate::domain_rules::sanitize_url(&payload.url);
-            let sanitized_title =
-                crate::domain_rules::sanitize_page_title(&domain, &payload.title);
+            let sanitized_title = crate::domain_rules::sanitize_page_title_with_url(
+                &domain,
+                &payload.title,
+                &payload.url,
+            );
 
             let _ = db.set_setting("active_tab_url", &sanitized_url);
             let _ = db.set_setting("active_tab_title", &sanitized_title);
@@ -582,8 +655,8 @@ fn process_native_message<W: Write>(
                     .browserName
                     .clone()
                     .or_else(|| Some(state.parent_browser.clone())),
-                title: sanitized_title,
-                primary_uri: Some(sanitized_url),
+                title: sanitized_title.clone(),
+                primary_uri: Some(sanitized_url.clone()),
                 icon_url: payload.favIconUrl,
                 context_tag: payload.tag.or_else(|| {
                     if domain_tag.is_empty() {
@@ -611,14 +684,42 @@ fn process_native_message<W: Write>(
                     .browserName
                     .clone()
                     .or_else(|| Some(state.parent_browser.clone())),
+                duration_seconds: None,
             };
 
-            if let Some(prev) = state.prev_event.take() {
+            // In-place active session update (same URI and profile_id): preserves dwell timer and guards title quality
+            if let Some(prev) = state.prev_event.as_mut() {
+                let same_uri = prev.primary_uri.as_deref() == Some(sanitized_url.as_str());
+                let same_profile = profiles_match(
+                    prev.profile_id.as_deref(),
+                    event.profile_id.as_deref(),
+                );
+                if same_uri && same_profile {
+                    if !sanitized_title.trim().is_empty()
+                        && (is_generic_title(&prev.title) || !is_generic_title(&sanitized_title))
+                    {
+                        prev.title = sanitized_title;
+                    }
+                    if event.metadata.is_some() {
+                        prev.metadata = event.metadata;
+                    }
+                    if event.context_tag.is_some() {
+                        prev.context_tag = event.context_tag;
+                    }
+                    if event.icon_url.as_ref().is_some_and(|u| !u.trim().is_empty()) {
+                        prev.icon_url = event.icon_url;
+                    }
+                    return;
+                }
+            }
+
+            if let Some(mut prev) = state.prev_event.take() {
                 let duration = (now - state.prev_time.unwrap()).num_seconds();
-                if duration >= min_sub_session_duration
-                    && db.insert_sub_session_event(&prev).is_err()
-                {
-                    crate::logging::log_category_err("native-host", "insert_sub_session_failed");
+                if duration >= min_sub_session_duration {
+                    prev.duration_seconds = Some(duration);
+                    if db.insert_sub_session_event(&prev).is_err() {
+                        crate::logging::log_category_err("native-host", "insert_sub_session_failed");
+                    }
                 }
             }
 
@@ -737,6 +838,32 @@ fn parse_native_message(text_buffer: &[u8]) -> Option<NativeHostMsg> {
             .and_then(|v| serde_json::from_value::<Vec<crate::db::ExclusionEntry>>(v.clone()).ok())
             .map(|entries| NativeHostMsg::SyncExcludedDomains { entries }),
         "get_excluded_domains" => Some(NativeHostMsg::GetExcludedDomains),
+        "update_tag" => Some(NativeHostMsg::UpdateTag {
+            request_id: payload
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            url: payload
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: payload
+                .get("date")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            tag: payload
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            profile_id: payload
+                .get("profileId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        }),
         _ => None,
     }
 }
@@ -804,7 +931,11 @@ pub fn run_native_host_with_io<R: Read, W: Write + Send, K: KeyStore>(
             }
 
             // Flush final pending tab event on clean disconnect
-            if let Some(prev) = state.prev_event.take() {
+            if let Some(mut prev) = state.prev_event.take() {
+                if let Some(prev_time) = state.prev_time.take() {
+                    let duration = (Utc::now() - prev_time).num_seconds().max(1);
+                    prev.duration_seconds = Some(duration);
+                }
                 let _ = vault_session.with_db(|db| {
                     let is_incog_shutdown = db
                         .get_setting("incognito")
@@ -1204,6 +1335,155 @@ mod tests {
         ));
 
         drop(vm);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_native_host_youtube_in_place_update_and_retag_active_event() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_native_yt_retag_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let key = "yt_retag_test_key_0123456789";
+
+        {
+            let _db = DbState::new_with_key(&db_path, key).unwrap();
+        }
+        let store = MockKeyStore::with_key(key);
+        let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+        // 1. Open YouTube watch URL with generic title -> in-place update with real title ->
+        //    attempted downgrade to generic title (ignored) -> revise active event tag ->
+        //    switch to YouTube search results page (title masked, video flushed with revised tag!)
+        let mut reqs = Vec::new();
+        reqs.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA&t=42s",
+            "title": "YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000000000u64,
+            "profileId": "prof_1",
+            "profileLabel": "Work",
+            "browserName": "Chrome"
+        })));
+        reqs.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+            "title": "LifeMirror Demo - YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000001000u64,
+            "profileId": "prof_1"
+        })));
+        reqs.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+            "title": "YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000002000u64,
+            "profileId": "prof_1"
+        })));
+        reqs.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "update_tag",
+            "requestId": "tag-req-1",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA&si=share",
+            "date": today_local,
+            "tag": "🌐 Other",
+            "profileId": "prof_1"
+        })));
+        reqs.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/results?search_query=private+medical+query",
+            "title": "private medical query - YouTube",
+            "tag": "🌐 Other",
+            "timestamp": 1700000003000u64,
+            "profileId": "prof_1"
+        })));
+
+        let mut out = Vec::new();
+        run_native_host_with_io(db_path.clone(), &store, Cursor::new(reqs), &mut out).unwrap();
+        let frames = decode_native_frames(&out);
+        assert!(frames.iter().any(|f| {
+            f["event"] == "tag_updated"
+                && f["requestId"] == "tag-req-1"
+                && f["updatedCount"] == 0
+        }));
+
+        // Note: video stayed < 60s before switching to /results, so /results was flushed on disconnect
+        let db = DbState::open_existing_with_key(&db_path, key).unwrap();
+        let (other_events, _) = db
+            .get_sub_session_events_cursor_filtered(
+                None,
+                Some("prof_1"),
+                None,
+                10,
+                None,
+                Some("🌐 Other"),
+            )
+            .unwrap();
+        assert_eq!(other_events.len(), 1);
+        assert_eq!(
+            other_events[0].primary_uri.as_deref(),
+            Some("https://www.youtube.com/results")
+        );
+        assert_eq!(other_events[0].title, "YouTube Search");
+
+        // Verify active prev_event tag revision sticks when flushed on disconnect
+        let mut out2 = Vec::new();
+        let mut reqs2 = Vec::new();
+        reqs2.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA&t=5s",
+            "title": "YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000010000u64,
+            "profileId": "prof_1"
+        })));
+        reqs2.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+            "title": "LifeMirror Demo - YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000011000u64,
+            "profileId": "prof_1"
+        })));
+        reqs2.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "tab_activity",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+            "title": "YouTube",
+            "tag": "🎬 Media / Learning",
+            "timestamp": 1700000012000u64,
+            "profileId": "prof_1"
+        })));
+        reqs2.extend_from_slice(&encode_native_frame(&serde_json::json!({
+            "event": "update_tag",
+            "requestId": "tag-req-2",
+            "url": "https://www.youtube.com/watch?v=Cmg2agnnyKA",
+            "date": today_local,
+            "tag": "💻 Development",
+            "profileId": "prof_1"
+        })));
+        run_native_host_with_io(db_path.clone(), &store, Cursor::new(reqs2), &mut out2).unwrap();
+
+        let (dev_events, _) = db
+            .get_sub_session_events_cursor_filtered(
+                None,
+                Some("prof_1"),
+                None,
+                10,
+                None,
+                Some("💻 Development"),
+            )
+            .unwrap();
+        assert_eq!(dev_events.len(), 1);
+        assert_eq!(
+            dev_events[0].primary_uri.as_deref(),
+            Some("https://www.youtube.com/watch?v=Cmg2agnnyKA")
+        );
+        assert_eq!(dev_events[0].title, "LifeMirror Demo - YouTube");
+        assert_eq!(dev_events[0].context_tag.as_deref(), Some("💻 Development"));
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

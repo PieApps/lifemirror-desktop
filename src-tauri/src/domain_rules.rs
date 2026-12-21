@@ -118,11 +118,46 @@ pub fn host_matches(candidate_host: &str, rule_domain: &str, include_subdomains:
     cand.ends_with(&format!(".{rule}"))
 }
 
-/// Strips query parameters and hash fragments from a URL.
-/// Returns only scheme, host, port (if non-standard), and pathname.
+const YOUTUBE_HOSTS: &[&str] = &[
+    "youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtube-nocookie.com",
+];
+
+fn normalize_bare_host(host: &str) -> &str {
+    let h = host.strip_suffix('.').unwrap_or(host);
+    h.strip_prefix("www.").unwrap_or(h)
+}
+
+fn youtube_allowed_param(parsed: &Url) -> Option<&'static str> {
+    let host = parsed.host_str()?.to_lowercase();
+    let bare = normalize_bare_host(&host);
+    if !YOUTUBE_HOSTS.contains(&bare) {
+        return None;
+    }
+    match parsed.path().to_ascii_lowercase().as_str() {
+        "/watch" => Some("v"),
+        "/playlist" => Some("list"),
+        _ => None,
+    }
+}
+
+/// Strips query parameters and hash fragments from a URL, while preserving
+/// allowlisted YouTube media identifiers (`v` on `/watch`, `list` on `/playlist`).
 pub fn sanitize_url(raw_url: &str) -> String {
     if let Ok(mut parsed) = Url::parse(raw_url) {
-        parsed.set_query(None);
+        let kept_pair = youtube_allowed_param(&parsed).and_then(|allowed_key| {
+            parsed
+                .query_pairs()
+                .find(|(k, v)| k == allowed_key && !v.is_empty())
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        });
+        if let Some((k, v)) = kept_pair {
+            parsed.query_pairs_mut().clear().append_pair(&k, &v);
+        } else {
+            parsed.set_query(None);
+        }
         parsed.set_fragment(None);
         let _ = parsed.set_username("");
         let _ = parsed.set_password(None);
@@ -140,10 +175,29 @@ pub fn sanitize_url(raw_url: &str) -> String {
     }
 }
 
-/// Sanitizes page titles for search engines to prevent query terms from leaking.
-pub fn sanitize_page_title(host: &str, raw_title: &str) -> String {
-    let h = host.to_lowercase();
-    let h = h.strip_prefix("www.").unwrap_or(&h);
+/// Sanitizes page titles for search engines and YouTube search result pages
+/// to prevent query terms from leaking.
+pub fn sanitize_page_title_with_url(host: &str, raw_title: &str, raw_url: &str) -> String {
+    let h_lower = host.to_lowercase();
+    let h = normalize_bare_host(&h_lower);
+
+    if YOUTUBE_HOSTS.contains(&h) && !raw_url.is_empty() {
+        let path = if let Ok(parsed) = Url::parse(raw_url) {
+            parsed.path().to_ascii_lowercase()
+        } else {
+            raw_url
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        };
+        if h == "music.youtube.com" && path == "/search" {
+            return "YouTube Music Search".to_string();
+        }
+        if path == "/results" {
+            return "YouTube Search".to_string();
+        }
+    }
 
     if h == "google.com" || h.starts_with("google.") {
         return "Google Search".to_string();
@@ -182,6 +236,11 @@ pub fn sanitize_page_title(host: &str, raw_title: &str) -> String {
     raw_title.to_string()
 }
 
+/// Sanitizes page titles for search engines to prevent query terms from leaking.
+pub fn sanitize_page_title(host: &str, raw_title: &str) -> String {
+    sanitize_page_title_with_url(host, raw_title, "")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +272,8 @@ mod tests {
     #[derive(Deserialize)]
     struct SearchEngineVector {
         host: String,
+        #[serde(default)]
+        url: Option<String>,
         raw_title: String,
         expected_title: String,
     }
@@ -261,7 +322,11 @@ mod tests {
 
         // 4. Test search engine title vectors
         for s in vectors.search_engine_vectors {
-            let title = sanitize_page_title(&s.host, &s.raw_title);
+            let title = sanitize_page_title_with_url(
+                &s.host,
+                &s.raw_title,
+                s.url.as_deref().unwrap_or(""),
+            );
             assert_eq!(title, s.expected_title, "Mismatch for search engine '{}'", s.host);
         }
     }

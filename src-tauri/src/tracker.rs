@@ -349,6 +349,7 @@ fn flush_editor_event_to_db(
             profile_id: None,
             profile_label: None,
             browser_name: None,
+            duration_seconds: Some(duration),
         });
     }
 }

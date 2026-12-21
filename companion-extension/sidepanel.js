@@ -116,6 +116,7 @@ const btnUnexcludeActiveTab = document.getElementById("btn-unexclude-active-tab"
 const activeDomainTime = document.getElementById("active-domain-time");
 const todaySwitchesPreview = document.getElementById("today-switches-preview");
 let currentActiveDomain = "";
+let currentActiveUrl = "";
 
 // About Drawer & Profile Elements (Merged from Popup)
 const aboutDrawer = document.getElementById("about-drawer");
@@ -137,7 +138,7 @@ const loadMoreText = document.getElementById("load-more-text");
 
 let activeFilter = "all";
 let searchQuery = "";
-let reviseTargetDomain = null;
+let reviseTarget = null;
 let currentAnalytics = null;
 
 // Multi-Profile & Keyset Stream State
@@ -224,6 +225,52 @@ function safeEncodeUrl(url) {
   try { return encodeURI(decodeURI(url)); } catch { return encodeURI(url); }
 }
 
+function isNavigableHostname(value) {
+  return Boolean(
+    globalThis.LifeMirrorDomainRules &&
+    typeof globalThis.LifeMirrorDomainRules.isNavigableHostname === "function" &&
+    globalThis.LifeMirrorDomainRules.isNavigableHostname(value)
+  );
+}
+
+function isBareYoutubeWatchUrl(urlStr) {
+  if (!urlStr) return false;
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    return (
+      ["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"].includes(host) &&
+      u.pathname.toLowerCase() === "/watch" &&
+      !u.searchParams.get("v")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveSessionTitleHref(rawUrl, title, canNavigateDomain, domain) {
+  if (/^https?:\/\//i.test(rawUrl) && !isBareYoutubeWatchUrl(rawUrl)) {
+    return rawUrl;
+  }
+  if (isBareYoutubeWatchUrl(rawUrl)) {
+    const cleanTitle = (title || "").replace(/\s*-\s*YouTube$/i, "").trim();
+    if (cleanTitle && !/^(web page|youtube|untitled tab)$/i.test(cleanTitle)) {
+      return `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanTitle)}`;
+    }
+    return "https://www.youtube.com";
+  }
+  return canNavigateDomain ? `https://${domain}` : "";
+}
+
+function getLocalDateString(ts = Date.now()) {
+  const d = ts ? new Date(ts) : new Date();
+  if (isNaN(d.getTime())) return getLocalDateString(Date.now());
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function formatDuration(seconds) {
   if (!seconds || seconds < 60) return `${seconds || 0}s`;
   const m = Math.floor(seconds / 60);
@@ -280,7 +327,7 @@ function renderTopDomains(domainsInput = {}) {
       e.domain,
       {
         seconds: e.total_seconds || (e.visit_count * 60) || 60,
-        url: `https://${e.domain}`,
+        url: isNavigableHostname(e.domain) ? `https://${e.domain}` : "",
         title: e.domain,
         tag: e.tag || "🌐 Other",
         favIconUrl: e.icon_url || ""
@@ -324,22 +371,32 @@ function renderTopDomains(domainsInput = {}) {
     const item = document.createElement("div");
     item.className = "domain-item";
     const safeDom = escapeHtml(dom);
+    const canNavigate = isNavigableHostname(dom);
     const safeFavicon = data.favIconUrl && /^https?:\/\//i.test(data.favIconUrl)
       ? escapeHtml(safeEncodeUrl(data.favIconUrl))
       : DEFAULT_FAVICON;
-    const safeUrl = data.url && /^https?:\/\//i.test(data.url)
-      ? escapeHtml(safeEncodeUrl(data.url))
-      : `https://${safeDom}`;
-    item.innerHTML = `
-      <div class="domain-info">
-        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="domain-name domain-link" title="Open ${safeDom}">
+    const safeUrl = canNavigate
+      ? (data.url && /^https?:\/\//i.test(data.url) ? escapeHtml(safeEncodeUrl(data.url)) : `https://${safeDom}`)
+      : "";
+    const domainLabelHtml = canNavigate
+      ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="domain-name domain-link" title="Open ${safeDom}">
           <img class="domain-favicon" src="${safeFavicon}" alt="">
           <span>${safeDom}</span>
           <span class="link-arrow">↗</span>
-        </a>
+        </a>`
+      : `<div class="domain-name">
+          <img class="domain-favicon" src="${safeFavicon}" alt="">
+          <span>${safeDom}</span>
+        </div>`;
+    const excludeBtnHtml = canNavigate
+      ? `<button class="btn-exclude-domain" data-domain="${safeDom}" title="Exclude ${safeDom} from tracking" aria-label="Exclude domain">🚫</button>`
+      : "";
+    item.innerHTML = `
+      <div class="domain-info">
+        ${domainLabelHtml}
         <div class="domain-info-right">
           <span>${formatDuration(data.seconds)} (${pct}%)</span>
-          <button class="btn-exclude-domain" data-domain="${safeDom}" title="Exclude ${safeDom} from tracking" aria-label="Exclude domain">🚫</button>
+          ${excludeBtnHtml}
         </div>
       </div>
       <div class="domain-bar-bg">
@@ -451,26 +508,36 @@ function renderSessions(sessions = []) {
     const safeFavicon = session.favIconUrl && /^https?:\/\//i.test(session.favIconUrl)
       ? escapeHtml(safeEncodeUrl(session.favIconUrl))
       : DEFAULT_FAVICON;
-    const rawUrl = session.url || (session.domain ? `https://${session.domain}` : "");
-    const safeUrl = /^https?:\/\//i.test(rawUrl)
-      ? escapeHtml(safeEncodeUrl(rawUrl))
-      : "#";
+    const canNavigateDomain = isNavigableHostname(session.domain);
+    const rawUrl = session.url || (canNavigateDomain ? `https://${session.domain}` : "");
+    const resolvedTitleUrl = resolveSessionTitleHref(rawUrl, session.title, canNavigateDomain, session.domain);
+    const canNavigateTitle = /^https?:\/\//i.test(resolvedTitleUrl);
+    const safeUrl = canNavigateTitle ? escapeHtml(safeEncodeUrl(resolvedTitleUrl)) : "";
+    const canReviseSession = Boolean(session.url && /^https?:\/\//i.test(session.url));
     const safeTime = formatTimestamp(session.timestamp);
     const originBadgeHtml = (activeProfileScope === "all" && (session.profile_label || session.browser_name))
       ? `<span class="origin-badge">${escapeHtml(session.browser_name || "Browser")} • ${escapeHtml(session.profile_label || "Default")}</span>`
       : "";
+
+    const titleHtml = canNavigateTitle
+      ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="session-title-link" title="Open: ${safeTitle}">
+          <span>${safeTitle}</span>
+          <span class="link-arrow">↗</span>
+        </a>`
+      : `<span class="session-title" title="${safeTitle}">${safeTitle}</span>`;
+
+    const domainMetaHtml = canNavigateDomain
+      ? `<a href="https://${safeDomain}" target="_blank" rel="noopener noreferrer" class="session-domain-link">${safeDomain}</a>`
+      : `<span class="session-domain-text">${safeDomain}</span>`;
 
     item.innerHTML = `
       <div class="session-header">
         <div class="session-title-wrap">
           <img class="session-favicon" src="${safeFavicon}" alt="">
           <div class="session-body">
-            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="session-title-link" title="Open: ${safeTitle}">
-              <span>${safeTitle}</span>
-              <span class="link-arrow">↗</span>
-            </a>
+            ${titleHtml}
             <div class="session-meta">
-              <a href="https://${safeDomain}" target="_blank" rel="noopener noreferrer" class="session-domain-link">${safeDomain}</a>
+              ${domainMetaHtml}
               ${safeTime ? `<span class="meta-dot">•</span><span class="session-time">${safeTime}</span>` : ""}
               <span class="meta-dot">•</span>
               <span class="session-duration">${formatDuration(session.duration || 60)}</span>
@@ -479,12 +546,12 @@ function renderSessions(sessions = []) {
           </div>
         </div>
         <div class="session-card-actions">
-          <button class="tag-chip-btn" data-domain="${safeDomain}" title="Click to revise category">
+          ${canReviseSession ? `<button class="tag-chip-btn" data-domain="${safeDomain}" title="Click to revise category">
             <span>${safeTag}</span>
             <span class="tag-chip-arrow">▾</span>
-          </button>
-          <button class="btn-exclude-card" data-domain="${safeDomain}" title="Exclude domain from tracking" aria-label="Exclude domain">🚫</button>
-          <button class="btn-delete-card" data-domain="${safeDomain}" data-title="${safeTitle}" data-url="${safeUrl}" title="Remove this reflection" aria-label="Remove reflection">✕</button>
+          </button>` : ""}
+          ${canNavigateDomain ? `<button class="btn-exclude-card" data-domain="${safeDomain}" title="Exclude domain from tracking" aria-label="Exclude domain">🚫</button>` : ""}
+          <button class="btn-delete-card" data-domain="${safeDomain}" data-title="${safeTitle}" data-url="${escapeHtml(rawUrl)}" title="Remove this reflection" aria-label="Remove reflection">✕</button>
         </div>
       </div>
       ${hasDesc ? `<div class="session-desc">"${safeDesc}"</div>` : ""}
@@ -499,10 +566,16 @@ function renderSessions(sessions = []) {
 
     // Hook 1-click revise button
     const tagBtn = item.querySelector(".tag-chip-btn");
-    tagBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openRevisePopover(e.currentTarget, session.domain);
-    });
+    if (tagBtn) {
+      tagBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openRevisePopover(e.currentTarget, {
+          url: session.url,
+          date: getLocalDateString(session.timestamp || Date.now()),
+          domain: session.domain
+        });
+      });
+    }
 
     // Hook 1-click exclude button
     const excludeBtn = item.querySelector(".btn-exclude-card");
@@ -570,8 +643,9 @@ function renderSessions(sessions = []) {
 }
 
 // ── 1-Click Revise Popover ────────────────────────────────────────────────────
-function openRevisePopover(targetBtn, domain) {
-  reviseTargetDomain = domain;
+function openRevisePopover(targetBtn, target) {
+  reviseTarget = target && target.url ? target : null;
+  if (!reviseTarget) return;
   const rect = targetBtn.getBoundingClientRect();
   revisePopover.style.top = `${rect.bottom + 4}px`;
   revisePopover.style.left = `${Math.max(10, rect.left - 70)}px`;
@@ -581,15 +655,16 @@ function openRevisePopover(targetBtn, domain) {
 document.querySelectorAll(".popover-opt").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const newTag = btn.getAttribute("data-tag");
-    if (reviseTargetDomain && newTag) {
+    if (reviseTarget && reviseTarget.url && newTag) {
+      const target = reviseTarget;
+      revisePopover.classList.add("hidden");
       await chrome.runtime.sendMessage({
         action: "update_tag",
-        domain: reviseTargetDomain,
+        url: target.url,
+        date: target.date || getLocalDateString(),
         newCategory: newTag
       });
-      revisePopover.classList.add("hidden");
-      loadData(); // Re-render smoothly
-      updateActiveTabPreview();
+      await Promise.all([loadData(), updateActiveTabPreview()]);
     }
   });
 });
@@ -1009,7 +1084,7 @@ async function loadData() {
                 seconds: e.total_seconds || (e.visit_count * 60) || 60,
                 tag: e.tag || "🌐 Other",
                 title: e.domain,
-                url: `https://${e.domain}`
+                url: isNavigableHostname(e.domain) ? `https://${e.domain}` : ""
               };
             });
             currentAnalytics.domains = mappedDomains;
@@ -1631,6 +1706,7 @@ async function updateActiveTabPreview() {
       if (activeTabDesc) activeTabDesc.classList.add("hidden");
       if (tabExclusionWrap) tabExclusionWrap.classList.add("hidden");
       currentActiveDomain = "";
+      currentActiveUrl = "";
       return;
     }
 
@@ -1643,6 +1719,7 @@ async function updateActiveTabPreview() {
       if (tabExclusionWrap) tabExclusionWrap.classList.add("hidden");
       if (activeTabTagText) activeTabTagText.textContent = "Incognito";
       currentActiveDomain = "";
+      currentActiveUrl = "";
       return;
     }
 
@@ -1651,6 +1728,7 @@ async function updateActiveTabPreview() {
 
     if (isWebPage) {
       activeTabTitle.textContent = tab.title || "Untitled Tab";
+      currentActiveUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(urlStr);
       if (activeTabLink) {
         // SEC: Validate protocol before assigning to href to block javascript: URIs
         if (/^https?:\/\//i.test(urlStr)) {
@@ -1733,6 +1811,7 @@ async function updateActiveTabPreview() {
       if (tabExclusionWrap) tabExclusionWrap.classList.add("hidden");
       if (activeTabTagText) activeTabTagText.textContent = "Excluded";
       currentActiveDomain = "";
+      currentActiveUrl = "";
     }
   } catch (err) {
     console.warn("[LifeMirror] Active tab inspection warning:", err);
@@ -1743,8 +1822,12 @@ async function updateActiveTabPreview() {
 if (activeTabTagBtn) {
   activeTabTagBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!currentActiveDomain) return;
-    openRevisePopover(activeTabTagBtn, currentActiveDomain);
+    if (!currentActiveUrl) return;
+    openRevisePopover(activeTabTagBtn, {
+      url: currentActiveUrl,
+      date: getLocalDateString(),
+      domain: currentActiveDomain
+    });
   });
 }
 

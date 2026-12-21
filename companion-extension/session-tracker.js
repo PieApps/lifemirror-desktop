@@ -10,6 +10,11 @@ import { forwardTabActivity, isDesktopTracking, isConnected } from "./native-rpc
 const IDLE_THRESHOLD_SECONDS = 60;
 const MAX_META_CACHE = 150;
 const DAILY_KEYS_STORE = "daily_keys_index";
+const URL_OVERRIDES_STORE = "url_tag_overrides";
+const PENDING_TAG_UPDATES_STORE = "pending_tag_updates";
+const MAX_URL_OVERRIDES = 200;
+const URL_OVERRIDE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TITLE_DEBOUNCE_MS = 400;
 
 // ── Profile Identity State ──────────────────────────────────────────────────
 let profileId = null;
@@ -131,17 +136,69 @@ export async function restoreMetaCache() {
   }
 }
 
-export function setPageMeta(cleanTabUrl, sanitizedDesc) {
-  metaCache.set(cleanTabUrl, sanitizedDesc);
-  if (metaCache.size > MAX_META_CACHE) {
-    const firstKey = metaCache.keys().next().value;
-    metaCache.delete(firstKey);
+export function normalizeTabTitle(raw) {
+  return (raw || "")
+    .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, " ")
+    .replace(/^\(\d+\+?\)\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 150);
+}
+
+export function isGenericTitle(title) {
+  const t = (title || "").trim();
+  return !t || /^(web page|youtube|untitled tab)$/i.test(t);
+}
+
+export function getLocalDateString(ts = Date.now()) {
+  const d = new Date(ts);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function setPageMeta(cleanTabUrl, sanitizedDesc, sanitizedTitle = null) {
+  if (sanitizedDesc) {
+    metaCache.set(cleanTabUrl, sanitizedDesc);
+    if (metaCache.size > MAX_META_CACHE) {
+      const firstKey = metaCache.keys().next().value;
+      metaCache.delete(firstKey);
+    }
+    persistMetaCache();
   }
   if (currentSession && currentSession.url === cleanTabUrl) {
-    currentSession.description = sanitizedDesc;
-    persistActiveSession(currentSession);
+    let changed = false;
+    if (sanitizedDesc && currentSession.description !== sanitizedDesc) {
+      currentSession.description = sanitizedDesc;
+      changed = true;
+    }
+    if (
+      sanitizedTitle &&
+      sanitizedTitle !== currentSession.title &&
+      (isGenericTitle(currentSession.title) || !isGenericTitle(sanitizedTitle))
+    ) {
+      currentSession.title = sanitizedTitle;
+      changed = true;
+    }
+    if (changed) {
+      persistActiveSession(currentSession);
+      if (isConnected()) {
+        forwardTabActivity({
+          event: "tab_activity",
+          url: currentSession.url,
+          title: currentSession.title,
+          favIconUrl: currentSession.favIconUrl || "",
+          description: currentSession.description || null,
+          tag: currentSession.tag,
+          timestamp: Date.now(),
+          profileId: currentSession.profileId,
+          profileLabel: currentSession.profileLabel,
+          browserName: currentSession.browserName
+        });
+      }
+    }
   }
-  persistMetaCache();
 }
 
 // ── Domain Exclusion Rules Cache & Engine ─────────────────────────────────────
@@ -199,6 +256,83 @@ export function mergeEntries(existing, incoming) {
   return Array.from(map.values());
 }
 
+async function purgePrivacyStateForHost(domain, includeSubdomains = true) {
+  const cleanDomain = (domain || "").toLowerCase();
+  if (!cleanDomain) return;
+  try {
+    const res = await chrome.storage.local.get([
+      URL_OVERRIDES_STORE,
+      PENDING_TAG_UPDATES_STORE,
+      "tag_overrides"
+    ]);
+    const urlOverrides = res[URL_OVERRIDES_STORE];
+    let overridesChanged = false;
+    if (urlOverrides && typeof urlOverrides === "object") {
+      for (const u of Object.keys(urlOverrides)) {
+        const h = extractHostname(u);
+        if (h && globalThis.LifeMirrorDomainRules.hostMatches(h, cleanDomain, includeSubdomains)) {
+          delete urlOverrides[u];
+          overridesChanged = true;
+        }
+      }
+    }
+
+    const pending = Array.isArray(res[PENDING_TAG_UPDATES_STORE]) ? res[PENDING_TAG_UPDATES_STORE] : [];
+    const filteredPending = pending.filter((item) => {
+      const h = item && item.url ? extractHostname(item.url) : "";
+      return !h || !globalThis.LifeMirrorDomainRules.hostMatches(h, cleanDomain, includeSubdomains);
+    });
+    const pendingChanged = filteredPending.length !== pending.length;
+
+    const legacyOverrides = res.tag_overrides;
+    let legacyChanged = false;
+    if (legacyOverrides && typeof legacyOverrides === "object") {
+      for (const dom of Object.keys(legacyOverrides)) {
+        if (globalThis.LifeMirrorDomainRules.hostMatches(dom, cleanDomain, includeSubdomains)) {
+          delete legacyOverrides[dom];
+          legacyChanged = true;
+        }
+      }
+    }
+
+    const updates = {};
+    if (overridesChanged) updates[URL_OVERRIDES_STORE] = urlOverrides;
+    if (pendingChanged) updates[PENDING_TAG_UPDATES_STORE] = filteredPending;
+    if (legacyChanged) updates.tag_overrides = legacyOverrides;
+    if (Object.keys(updates).length > 0) {
+      await chrome.storage.local.set(updates);
+    }
+  } catch (err) {
+    console.warn("[LifeMirror] Purge privacy state by host warning:", err);
+  }
+}
+
+async function purgePrivacyStateForUrl(rawUrl) {
+  const cleanUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(rawUrl || "");
+  if (!cleanUrl) return;
+  try {
+    const res = await chrome.storage.local.get([URL_OVERRIDES_STORE, PENDING_TAG_UPDATES_STORE]);
+    const urlOverrides = res[URL_OVERRIDES_STORE];
+    let overridesChanged = false;
+    if (urlOverrides && typeof urlOverrides === "object" && Object.prototype.hasOwnProperty.call(urlOverrides, cleanUrl)) {
+      delete urlOverrides[cleanUrl];
+      overridesChanged = true;
+    }
+    const pending = Array.isArray(res[PENDING_TAG_UPDATES_STORE]) ? res[PENDING_TAG_UPDATES_STORE] : [];
+    const filteredPending = pending.filter((item) => !item || item.url !== cleanUrl);
+    const pendingChanged = filteredPending.length !== pending.length;
+
+    const updates = {};
+    if (overridesChanged) updates[URL_OVERRIDES_STORE] = urlOverrides;
+    if (pendingChanged) updates[PENDING_TAG_UPDATES_STORE] = filteredPending;
+    if (Object.keys(updates).length > 0) {
+      await chrome.storage.local.set(updates);
+    }
+  } catch (err) {
+    console.warn("[LifeMirror] Purge privacy state by URL warning:", err);
+  }
+}
+
 export async function purgeLocalDomainData(domain, includeSubdomains = true) {
   const cleanDomain = domain.toLowerCase();
   let purgedCount = 0;
@@ -249,6 +383,8 @@ export async function purgeLocalDomainData(domain, includeSubdomains = true) {
       currentSession = null;
       await persistActiveSession(null);
     }
+
+    await purgePrivacyStateForHost(cleanDomain, includeSubdomains);
   } catch (err) {
     console.error("[LifeMirror] Purge local domain data error:", err);
   }
@@ -435,6 +571,7 @@ const BASE_DOMAIN_CATEGORIES = {
   "web.whatsapp.com": "💬 Communications",
   "t.me": "💬 Communications",
   "youtube.com": "🎬 Media / Learning",
+  "youtu.be": "🎬 Media / Learning",
   "vimeo.com": "🎬 Media / Learning",
   "netflix.com": "🎬 Media / Learning",
   "spotify.com": "🎬 Media / Learning",
@@ -459,15 +596,38 @@ const BASE_DOMAIN_CATEGORIES = {
   "canva.com": "📝 Task & Writing"
 };
 
-export async function classifyTab(urlStr, titleStr, hostname) {
-  if (hostname) {
-    try {
-      const res = await chrome.storage.local.get(["tag_overrides"]);
-      if (res && res.tag_overrides && res.tag_overrides[hostname]) {
-        return res.tag_overrides[hostname];
-      }
-    } catch {}
+export function pruneUrlOverridesMap(map, now = Date.now()) {
+  if (!map || typeof map !== "object") return {};
+  const validEntries = [];
+  for (const [urlKey, entry] of Object.entries(map)) {
+    if (!entry || typeof entry.tag !== "string") continue;
+    const updatedAt = typeof entry.updatedAt === "number" ? entry.updatedAt : 0;
+    if (now - updatedAt <= URL_OVERRIDE_TTL_MS) {
+      validEntries.push([urlKey, { tag: entry.tag, updatedAt }]);
+    }
   }
+  validEntries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  if (validEntries.length > MAX_URL_OVERRIDES) {
+    validEntries.length = MAX_URL_OVERRIDES;
+  }
+  return Object.fromEntries(validEntries);
+}
+
+export async function classifyTab(urlStr, titleStr, hostname) {
+  const cleanUrl = urlStr ? globalThis.LifeMirrorDomainRules.sanitizeUrl(urlStr) : "";
+  try {
+    const res = await chrome.storage.local.get([URL_OVERRIDES_STORE, "tag_overrides"]);
+    const urlOverrides = res && res[URL_OVERRIDES_STORE];
+    if (cleanUrl && urlOverrides && urlOverrides[cleanUrl]) {
+      const entry = urlOverrides[cleanUrl];
+      if (entry && entry.tag && Date.now() - (entry.updatedAt || 0) <= URL_OVERRIDE_TTL_MS) {
+        return entry.tag;
+      }
+    }
+    if (hostname && res && res.tag_overrides && res.tag_overrides[hostname]) {
+      return res.tag_overrides[hostname];
+    }
+  } catch {}
 
   if (urlStr) {
     try {
@@ -586,6 +746,12 @@ export async function pruneOldData() {
       await chrome.storage.local.remove(keysToRemove);
       await removeDailyKeysFromIndex(keysToRemove);
     }
+
+    const overrideRes = await chrome.storage.local.get([URL_OVERRIDES_STORE]);
+    if (overrideRes && overrideRes[URL_OVERRIDES_STORE]) {
+      const pruned = pruneUrlOverridesMap(overrideRes[URL_OVERRIDES_STORE], now);
+      await chrome.storage.local.set({ [URL_OVERRIDES_STORE]: pruned });
+    }
   } catch (err) {
     console.error("[LifeMirror] Storage prune error:", err);
   }
@@ -677,31 +843,106 @@ export async function recordCompletedSession(session, durationSeconds) {
   }
 }
 
-export async function updateCategoryTag(domain, newCategory) {
-  if (!domain || !newCategory) return;
-  const todayKey = getTodayKey();
-  const res = await chrome.storage.local.get(["tag_overrides", todayKey]);
-  const overrides = res.tag_overrides || {};
-  overrides[domain] = newCategory;
+export async function updateCategoryTag({ url, date, newCategory }) {
+  const cleanUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(url || "");
+  if (!cleanUrl || !newCategory) return;
 
-  const dayRecord = res[todayKey];
-  if (dayRecord && dayRecord.domains && dayRecord.domains[domain]) {
-    dayRecord.domains[domain].tag = newCategory;
+  const targetDate = (date || getLocalDateString()).trim();
+  const dailyKey = `daily_${targetDate}`;
+  const hostname = extractHostname(cleanUrl);
+  const now = Date.now();
+
+  const res = await chrome.storage.local.get([URL_OVERRIDES_STORE, dailyKey]);
+  let urlOverrides = res[URL_OVERRIDES_STORE] || {};
+  if (!isDomainExcluded(hostname)) {
+    urlOverrides[cleanUrl] = { tag: newCategory, updatedAt: now };
+    urlOverrides = pruneUrlOverridesMap(urlOverrides, now);
   }
-  if (dayRecord && dayRecord.recentSessions) {
+
+  const dayRecord = res[dailyKey];
+  if (dayRecord && Array.isArray(dayRecord.recentSessions)) {
     dayRecord.recentSessions.forEach((s) => {
-      if (s.domain === domain) s.tag = newCategory;
+      if (s && s.url && globalThis.LifeMirrorDomainRules.sanitizeUrl(s.url) === cleanUrl) {
+        s.tag = newCategory;
+      }
     });
   }
 
   await chrome.storage.local.set({
-    tag_overrides: overrides,
-    ...(dayRecord ? { [todayKey]: dayRecord } : {})
+    [URL_OVERRIDES_STORE]: urlOverrides,
+    ...(dayRecord ? { [dailyKey]: dayRecord } : {})
   });
 
-  if (currentSession && currentSession.domain === domain) {
+  if (
+    currentSession &&
+    currentSession.url === cleanUrl &&
+    getLocalDateString(currentSession.startTime) === targetDate
+  ) {
     currentSession.tag = newCategory;
+    await persistActiveSession(currentSession);
   }
+}
+
+export async function enqueuePendingTagUpdate({ url, date, tag, profileId }) {
+  const cleanUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(url || "");
+  const targetDate = (date || getLocalDateString()).trim();
+  if (!cleanUrl || !targetDate || !tag) return;
+  const hostname = extractHostname(cleanUrl);
+  if (isDomainExcluded(hostname)) return;
+
+  const res = await chrome.storage.local.get([PENDING_TAG_UPDATES_STORE]);
+  const existing = Array.isArray(res[PENDING_TAG_UPDATES_STORE]) ? res[PENDING_TAG_UPDATES_STORE] : [];
+  const key = `${profileId || ""}|${targetDate}|${cleanUrl}`;
+  const deduped = existing.filter(
+    (item) => item && `${item.profileId || ""}|${item.date}|${item.url}` !== key
+  );
+  deduped.push({
+    url: cleanUrl,
+    date: targetDate,
+    tag,
+    profileId: profileId || null,
+    queuedAt: Date.now()
+  });
+  await chrome.storage.local.set({ [PENDING_TAG_UPDATES_STORE]: deduped });
+}
+
+export async function flushPendingTagUpdates(rpcFn) {
+  if (typeof rpcFn !== "function" || !isConnected()) return 0;
+  const res = await chrome.storage.local.get([PENDING_TAG_UPDATES_STORE]);
+  const queue = Array.isArray(res[PENDING_TAG_UPDATES_STORE]) ? res[PENDING_TAG_UPDATES_STORE] : [];
+  if (queue.length === 0) return 0;
+
+  const remaining = [];
+  let flushedCount = 0;
+
+  for (const item of queue) {
+    if (!item || !item.url || !item.date || !item.tag) continue;
+    const hostname = extractHostname(item.url);
+    if (isDomainExcluded(hostname)) continue;
+
+    try {
+      const ack = await rpcFn(
+        {
+          event: "update_tag",
+          url: item.url,
+          date: item.date,
+          tag: item.tag,
+          profileId: item.profileId || null
+        },
+        2500
+      );
+      if (ack && !ack.error) {
+        flushedCount++;
+      } else {
+        remaining.push(item);
+      }
+    } catch {
+      remaining.push(item);
+    }
+  }
+
+  await chrome.storage.local.set({ [PENDING_TAG_UPDATES_STORE]: remaining });
+  return flushedCount;
 }
 
 export async function deleteSingleSession(domain, title, url) {
@@ -725,6 +966,7 @@ export async function deleteSingleSession(domain, title, url) {
       await chrome.storage.local.set({ [todayKey]: dayRecord });
     }
   }
+  await purgePrivacyStateForUrl(url);
 }
 
 export async function clearLocalData() {
@@ -738,8 +980,50 @@ export async function clearLocalData() {
 
 // ── Tab Activity Tracking ────────────────────────────────────────────────────
 let _sessionLock = Promise.resolve();
+const titleDebounceTimers = new Map();
+
+export function clearTitleDebounce(tabId) {
+  const timer = titleDebounceTimers.get(tabId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    titleDebounceTimers.delete(tabId);
+  }
+}
+
+export function waitForSessionQueue() {
+  return _sessionLock;
+}
 
 export function queueSessionActivity(tabId, changeInfo, tab) {
+  const isTitleOnlyUpdate = Boolean(
+    changeInfo &&
+    changeInfo.title &&
+    !changeInfo.url &&
+    changeInfo.status !== "complete" &&
+    !changeInfo.favIconUrl
+  );
+
+  if (isTitleOnlyUpdate) {
+    if (!tab || !tab.active || tab.incognito) return;
+    clearTitleDebounce(tabId);
+    const timer = setTimeout(() => {
+      titleDebounceTimers.delete(tabId);
+      const resolveTab =
+        typeof chrome !== "undefined" && chrome.tabs && typeof chrome.tabs.get === "function"
+          ? chrome.tabs.get(tabId).catch(() => tab)
+          : Promise.resolve(tab);
+      resolveTab.then((latestTab) => {
+        if (!latestTab) return;
+        _sessionLock = _sessionLock
+          .then(() => reportTabActivity(tabId, { ...changeInfo, _debouncedTitle: true }, latestTab))
+          .catch(() => {});
+      });
+    }, TITLE_DEBOUNCE_MS);
+    titleDebounceTimers.set(tabId, timer);
+    return;
+  }
+
+  clearTitleDebounce(tabId);
   _sessionLock = _sessionLock
     .then(() => reportTabActivity(tabId, changeInfo, tab))
     .catch(() => {});
@@ -760,7 +1044,12 @@ export async function reportTabActivity(tabId, changeInfo, tab) {
     return;
   }
 
-  const isReady = !changeInfo || changeInfo.status === "complete" || Boolean(changeInfo.favIconUrl);
+  const isReady =
+    !changeInfo ||
+    changeInfo.status === "complete" ||
+    Boolean(changeInfo.favIconUrl) ||
+    Boolean(changeInfo.url) ||
+    Boolean(changeInfo._debouncedTitle);
   if (!tab.active || !isReady) return;
 
   const url = tab.url || "";
@@ -782,12 +1071,8 @@ export async function reportTabActivity(tabId, changeInfo, tab) {
   }
 
   const cleanUrl = globalThis.LifeMirrorDomainRules.sanitizeUrl(url);
-  const rawTitle = (tab.title || hostname || "Web Page")
-    .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 150);
-  const sanitizedTitle = globalThis.LifeMirrorDomainRules.sanitizePageTitle(hostname, rawTitle);
+  const rawTitle = normalizeTabTitle(tab.title || hostname || "Web Page");
+  const sanitizedTitle = globalThis.LifeMirrorDomainRules.sanitizePageTitle(hostname, rawTitle, url);
   const category = await classifyTab(url, sanitizedTitle, hostname);
   const description = metaCache.get(url) || metaCache.get(cleanUrl) || null;
 
@@ -812,9 +1097,36 @@ export async function reportTabActivity(tabId, changeInfo, tab) {
   }
 
   if (currentSession && currentSession.url === cleanUrl && !isUserIdle) {
+    let updated = false;
     if (description && !currentSession.description) {
       currentSession.description = description;
+      updated = true;
+    }
+    if (
+      sanitizedTitle &&
+      sanitizedTitle !== currentSession.title &&
+      (isGenericTitle(currentSession.title) || !isGenericTitle(sanitizedTitle))
+    ) {
+      currentSession.title = sanitizedTitle;
+      currentSession.tag = category;
+      updated = true;
+    }
+    if (updated) {
       await persistActiveSession(currentSession);
+      if (isConnected()) {
+        forwardTabActivity({
+          event: "tab_activity",
+          url: cleanUrl,
+          title: currentSession.title,
+          favIconUrl: tab.favIconUrl || currentSession.favIconUrl || "",
+          description: currentSession.description || null,
+          tag: currentSession.tag,
+          timestamp: Date.now(),
+          profileId: profileId,
+          profileLabel: profileLabel,
+          browserName: browserName
+        });
+      }
     }
     return;
   }
