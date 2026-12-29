@@ -28,6 +28,7 @@ companion-extension/
 ├── native-rpc.js                    # Native messaging RPC module (circuit breaker, protocol framing, auto-rejection)
 ├── session-tracker.js               # Browsing session tracker (dwell time, classifier, 48h rolling store, session cache)
 ├── domain-rules.js                  # Shared domain normalization, public-suffix validation & matching rules
+├── search-utils.js                  # Search and tag filtering utilities for the side panel
 ├── content.js                       # Content script extracting page descriptions (<meta> / og:description)
 ├── sidepanel.html                   # Dedicated Chrome Side Panel reflection dashboard
 ├── sidepanel.css                    # Dark-mode side panel styles (heat-strip, progress bars, cards, drawer)
@@ -58,7 +59,7 @@ companion-extension/
 The companion extension is officially distributed via the **Chrome Web Store**:
 - [Install from Chrome Web Store](https://chromewebstore.google.com/detail/lifemirror-desktop-compan/pblffjiaheggbamkjaojabdaemkflhmm)
 
-When building an update package for the Chrome Web Store, compress the runtime extension files (`manifest.json`, `background.js`, `native-rpc.js`, `session-tracker.js`, `domain-rules.js`, `content.js`, `sidepanel.*`, and `icons/`) into a `.zip` archive.
+When building an update package for the Chrome Web Store, run `npm run package:extension` from the repository root (or compress `manifest.json`, `background.js`, `native-rpc.js`, `session-tracker.js`, `domain-rules.js`, `search-utils.js`, `content.js`, `sidepanel.*`, and `icons/` into a `.zip` archive).
 
 ---
 
