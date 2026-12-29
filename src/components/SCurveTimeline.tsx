@@ -269,14 +269,14 @@ export function getGroupedSessionTitle(node: TimelineNode): string {
   }
 
   if (projectContext) {
-    return `${projectContext} Flow`;
+    return projectContext;
   }
 
   const baseCleaned = formatCleanTitle(node.window_title, node.app_name, node.domain_tag, node.url);
   if (baseCleaned && baseCleaned !== "Working Session" && !baseCleaned.toLowerCase().endsWith(" session")) {
     return baseCleaned;
   }
-  return `${node.app_name || "Focused"} Flow`;
+  return node.app_name || "Activity";
 }
 
 
@@ -669,9 +669,9 @@ export function SCurveTimeline({
         if (displayTitle.startsWith("Session involving ") || displayTitle.endsWith(" Session") || displayTitle.startsWith("Chrome (http")) {
           if (dominantUrl) {
             const domain = extractDomain(dominantUrl);
-            displayTitle = domain ? `${domain.charAt(0).toUpperCase() + domain.slice(1)} Flow` : `${dominantAppName} Flow`;
+            displayTitle = domain || dominantAppName;
           } else {
-            displayTitle = `${dominantAppName} Flow`;
+            displayTitle = dominantAppName;
           }
         }
 
@@ -761,6 +761,7 @@ export function SCurveTimeline({
                }
              }
 
+             const prevGroupEndMs = currentGroupEndMs;
              currentGroupEndMs = Math.max(currentGroupEndMs, nodeEndMs);
              currentGroup.end_time = new Date(currentGroupEndMs).toISOString();
 
@@ -770,10 +771,10 @@ export function SCurveTimeline({
              if (currentGroup.originalActivities.length > 0) {
                currentGroup.duration = Math.min(calculateNonOverlappingDuration(currentGroup.originalActivities), groupSpanSeconds);
              } else {
-               if (nodeStartMs >= currentGroupEndMs) {
+               if (nodeStartMs >= prevGroupEndMs) {
                  currentGroup.duration += node.duration;
-               } else if (nodeEndMs > currentGroupEndMs) {
-                 currentGroup.duration += Math.round((nodeEndMs - currentGroupEndMs) / 1000);
+               } else if (nodeEndMs > prevGroupEndMs) {
+                 currentGroup.duration += Math.round((nodeEndMs - prevGroupEndMs) / 1000);
                }
                currentGroup.duration = Math.min(currentGroup.duration, groupSpanSeconds);
              }

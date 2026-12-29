@@ -495,11 +495,12 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
               <button
                 type="button"
                 onClick={() => handleExcludeDomain(dominantDomain)}
-                className="p-1.5 hover:bg-amber-500/10 text-[var(--text-muted)] hover:text-amber-600 dark:hover:text-amber-400 rounded-lg transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 hover:bg-amber-500/10 text-[var(--text-muted)] hover:text-amber-600 dark:hover:text-amber-400 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                 title={`Exclude ${dominantDomain} from future tracking`}
                 aria-label={`Exclude ${dominantDomain} from future tracking`}
               >
-                <Shield className="w-4 h-4" />
+                <Shield className="w-3.5 h-3.5" />
+                <span>Exclude</span>
               </button>
             )}
             {onDeleteLog && (
@@ -568,16 +569,22 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                     {getFormatDuration(activeDuration)}
                   </span>
                   <span className="text-xs font-medium text-violet-700 dark:text-violet-400">
-                    Focused
+                    active
                   </span>
                   <span className="text-xs text-[var(--text-muted)] tabular-nums">
                     · {sessionTimeSpan}
                   </span>
-                  {totalDuration > activeDuration && (
-                    <span className="text-xs text-[var(--text-muted)] tabular-nums" title="Total elapsed span">
-                      ({formatDuration(totalDuration)} span)
-                    </span>
-                  )}
+                  {totalDuration > activeDuration && (() => {
+                    const visitCount = node.memoryNodeIds?.length || timelineItems.length;
+                    return (
+                      <span
+                        className="text-xs text-[var(--text-muted)] tabular-nums"
+                        title={`Total elapsed window: ${formatDuration(totalDuration)}`}
+                      >
+                        {visitCount > 1 ? `(${visitCount} visits)` : `(${formatDuration(totalDuration)} span)`}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 <h2
@@ -628,7 +635,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
             </div>
 
             <div className="p-4 rounded-2xl bg-[var(--surface-color)] border border-[var(--border-color)] space-y-3">
-              {summaryText ? (
+              {(summaryText || isEditing) ? (
                 !isEditing ? (
                   <p className="text-[13.5px] text-[var(--text-color)] leading-relaxed text-pretty whitespace-pre-wrap max-w-[60ch]">
                     {summaryText}
@@ -638,6 +645,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                     <textarea
                       value={summaryText}
                       onChange={(e) => setSummaryText(e.target.value)}
+                      placeholder="Write a note about this session..."
                       className="w-full text-[13.5px] text-[var(--text-color)] leading-relaxed bg-[var(--bg-color)] border border-violet-500/40 rounded-xl p-3 focus:outline-none focus:border-violet-500 custom-scrollbar resize-none"
                       rows={4}
                       autoFocus
@@ -662,34 +670,36 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                 )
               ) : (
                 <>
-                  <p className="text-[13.5px] text-[var(--text-color)] leading-relaxed text-pretty whitespace-pre-wrap max-w-[60ch]">
-                    {instantDigest}
-                  </p>
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-color)] flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSummaryText(instantDigest);
-                        setIsEditing(true);
-                      }}
-                      className="px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-violet-700 dark:hover:text-violet-400 flex items-center gap-1 transition-colors cursor-pointer"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleEnrichWithAI}
-                      disabled={isEnriching}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {isEnriching ? (
-                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      <span>{isEnriching ? "Summarizing..." : "Summarize with AI"}</span>
-                    </button>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <span className="text-[13px] text-[var(--text-muted)]">
+                      No note yet.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSummaryText("");
+                          setIsEditing(true);
+                        }}
+                        className="px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-violet-700 dark:hover:text-violet-400 flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Write</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleEnrichWithAI}
+                        disabled={isEnriching}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isEnriching ? (
+                          <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isEnriching ? "Summarizing..." : "Summarize with AI"}</span>
+                      </button>
+                    </div>
                   </div>
                   {enrichError && (
                     <p className="text-xs text-amber-700 dark:text-amber-400 font-medium">{enrichError}</p>
