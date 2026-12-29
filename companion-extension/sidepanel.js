@@ -237,10 +237,12 @@ function isBareYoutubeWatchUrl(urlStr) {
   if (!urlStr) return false;
   try {
     const u = new URL(urlStr);
-    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
+    const path = u.pathname.toLowerCase().replace(/\/+$/, "");
     return (
       ["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"].includes(host) &&
-      u.pathname.toLowerCase() === "/watch" &&
+      path === "/watch" &&
       !u.searchParams.get("v")
     );
   } catch {
@@ -253,7 +255,7 @@ function resolveSessionTitleHref(rawUrl, title, canNavigateDomain, domain) {
     return rawUrl;
   }
   if (isBareYoutubeWatchUrl(rawUrl)) {
-    const cleanTitle = (title || "").replace(/\s*-\s*YouTube$/i, "").trim();
+    const cleanTitle = (title || "").replace(/\s*[-–—:]\s*YouTube$/i, "").trim();
     if (cleanTitle && !/^(web page|youtube|untitled tab)$/i.test(cleanTitle)) {
       return `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanTitle)}`;
     }

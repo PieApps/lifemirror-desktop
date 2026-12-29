@@ -136,7 +136,7 @@ fn youtube_allowed_param(parsed: &Url) -> Option<&'static str> {
     if !YOUTUBE_HOSTS.contains(&bare) {
         return None;
     }
-    match parsed.path().to_ascii_lowercase().as_str() {
+    match parsed.path().to_ascii_lowercase().trim_end_matches('/') {
         "/watch" => Some("v"),
         "/playlist" => Some("list"),
         _ => None,
@@ -191,10 +191,11 @@ pub fn sanitize_page_title_with_url(host: &str, raw_title: &str, raw_url: &str) 
                 .unwrap_or("")
                 .to_ascii_lowercase()
         };
-        if h == "music.youtube.com" && path == "/search" {
+        let normalized_path = path.trim_end_matches('/');
+        if h == "music.youtube.com" && normalized_path == "/search" {
             return "YouTube Music Search".to_string();
         }
-        if path == "/results" {
+        if normalized_path == "/results" {
             return "YouTube Search".to_string();
         }
     }

@@ -10,6 +10,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { formatDurationFull, formatDuration, formatTime } from '../utils/formatDuration';
 import { buildSessionTimelineItems, type TimelineSidebarItem } from '../utils/sessionTimeline';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
+import { resolveSessionExternalUrl } from '../utils/domainRules';
 import { sound } from '../utils/sound';
 import type { PurgePreview } from '../types';
 
@@ -805,23 +806,27 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                           <span className="tabular-nums shrink-0">{formatTime(event.timestamp)}</span>
                           <span aria-hidden="true">·</span>
                           <span className="truncate">{domainOrApp}</span>
-                          {isSafeHttpUrl(event.url) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (event.url && isSafeHttpUrl(event.url)) {
-                                  openUrl(event.url).catch(() => logger.warn("TimelineSidebar", "open_external_url_failed"));
-                                }
-                              }}
-                              className="text-violet-700 dark:text-violet-400 hover:underline px-1 rounded hover:bg-violet-500/10 transition-colors cursor-pointer text-xs"
-                              title={`Open ${event.url}`}
-                              aria-label={`Open ${event.title} in browser`}
-                            >
-                              ↗
-                            </button>
-                          )}
+                          {isSafeHttpUrl(event.url) && (() => {
+                            const resolved = resolveSessionExternalUrl(event.url!, event.title);
+                            const tooltip = resolved.isFallbackSearch && resolved.cleanTitle
+                              ? `Search YouTube for "${resolved.cleanTitle}"`
+                              : `Open ${resolved.url}`;
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openUrl(resolved.url).catch(() => logger.warn("TimelineSidebar", "open_external_url_failed"));
+                                }}
+                                className="text-violet-700 dark:text-violet-400 hover:underline px-1 rounded hover:bg-violet-500/10 transition-colors cursor-pointer text-xs"
+                                title={tooltip}
+                                aria-label={`Open ${event.title} in browser`}
+                              >
+                                ↗
+                              </button>
+                            );
+                          })()}
                         </div>
 
                         {event.notes && (

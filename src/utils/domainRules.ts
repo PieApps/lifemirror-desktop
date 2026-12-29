@@ -124,10 +124,38 @@ const YOUTUBE_HOSTS = new Set([
 function getYoutubeAllowedParam(parsed: URL): string | null {
   const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
   if (!YOUTUBE_HOSTS.has(host)) return null;
-  const path = parsed.pathname.toLowerCase();
+  const path = parsed.pathname.toLowerCase().replace(/\/+$/, "");
   if (path === "/watch") return "v";
   if (path === "/playlist") return "list";
   return null;
+}
+
+export function isBareYoutubeWatchUrl(urlStr?: string): boolean {
+  if (!urlStr) return false;
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, "");
+    return YOUTUBE_HOSTS.has(host) && path === "/watch" && !parsed.searchParams.get("v");
+  } catch {
+    return false;
+  }
+}
+
+export function resolveSessionExternalUrl(rawUrl: string, title?: string): { url: string; isFallbackSearch: boolean; cleanTitle?: string } {
+  if (isBareYoutubeWatchUrl(rawUrl)) {
+    const cleanTitle = (title || "").replace(/\s*[-–—:]\s*YouTube$/i, "").trim();
+    if (cleanTitle && !/^(web page|youtube|untitled tab)$/i.test(cleanTitle)) {
+      return {
+        url: `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanTitle)}`,
+        isFallbackSearch: true,
+        cleanTitle,
+      };
+    }
+    return { url: "https://www.youtube.com", isFallbackSearch: false };
+  }
+  return { url: rawUrl, isFallbackSearch: false };
 }
 
 export function sanitizeUrl(rawUrl: string): string {

@@ -300,7 +300,7 @@ fn resolve_current_activity(
         if !active_url.is_empty() && matches_title {
             let sanitized_url = crate::domain_rules::sanitize_url(&active_url);
             let raw_effective_title = if active_title.is_empty() { title } else { active_title };
-            let sanitized_title = crate::domain_rules::sanitize_page_title(&domain, &raw_effective_title);
+            let sanitized_title = crate::domain_rules::sanitize_page_title_with_url(&domain, &raw_effective_title, &active_url);
 
             return (
                 app,

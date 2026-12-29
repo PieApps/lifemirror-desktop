@@ -144,7 +144,7 @@ const YOUTUBE_HOSTS = new Set([
 function getYoutubeAllowedParam(parsed) {
   const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
   if (!YOUTUBE_HOSTS.has(host)) return null;
-  const path = parsed.pathname.toLowerCase();
+  const path = parsed.pathname.toLowerCase().replace(/\/+$/, "");
   if (path === "/watch") return "v";
   if (path === "/playlist") return "list";
   return null;
@@ -223,10 +223,11 @@ function sanitizePageTitle(host, rawTitle, rawUrl = "") {
     } catch {
       path = rawUrl.split("?")[0].split("#")[0].toLowerCase();
     }
-    if (h === "music.youtube.com" && path === "/search") {
+    const normalizedPath = path.replace(/\/+$/, "");
+    if (h === "music.youtube.com" && normalizedPath === "/search") {
       return "YouTube Music Search";
     }
-    if (path === "/results") {
+    if (normalizedPath === "/results") {
       return "YouTube Search";
     }
   }
