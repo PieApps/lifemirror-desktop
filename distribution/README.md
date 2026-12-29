@@ -1,12 +1,24 @@
-# 📦 LifeMirror Desktop: Legacy v1.5.0 Distribution Guide
+# 📦 LifeMirror Desktop: v1.6.0 Distribution Guide
 
-> [!WARNING]
-> **Legacy Reference Only (`<= v1.5.0` / MIT):**  
-> The templates and notes in `distribution/` reflect the legacy `v1.5.0` MIT distribution setup. From `v1.6.0+` onward, LifeMirror Desktop is **source-available** under [`LICENSE.md`](../LICENSE.md) (official binaries governed by [`EULA.md`](../EULA.md)).  
-> - Do **not** submit these manifests for `v1.6.0+` without updating `License:` / `LicenseUrl:` and official binary URLs.  
-> - Note: **SignPath Foundation**'s free open-source tier requires an OSI-approved license and is not eligible for source-available releases (`v1.6.0+`).
+> [!NOTE]
+> **Source-Available Licensing (`v1.6.0+`):**  
+> From `v1.6.0+` onward, LifeMirror Desktop is **source-available** under [`LICENSE.md`](../LICENSE.md), and official pre-built binaries are governed by [`EULA.md`](../EULA.md).  
+> - Prior releases (`<= v1.5.0`) remain subject to their historical MIT terms.  
+> - **SignPath Foundation**'s free open-source tier requires an OSI-approved license and is not eligible for source-available releases (`v1.6.0+`).
 
-This directory contains historical configuration files and manifests for publishing LifeMirror Desktop `v1.5.0` to community package managers across Windows and macOS.
+This directory contains configuration files and manifests for publishing LifeMirror Desktop `v1.6.0` to package managers across Windows and macOS.
+
+## Checksums (`v1.6.0`)
+
+```text
+77784a90cc40e31cc7e3f71e1bde313b148f9ea05b2320765a2083e9c43230d3  lifemirror-desktop-1.6.0-1.x86_64.rpm
+b1ac113779dbbc057eb17f2d2713fbeeb299ef8dc75c0c0e971633f5de89203e  lifemirror-desktop_1.6.0_aarch64.app.tar.gz
+5f395ca0051d64a4ae2741239640034e002b1838f200c5c758dfe99715d7a2a0  lifemirror-desktop_1.6.0_aarch64.dmg
+c0238d674ca34fb84513c9eaffa6340316ea0919642cb89a312cd51402e11d82  lifemirror-desktop_1.6.0_amd64.AppImage
+0940dc37a2b9abdefec3ab8922a41aee5353f09d0703ca583fb88a66341ed836  lifemirror-desktop_1.6.0_amd64.deb
+103b49287d0f3058e08a4427bfe5222263850ed5c8f10928a28430b9cb70cec6  lifemirror-desktop_1.6.0_x64-setup.exe
+a598efad4737b3addcf324792930a6249ad96e1b18e24bf5779c587302891cb6  lifemirror-desktop_1.6.0_x64_en-US.msi
+```
 
 ---
 

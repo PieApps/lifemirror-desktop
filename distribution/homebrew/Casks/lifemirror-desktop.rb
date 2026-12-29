@@ -1,14 +1,13 @@
 cask "lifemirror-desktop" do
-  arch arm: "aarch64", intel: "x64"
+  version "1.6.0"
+  sha256 "5f395ca0051d64a4ae2741239640034e002b1838f200c5c758dfe99715d7a2a0"
 
-  version "1.5.0"
-  sha256 arm:   "38ee4fd39275291ad2d14b20e808fbbb5197a60fac51a1a6aa3a85e8b865c1df",
-         intel: "cd837940665d98727f4b74f82bf11db3a3f8db7f8924c97b10d98674ebdac2aa"
-
-  url "https://github.com/PieApps/lifemirror-desktop/releases/download/v#{version}/lifemirror-desktop_#{version}_#{arch}.dmg"
+  url "https://github.com/PieApps/lifemirror-desktop/releases/download/v#{version}/lifemirror-desktop_#{version}_aarch64.dmg"
   name "LifeMirror Desktop"
   desc "Privacy-first, local-focused productivity reflection utility"
   homepage "https://github.com/PieApps/lifemirror-desktop"
+
+  depends_on arch: :arm64
 
   livecheck do
     url :url

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: PieApps.LifeMirrorDesktop
-PackageVersion: 1.5.0
+PackageVersion: 1.6.0
 PackageName: LifeMirror Desktop
 Publisher: PieApps
 PublisherUrl: https://github.com/PieApps/lifemirror-desktop
@@ -8,8 +8,8 @@ Author: PieApps
 ShortDescription: Privacy-first, local-focused productivity reflection utility.
 Description: LifeMirror Desktop captures continuous operating system activity logs and browser tab focus histories natively, records them securely in a local encrypted SQLCipher database, and visualizes your day as a serpentine S-Curve timeline infographic entirely offline.
 Moniker: lifemirror-desktop
-License: MIT
-LicenseUrl: https://raw.githubusercontent.com/PieApps/lifemirror-desktop/main/README.md
+License: Proprietary (EULA)
+LicenseUrl: https://github.com/PieApps/lifemirror-desktop/blob/main/EULA.md
 Copyright: Copyright (c) 2026 PieApps
 Tags:
   - productivity
@@ -20,8 +20,8 @@ Tags:
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
-    InstallerUrl: https://github.com/PieApps/lifemirror-desktop/releases/download/v1.5.0/lifemirror-desktop_1.5.0_x64-setup.exe
-    InstallerSha256: cd837940665d98727f4b74f82bf11db3a3f8db7f8924c97b10d98674ebdac2aa
+    InstallerUrl: https://github.com/PieApps/lifemirror-desktop/releases/download/v1.6.0/lifemirror-desktop_1.6.0_x64-setup.exe
+    InstallerSha256: 103b49287d0f3058e08a4427bfe5222263850ed5c8f10928a28430b9cb70cec6
     Scope: user
     InstallerLocale: en-US
     UpgradeBehavior: install
