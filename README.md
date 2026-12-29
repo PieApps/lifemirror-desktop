@@ -1,4 +1,4 @@
-# 🪞 LifeMirror Desktop (v1.5.0)
+# 🪞 LifeMirror Desktop (v1.6.0)
 
 > **"See your day clearly."**
 
@@ -8,7 +8,7 @@ Designed to replace intrusive corporate time-trackers with a calm, keyboard-frie
 
 ---
 
-## ✨ v1.5.0 Highlights
+## ✨ v1.6.0 Highlights
 
 * **🌊 S-Curve Timeline & Live Session Indicator**:
   Your day is visualized as a flowing serpentine timeline. The active session pulses with concentric ripples, a glowing emerald halo, and a live `LIVE · {duration}` badge ticking in real time.

@@ -139,7 +139,7 @@ In the **Ask LifeMirror** sidebar on the right:
 
 ---
 
-## 4. Key Application Features (v1.5.0)
+## 4. Key Application Features (v1.6.0)
 
 ### 🌊 S-Curve Timeline & Live Session Indicator
 Scroll through a winding serpentine timeline mapping your computer usage. Active OS window sessions sit alongside browser tab events in context-aware sessions.
