@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [1.7.0] — 2026-12-29
+
+### Added
+* **Server-Side Search & Tag Filtering (`sidepanel.js`, `sidepanel.html`, `native-rpc.js`)**: Added search and tag filtering for the companion extension activity stream backed by desktop IPC queries.
+* **Domain Purge Preview & Async Guards (`sidepanel.js`, `background.js`)**: Aligned IPC payloads with the desktop backend, added purge preview confirmation details, and guarded async handlers against race conditions.
+
+### Changed & Fixed
+* **Session & Metadata Tracking (`session-tracker.js`, `content.js`)**: Refined active session and page metadata tracking, including YouTube path normalization and handling of bare watch URLs in domain rules.
+* **Desktop Connection Reliability (`native-rpc.js`, `background.js`)**: Fixed edge cases in desktop application connection handling.
+* **Inactive Tracking Badge (`background.js`)**: Changed the extension badge text from `PAUSE` to `OFF` when tracking is inactive.
+* **Documentation (`README.md`, `CHROMEWEBSTORE.md`)**: Added demo video link and updated isolated environment setup guides.
+
+---
+
 ## [1.6.0] — 2026-11-16
 
 ### Architecture & Modularization
