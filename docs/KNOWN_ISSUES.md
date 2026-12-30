@@ -3,10 +3,17 @@
 ## Wayland Active Window Tracking
 Due to Wayland's strict security and isolation model, there is no standardized protocol to get the globally active window title across all desktop environments.
 
-### GNOME Wayland
-GNOME completely prevents access to active window information on Wayland. **To track active windows on GNOME Wayland, a GNOME Shell Extension must be installed.**
-- **Details:** The tracker requires an extension that exposes the focused window over D-Bus (e.g., `focused-window-dbus` or similar). Without it, the tracker will default to "No active focus".
-- **Workaround:** Install a supported GNOME Shell extension that exposes active window details over D-Bus, or switch to an X11 session.
+### GNOME Wayland (Ubuntu 24.04 / 26.04+, Fedora, GNOME 49–51)
+GNOME Shell prevents unprivileged apps from reading active window titles on Wayland. On **Ubuntu 26.04 LTS**, standard GNOME/Ubuntu X11 sessions are no longer shipped, so a GNOME Shell extension is required for native Wayland window title capture.
+- **Supported Extension:** `focused-window-dbus@flexagoon.com` (**Focused Window D-Bus**, supports GNOME Shell 49, 50, and 51) exposing `org.gnome.shell.extensions.FocusedWindow.Get` on `org.gnome.Shell` at `/org/gnome/shell/extensions/FocusedWindow`.
+- **Without the extension:** LifeMirror reports `Unavailable` (or `Degraded` if an XWayland window is focused) via `get_capture_status` and logs a single category-only state transition (`status=unavailable ... reason=gnome_extension_missing`). Browser tab sync via the companion extension continues to work independently.
+- **Verify D-Bus endpoint:**
+  ```bash
+  gdbus call --session \
+    --dest org.gnome.Shell \
+    --object-path /org/gnome/shell/extensions/FocusedWindow \
+    --method org.gnome.shell.extensions.FocusedWindow.Get
+  ```
 
 ### Other Desktop Environments
 - **KDE Plasma:** Supported natively via D-Bus (`org.kde.KWin`).

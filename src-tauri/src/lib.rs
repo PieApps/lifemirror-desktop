@@ -574,6 +574,43 @@ fn toggle_tracking(
 }
 
 #[tauri::command]
+fn get_capture_status(
+    capture_status: State<'_, Arc<std::sync::Mutex<window_provider::CaptureStatus>>>,
+) -> window_provider::CaptureStatus {
+    capture_status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[tauri::command]
+async fn enable_gnome_window_extension() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            providers::linux::enable_gnome_window_extension()
+                .map(ToOwned::to_owned)
+                .map_err(ToOwned::to_owned)
+        })
+        .await
+        .map_err(|_| "task_failed".to_string())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
+fn trigger_gnome_logout() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        providers::linux::trigger_gnome_logout().map_err(ToOwned::to_owned)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
 fn is_tracking_active(
     tracking_active: State<'_, Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<bool, String> {
@@ -2128,16 +2165,18 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
     });
 
     // 6. OS window focus tracker background loop
-    if let (Some(incog), Some(track), Some(act)) = (
+    if let (Some(incog), Some(track), Some(act), Some(cap_status)) = (
         app.try_state::<IncognitoState>(),
         app.try_state::<Arc<std::sync::atomic::AtomicBool>>(),
         app.try_state::<Arc<std::sync::Mutex<Option<ActivityLog>>>>(),
+        app.try_state::<Arc<std::sync::Mutex<window_provider::CaptureStatus>>>(),
     ) {
         tracker::start_window_tracker(
             vm.clone(),
             incog.0.clone(),
             track.inner().clone(),
             act.inner().clone(),
+            cap_status.inner().clone(),
             app.clone(),
         );
     }
@@ -2214,6 +2253,12 @@ pub fn run() {
             let tracking_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let active_activity: Arc<std::sync::Mutex<Option<ActivityLog>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let capture_status: Arc<std::sync::Mutex<window_provider::CaptureStatus>> =
+                Arc::new(std::sync::Mutex::new(window_provider::CaptureStatus::initial(
+                    "initializing",
+                    "unknown",
+                    "unknown",
+                )));
             let spotlight_shortcut = SpotlightShortcutState(Arc::new(
                 std::sync::atomic::AtomicBool::new(vm.is_unlocked()),
             ));
@@ -2222,6 +2267,7 @@ pub fn run() {
             app.manage(incognito_state);
             app.manage(tracking_active);
             app.manage(active_activity);
+            app.manage(capture_status);
             app.manage(spotlight_shortcut);
 
             // Setup system tray menu and states
@@ -2317,6 +2363,9 @@ pub fn run() {
             set_db_setting,
             toggle_tracking,
             is_tracking_active,
+            get_capture_status,
+            enable_gnome_window_extension,
+            trigger_gnome_logout,
             get_current_activity,
             get_daily_activities,
             get_memory_nodes_for_day,

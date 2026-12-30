@@ -13,7 +13,10 @@ import { LiveTimer } from './LiveTimer';
 import { formatDuration, calculateNonOverlappingDuration } from '../utils/formatDuration';
 import { doesSubEventBelongToActivity } from '../utils/sessionTimeline';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
+import { formatAppDisplayName } from '../utils/appName';
 import { sound } from '../utils/sound';
+
+export { formatAppDisplayName };
 
 export const isBrowserApp = (appName?: string): boolean => {
   if (!appName) return false;
@@ -90,11 +93,15 @@ export function formatCleanTitle(
 
   if (!title.trim()) {
     if (domainTag) return domainTag;
-    if (appName) return appName;
+    if (appName) return formatAppDisplayName(appName);
     return "Creative Flow";
   }
 
-  return title.trim();
+  const trimmedTitle = title.trim();
+  if (appName && trimmedTitle.toLowerCase() === appName.trim().toLowerCase()) {
+    return formatAppDisplayName(appName);
+  }
+  return trimmedTitle;
 }
 
 // Converts kebab-case, snake_case, or dot.case to Title Case words
@@ -276,7 +283,7 @@ export function getGroupedSessionTitle(node: TimelineNode): string {
   if (baseCleaned && baseCleaned !== "Working Session" && !baseCleaned.toLowerCase().endsWith(" session")) {
     return baseCleaned;
   }
-  return node.app_name || "Activity";
+  return formatAppDisplayName(node.app_name) || "Activity";
 }
 
 
@@ -1722,7 +1729,7 @@ export function SCurveTimeline({
                                  (node.url ? extractDomain(node.url) : '') || 
                                  node.originalActivities[0]?.domain_tag || 
                                  (node.originalActivities[0]?.url ? extractDomain(node.originalActivities[0].url) : '') || 
-                                 node.app_name)
+                                 formatAppDisplayName(node.app_name))
                             }
                           </span>
                         </span>

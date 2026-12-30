@@ -414,7 +414,7 @@ The repository splits GitHub Actions into two workflows under `.github/workflows
      ```
 
 2. **Multi-Platform Release & Provenance ([`.github/workflows/release.yml`](file:///var/www/pieapps/lifemirror-desktop/.github/workflows/release.yml))**:
-   - **Triggers:** Semantic version tags (`v*.*.*`, e.g. `v1.6.0`).
+   - **Triggers:** Semantic version tags (`v*.*.*`, e.g. `v1.6.1`).
    - **`release` job:** Matrix build (`fail-fast: false`) across `ubuntu-22.04`, `windows-latest`, and `macos-latest` (Apple Silicon `arm64`) using `tauri-apps/tauri-action` (`v1.0.0`, `releaseDraft: true`, `generateReleaseNotes: true`, `args: -- --locked`).
    - **`finalize-release` job:** Runs after `release` with `contents: write`, `id-token: write`, and `attestations: write`; downloads all draft release assets, generates unified `SHA256SUMS.txt`, creates SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and uploads `SHA256SUMS.txt` back to the draft release.
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { X, Save, MessageSquare } from "lucide-react";
-import { ActivityNode, TimelineNode, formatCleanTitle, getGroupedSessionTitle } from "./SCurveTimeline";
+import { ActivityNode, TimelineNode, formatCleanTitle, getGroupedSessionTitle, formatAppDisplayName } from "./SCurveTimeline";
 import { logger } from "../utils/logger";
 
 interface JournalModalProps {
@@ -74,8 +74,8 @@ export const JournalModal: React.FC<JournalModalProps> = ({ activity, onClose, o
             <div className="mb-5 p-3.5 rounded-xl bg-[var(--bg-color)]/40 border border-[var(--border-color)] text-sm">
               <span className="text-xs text-violet-400 font-semibold block mb-1">
                 {isMultiActivity
-                  ? `Session: ${activity.app_name} (${activity.originalActivities.length} items)`
-                  : `Activity: ${activity.app_name}`}
+                  ? `Session: ${formatAppDisplayName(activity.app_name)} (${activity.originalActivities.length} items)`
+                  : `Activity: ${formatAppDisplayName(activity.app_name)}`}
               </span>
               <p className="text-[var(--text-color)] font-medium line-clamp-2">{title}</p>
               {activity.url && (

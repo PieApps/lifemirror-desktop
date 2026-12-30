@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Search, Calendar, Loader2, Brain, Sparkles, Clock, CornerDownLeft, X, Layers, Command, Globe } from "lucide-react";
 import type { ActivityNode, MemoryNode } from "../types";
 import type { QuickCommand } from "../utils/commandRegistry";
+import { formatAppDisplayName } from "../utils/appName";
 import { sound } from "../utils/sound";
 
 interface SearchResultsOverlayProps {
@@ -407,7 +408,7 @@ export const SearchResultsOverlay: React.FC<SearchResultsOverlayProps> = ({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span className="text-sm font-bold text-[var(--text-color)] truncate">
-                        {act.app_name}
+                        {formatAppDisplayName(act.app_name)}
                       </span>
                       <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0 flex items-center gap-1">
                         <Clock className="w-3 h-3" />

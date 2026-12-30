@@ -7,6 +7,7 @@ import { useFocus } from "./hooks/useFocus";
 import { useLocalAI } from "./hooks/useLocalAI";
 import { useSearch } from "./hooks/useSearch";
 import { Header } from "./components/Header";
+import { CaptureStatusBanner } from "./components/CaptureStatusBanner";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { AISidebar } from "./components/AISidebar";
 import { computeMetrics } from "./services/analytics";
@@ -652,6 +653,8 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
           }}
         />
       )}
+
+      {!isZenMode && <CaptureStatusBanner />}
 
       {!isZenMode && missingModel && settings.aiProcessingMode === "continuous" && (
         <div className="bg-amber-500/10 border-b border-amber-500/20 text-amber-600 dark:text-amber-400 p-3 text-center text-sm shadow-inner relative">

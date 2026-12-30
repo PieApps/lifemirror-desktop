@@ -4,7 +4,7 @@ import { X, Edit2, MessageSquare, Trash2, Sparkles, Copy, FolderOpen, CheckCheck
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { logger } from '../utils/logger';
-import { TimelineNode, getGroupedSessionTitle, formatCleanTitle, isBrowserApp } from './SCurveTimeline';
+import { TimelineNode, getGroupedSessionTitle, formatCleanTitle, isBrowserApp, formatAppDisplayName } from './SCurveTimeline';
 import AppIcon, { extractDomain } from './AppIcon';
 import { ConfirmModal } from './ConfirmModal';
 import { formatDurationFull, formatDuration, formatTime } from '../utils/formatDuration';
@@ -607,7 +607,7 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
                 {node.tools && node.tools.map((t, idx) => (
                   <span key={idx} className="inline-flex items-center gap-1.5">
                     <AppIcon appName={t.app_name} iconUrl={t.icon_url} url={t.url} source={t.source} className="w-3.5 h-3.5" showBadge={false} />
-                    <span className="font-medium text-[var(--text-color)]">{t.app_name}</span>
+                    <span className="font-medium text-[var(--text-color)]">{formatAppDisplayName(t.app_name)}</span>
                     {t.duration > 0 && (
                       <span className="tabular-nums text-[var(--text-muted)]">{formatDuration(t.duration)}</span>
                     )}

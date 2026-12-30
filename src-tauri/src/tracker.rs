@@ -244,22 +244,35 @@ fn parse_editor_title(title: &str) -> (String, String) {
     }
 }
 
-use crate::window_provider::WindowProvider;
+use crate::window_provider::{CaptureResult, CaptureStatus, CompositeWindowProvider, WindowInfo};
 
 fn resolve_current_activity(
     db: &DbState,
-    provider: &dyn WindowProvider,
-) -> (String, String, Option<String>, Option<String>, String) {
-    let (app, title, app_icon) = match provider.get_active_window() {
-        Some(info) => {
-            let icon = resolve_app_icon(&info.app_name, info.process_path.as_deref());
-            (info.app_name, info.title, icon)
+    provider: &CompositeWindowProvider,
+) -> (Option<(String, String, Option<String>, Option<String>, String)>, Option<CaptureStatus>) {
+    let (capture, status_transition) = provider.capture_with_status();
+    let info = match capture {
+        CaptureResult::Captured { info, .. } => info,
+        CaptureResult::NoActiveWindow { .. }
+        | CaptureResult::TemporarilyUnavailable { .. }
+        | CaptureResult::PermissionRequired { .. }
+        | CaptureResult::Unsupported { .. } => {
+            return (None, status_transition);
         }
-        None => (String::new(), String::new(), None)
     };
-    
+
+    (resolve_activity_from_info(db, info), status_transition)
+}
+
+fn resolve_activity_from_info(
+    db: &DbState,
+    info: WindowInfo,
+) -> Option<(String, String, Option<String>, Option<String>, String)> {
+    let app_icon = resolve_app_icon(&info.app_name, info.process_path.as_deref());
+    let (app, title) = (info.app_name, info.title);
+
     if app.is_empty() && title.is_empty() {
-        return (String::new(), String::new(), None, None, "OS".to_string());
+        return None;
     }
 
     if is_browser_app(&app) {
@@ -271,14 +284,14 @@ fn resolve_current_activity(
 
         // Privacy Blacklist: If the active browser domain is excluded, suppress URL, title, and favicon completely
         if !domain.is_empty() && db.is_domain_excluded(&domain) {
-            return (app, "Browser".to_string(), None, None, "Browser".to_string());
+            return Some((app, "Browser".to_string(), None, None, "Browser".to_string()));
         }
 
         if domain.is_empty() {
             let read_guard = db.excluded_cache.read().unwrap();
             for (rule, _) in &read_guard.1 {
                 if !rule.is_empty() && title.to_lowercase().contains(&rule.to_lowercase()) {
-                    return (app, "Browser".to_string(), None, None, "Browser".to_string());
+                    return Some((app, "Browser".to_string(), None, None, "Browser".to_string()));
                 }
             }
         }
@@ -302,7 +315,7 @@ fn resolve_current_activity(
             let raw_effective_title = if active_title.is_empty() { title } else { active_title };
             let sanitized_title = crate::domain_rules::sanitize_page_title_with_url(&domain, &raw_effective_title, &active_url);
 
-            return (
+            return Some((
                 app,
                 sanitized_title,
                 Some(sanitized_url),
@@ -312,17 +325,17 @@ fn resolve_current_activity(
                     Some(active_favicon)
                 },
                 "Browser".to_string(),
-            );
+            ));
         }
     }
 
     if is_editor_app(&app) {
         let icon_url = app_icon.or_else(|| resolve_app_icon(&app, None));
-        return (app, title, None, icon_url, "Editor".to_string());
+        return Some((app, title, None, icon_url, "Editor".to_string()));
     }
 
     let icon_url = app_icon.or_else(|| resolve_app_icon(&app, None));
-    (app, title, None, icon_url, "OS".to_string())
+    Some((app, title, None, icon_url, "OS".to_string()))
 }
 
 fn flush_editor_event_to_db(
@@ -405,6 +418,7 @@ pub fn start_window_tracker(
     incognito: Arc<std::sync::atomic::AtomicBool>,
     tracking_active: Arc<std::sync::atomic::AtomicBool>,
     active_activity: Arc<Mutex<Option<ActivityLog>>>,
+    capture_status: Arc<Mutex<CaptureStatus>>,
     app_handle: tauri::AppHandle,
 ) {
     thread::spawn(move || {
@@ -437,6 +451,10 @@ pub fn start_window_tracker(
         let mut current_distraction_duration: i64 = 0;
 
         let provider = crate::window_provider::detect_environment();
+        {
+            let mut status_lock = capture_status.lock().unwrap();
+            *status_lock = provider.current_status();
+        }
         let mut loop_ticks: u64 = 0;
 
         loop {
@@ -570,10 +588,27 @@ pub fn start_window_tracker(
                 continue;
             }
 
-            let (app, title, url, icon_url, source) = resolve_current_activity(&db, provider.as_ref());
-            if app.is_empty() && title.is_empty() {
-                continue;
+            let (activity_opt, status_transition) = resolve_current_activity(&db, &provider);
+            if let Some(new_status) = status_transition {
+                let state_tag = match new_status.state {
+                    crate::window_provider::CaptureHealth::Healthy => "healthy",
+                    crate::window_provider::CaptureHealth::Degraded => "degraded",
+                    crate::window_provider::CaptureHealth::Unavailable => "unavailable",
+                    crate::window_provider::CaptureHealth::PermissionRequired => "permission_required",
+                };
+                let reason_tag = new_status.reason.as_deref().unwrap_or("none");
+                let backend_tag = new_status.active_backend.as_deref().unwrap_or("none");
+                crate::logging::log_event(
+                    "tracker",
+                    &format!("status={state_tag} backend={backend_tag} reason={reason_tag}"),
+                );
+                *capture_status.lock().unwrap() = new_status;
             }
+            let Some((app, title, url, icon_url, source)) = activity_opt else {
+                // Preserve parent_*/temp_* on transient capture failures or no-active-window
+                // so temporary backend blips never create duplicate records or boundaries.
+                continue;
+            };
 
             // Guard against idle / unattended windows inflating work totals (checked every 5s)
             if loop_ticks % 5 == 0 {

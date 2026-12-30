@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "lifemirror-desktop"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "active-win-pos-rs",
  "argon2",

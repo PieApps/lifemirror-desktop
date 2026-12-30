@@ -28,13 +28,13 @@ export const SupportModal: React.FC<SupportModalProps> = ({ isOpen, onClose }) =
   const [userNotes, setUserNotes] = useState("");
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedTemplate, setCopiedTemplate] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.6.0");
+  const [appVersion, setAppVersion] = useState("1.6.1");
   const [launchStatus, setLaunchStatus] = useState<string | null>(null);
 
   const SUPPORT_EMAIL = "vrpieapps@gmail.com";
 
   useEffect(() => {
-    getVersion().then(setAppVersion).catch(() => setAppVersion("1.6.0"));
+    getVersion().then(setAppVersion).catch(() => setAppVersion("1.6.1"));
   }, []);
 
   useEffect(() => {
