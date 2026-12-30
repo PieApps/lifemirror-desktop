@@ -1,6 +1,6 @@
 cask "lifemirror-desktop" do
-  version "1.6.0"
-  sha256 "5f395ca0051d64a4ae2741239640034e002b1838f200c5c758dfe99715d7a2a0"
+  version "1.6.1"
+  sha256 "e3c38130331e7a6c0824f099010fffc08673d35b49bdab1c699fa3cdfd970cce"
 
   url "https://github.com/PieApps/lifemirror-desktop/releases/download/v#{version}/lifemirror-desktop_#{version}_aarch64.dmg"
   name "LifeMirror Desktop"

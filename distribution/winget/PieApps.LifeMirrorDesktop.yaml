@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: PieApps.LifeMirrorDesktop
-PackageVersion: 1.6.0
+PackageVersion: 1.6.1
 PackageName: LifeMirror Desktop
 Publisher: PieApps
 PublisherUrl: https://github.com/PieApps/lifemirror-desktop
@@ -20,8 +20,8 @@ Tags:
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
-    InstallerUrl: https://github.com/PieApps/lifemirror-desktop/releases/download/v1.6.0/lifemirror-desktop_1.6.0_x64-setup.exe
-    InstallerSha256: 103b49287d0f3058e08a4427bfe5222263850ed5c8f10928a28430b9cb70cec6
+    InstallerUrl: https://github.com/PieApps/lifemirror-desktop/releases/download/v1.6.1/lifemirror-desktop_1.6.1_x64-setup.exe
+    InstallerSha256: 9cdb0836acfc063b457ef31cab873b32aba47df8c19d61a57e09455eea0e181d
     Scope: user
     InstallerLocale: en-US
     UpgradeBehavior: install
