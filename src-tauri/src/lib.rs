@@ -102,6 +102,9 @@ pub struct SpotlightShortcutState(pub Arc<std::sync::atomic::AtomicBool>);
 #[derive(Clone)]
 pub struct IncognitoState(pub Arc<std::sync::atomic::AtomicBool>);
 
+#[derive(Clone)]
+pub struct ToastCooldownState(pub Arc<std::sync::atomic::AtomicI64>);
+
 pub const ALLOWED_NATIVE_ORIGINS: &[&str] = &[
     "chrome-extension://pblffjiaheggbamkjaojabdaemkflhmm/",
     "chrome-extension://hcpagmeofngagbmahpccoajilpndckab/",
@@ -785,6 +788,51 @@ fn get_distraction_events_for_day(state: State<'_, Arc<VaultManager>>, date: Str
     get_distraction_events_for_day_impl(state.inner(), &date)
 }
 
+pub fn start_focus_run_impl(vm: &VaultManager, intention: &str) -> Result<db::FocusRun, String> {
+    let trimmed = intention.trim();
+    if trimmed.is_empty() || trimmed.len() > 500 {
+        return Err("Focus intention must be between 1 and 500 characters".to_string());
+    }
+    let db = vm.db()?;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.start_focus_run(trimmed, &now).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_focus_run(
+    state: State<'_, Arc<VaultManager>>,
+    intention: String,
+) -> Result<db::FocusRun, String> {
+    start_focus_run_impl(state.inner(), &intention)
+}
+
+pub fn complete_focus_run_impl(vm: &VaultManager) -> Result<usize, String> {
+    let db = vm.db()?;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.complete_focus_run(&now).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn complete_focus_run(state: State<'_, Arc<VaultManager>>) -> Result<usize, String> {
+    complete_focus_run_impl(state.inner())
+}
+
+pub fn get_focus_runs_for_day_impl(
+    vm: &VaultManager,
+    date: &str,
+) -> Result<Vec<db::FocusRun>, String> {
+    let db = vm.db()?;
+    db.get_focus_runs_for_day(date).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_focus_runs_for_day(
+    state: State<'_, Arc<VaultManager>>,
+    date: String,
+) -> Result<Vec<db::FocusRun>, String> {
+    get_focus_runs_for_day_impl(state.inner(), &date)
+}
+
 pub fn get_distraction_rules_list_impl(vm: &VaultManager) -> Result<Vec<db::DistractionRule>, String> {
     let db = vm.db()?;
     db.get_distraction_rules_list().map_err(|e| e.to_string())
@@ -1215,10 +1263,21 @@ fn snooze_distraction(state: State<'_, Arc<VaultManager>>, minutes: i64) -> Resu
 }
 
 #[tauri::command]
-fn hide_toast(app: tauri::AppHandle) {
+fn hide_toast(
+    app: tauri::AppHandle,
+    toast_cooldown: State<'_, ToastCooldownState>,
+    cooldown: Option<bool>,
+) {
+    if cooldown.unwrap_or(false) {
+        let until = chrono::Utc::now().timestamp() + 60;
+        toast_cooldown
+            .0
+            .store(until, std::sync::atomic::Ordering::SeqCst);
+    }
     if let Some(toast_win) = app.get_webview_window("toast") {
         let _ = toast_win.hide();
     }
+    let _ = app.emit("toast-reset", ());
 }
 
 #[tauri::command]
@@ -1649,9 +1708,15 @@ pub fn apply_vault_locked_ui_effects(
             .0
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
+    if let Some(toast_cooldown) = app.try_state::<ToastCooldownState>() {
+        toast_cooldown
+            .0
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+    }
     if let Some(toast_win) = app.get_webview_window("toast") {
         let _ = toast_win.hide();
     }
+    let _ = app.emit("toast-reset", ());
     if let Some(overlay_win) = app.get_webview_window("overlay") {
         let _ = overlay_win.hide();
     }
@@ -2165,11 +2230,12 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
     });
 
     // 6. OS window focus tracker background loop
-    if let (Some(incog), Some(track), Some(act), Some(cap_status)) = (
+    if let (Some(incog), Some(track), Some(act), Some(cap_status), Some(toast_cooldown)) = (
         app.try_state::<IncognitoState>(),
         app.try_state::<Arc<std::sync::atomic::AtomicBool>>(),
         app.try_state::<Arc<std::sync::Mutex<Option<ActivityLog>>>>(),
         app.try_state::<Arc<std::sync::Mutex<window_provider::CaptureStatus>>>(),
+        app.try_state::<ToastCooldownState>(),
     ) {
         tracker::start_window_tracker(
             vm.clone(),
@@ -2177,6 +2243,7 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
             track.inner().clone(),
             act.inner().clone(),
             cap_status.inner().clone(),
+            toast_cooldown.0.clone(),
             app.clone(),
         );
     }
@@ -2262,6 +2329,7 @@ pub fn run() {
             let spotlight_shortcut = SpotlightShortcutState(Arc::new(
                 std::sync::atomic::AtomicBool::new(vm.is_unlocked()),
             ));
+            let toast_cooldown = ToastCooldownState(Arc::new(std::sync::atomic::AtomicI64::new(0)));
 
             app.manage(vm.clone());
             app.manage(incognito_state);
@@ -2269,6 +2337,7 @@ pub fn run() {
             app.manage(active_activity);
             app.manage(capture_status);
             app.manage(spotlight_shortcut);
+            app.manage(toast_cooldown);
 
             // Setup system tray menu and states
             let tray_menu_state = setup_system_tray(app)?;
@@ -2380,6 +2449,9 @@ pub fn run() {
             add_chat_message,
             clear_chat_history,
             get_sub_session_events_for_day,
+            start_focus_run,
+            complete_focus_run,
+            get_focus_runs_for_day,
             get_distraction_rules_list,
             add_distraction_rule,
             delete_distraction_rule,
@@ -2613,6 +2685,13 @@ mod tests {
 
         assert!(get_sub_session_events_for_day_impl(&vm, "2026-12-16").is_ok());
         assert!(get_distraction_events_for_day_impl(&vm, "2026-12-16").is_ok());
+        let focus_run = start_focus_run_impl(&vm, "Stage 4 deep work").unwrap();
+        assert_eq!(focus_run.intention, "Stage 4 deep work");
+        assert_eq!(get_db_setting_impl(&vm, "active_intention").unwrap(), "Stage 4 deep work");
+        let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert_eq!(get_focus_runs_for_day_impl(&vm, &today_local).unwrap().len(), 1);
+        assert_eq!(complete_focus_run_impl(&vm).unwrap(), 1);
+        assert_eq!(get_db_setting_impl(&vm, "active_intention").unwrap(), "false");
         add_distraction_rule_impl(&vm, "regex", "example.com").unwrap();
         let rules = get_distraction_rules_list_impl(&vm).unwrap();
         assert!(!rules.is_empty());
@@ -2717,6 +2796,9 @@ mod tests {
             assert_eq!(search_memory_nodes_cmd_impl(&vm, "q", 5).await.unwrap_err(), expected_err);
             assert_eq!(get_sub_session_events_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
             assert_eq!(get_distraction_events_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
+            assert_eq!(start_focus_run_impl(&vm, "x").unwrap_err(), expected_err);
+            assert_eq!(complete_focus_run_impl(&vm).unwrap_err(), expected_err);
+            assert_eq!(get_focus_runs_for_day_impl(&vm, "2026-12-16").unwrap_err(), expected_err);
             assert_eq!(get_distraction_rules_list_impl(&vm).unwrap_err(), expected_err);
             assert_eq!(add_distraction_rule_impl(&vm, "regex", "x").unwrap_err(), expected_err);
             assert_eq!(delete_distraction_rule_impl(&vm, 1).unwrap_err(), expected_err);

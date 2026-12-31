@@ -63,6 +63,16 @@ pub struct JournalEntry {
     pub notes: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FocusRun {
+    pub id: Option<i64>,
+    pub intention: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub status: String,
+    pub metadata: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct MirrorInsightsData {
     pub days_analyzed: i64,
@@ -2724,6 +2734,26 @@ impl DbState {
             [],
         )?;
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS focus_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                intention TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                metadata TEXT
+            );",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_focus_runs_started_at ON focus_runs (started_at);",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_focus_runs_status ON focus_runs (status);",
+            [],
+        )?;
+
         Ok(())
     }
 
@@ -5307,6 +5337,78 @@ impl DbState {
         Ok(events)
     }
 
+    pub fn start_focus_run(&self, intention: &str, now_rfc3339: &str) -> Result<FocusRun> {
+        let trimmed = intention.trim();
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE focus_runs SET ended_at = ?1, status = 'superseded' WHERE status = 'active'",
+            params![now_rfc3339],
+        )?;
+        tx.execute(
+            "INSERT INTO focus_runs (intention, started_at, ended_at, status, metadata) VALUES (?1, ?2, NULL, 'active', NULL)",
+            params![trimmed, now_rfc3339],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('active_intention', ?1)",
+            params![trimmed],
+        )?;
+        tx.commit()?;
+        Ok(FocusRun {
+            id: Some(id),
+            intention: trimmed.to_string(),
+            started_at: now_rfc3339.to_string(),
+            ended_at: None,
+            status: "active".to_string(),
+            metadata: None,
+        })
+    }
+
+    pub fn complete_focus_run(&self, now_rfc3339: &str) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let updated = tx.execute(
+            "UPDATE focus_runs SET ended_at = ?1, status = 'completed' WHERE status = 'active'",
+            params![now_rfc3339],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('active_intention', 'false')",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    pub fn get_focus_runs_for_day(&self, date: &str) -> Result<Vec<FocusRun>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, intention, started_at, ended_at, status, metadata
+             FROM focus_runs
+             WHERE date(started_at, 'localtime') = ?1
+                OR (ended_at IS NOT NULL AND date(ended_at, 'localtime') = ?1)
+                OR (date(started_at, 'localtime') < ?1 AND (ended_at IS NULL OR date(ended_at, 'localtime') > ?1))
+             ORDER BY started_at ASC",
+        )?;
+
+        let iter = stmt.query_map([date], |row| {
+            Ok(FocusRun {
+                id: Some(row.get(0)?),
+                intention: row.get(1)?,
+                started_at: row.get(2)?,
+                ended_at: row.get(3)?,
+                status: row.get(4)?,
+                metadata: row.get(5)?,
+            })
+        })?;
+
+        let mut runs = Vec::new();
+        for r in iter {
+            runs.push(r?);
+        }
+        Ok(runs)
+    }
+
     pub fn get_recent_active_project(&self) -> Result<Option<Project>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -7541,6 +7643,67 @@ mod tests {
             }
             _ => panic!("Expected Unlocked after AfterPromoteBeforeClear recovery"),
         }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_focus_runs_lifecycle_and_day_overlap() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifemirror_focus_runs_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db = DbState::new_with_key(&temp_dir.join("test.db"), "focus-runs-key").unwrap();
+
+        let t1 = chrono::Local::now()
+            .date_naive()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .unwrap()
+            .to_rfc3339();
+        let t2 = chrono::Local::now()
+            .date_naive()
+            .and_hms_opt(10, 30, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .unwrap()
+            .to_rfc3339();
+        let t3 = chrono::Local::now()
+            .date_naive()
+            .and_hms_opt(11, 15, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .unwrap()
+            .to_rfc3339();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+        let r1 = db.start_focus_run("Ship sticky focus bar", &t1).unwrap();
+        assert_eq!(r1.status, "active");
+        assert_eq!(db.get_setting("active_intention").unwrap(), "Ship sticky focus bar");
+
+        // Starting a second run supersedes the first
+        let r2 = db.start_focus_run("Tag sessions with focus note", &t2).unwrap();
+        assert_eq!(r2.status, "active");
+
+        let runs_mid = db.get_focus_runs_for_day(&today).unwrap();
+        assert_eq!(runs_mid.len(), 2);
+        assert_eq!(runs_mid[0].status, "superseded");
+        assert_eq!(runs_mid[0].ended_at.as_deref(), Some(t2.as_str()));
+        assert_eq!(runs_mid[1].status, "active");
+        assert!(runs_mid[1].ended_at.is_none());
+
+        // Completing clears active_intention and closes the active run
+        assert_eq!(db.complete_focus_run(&t3).unwrap(), 1);
+        assert_eq!(db.get_setting("active_intention").unwrap(), "false");
+
+        let runs_end = db.get_focus_runs_for_day(&today).unwrap();
+        assert_eq!(runs_end[1].status, "completed");
+        assert_eq!(runs_end[1].ended_at.as_deref(), Some(t3.as_str()));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

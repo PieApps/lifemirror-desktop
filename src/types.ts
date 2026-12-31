@@ -66,6 +66,15 @@ export interface JournalEntry {
   notes: string;
 }
 
+export interface FocusRun {
+  id?: number;
+  intention: string;
+  started_at: string;
+  ended_at?: string | null;
+  status: string;
+  metadata?: string | null;
+}
+
 export interface MirrorInsightsData {
   days_analyzed: number;
   active_days: number;

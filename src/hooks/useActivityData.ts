@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData } from "../types";
+import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, ChatMessage, MirrorInsightsData, FocusRun } from "../types";
 import { parseLocalDate } from "../utils/formatDuration";
 import { logger } from "../utils/logger";
 import { isVaultBusyError, isVaultBusyOrLockedError, isVaultLockedError, notifyVaultLocked } from "../utils/vaultErrors";
@@ -109,6 +109,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
   const [activities, setActivities] = useState<ActivityNode[]>([]);
   const [subSessionEvents, setSubSessionEvents] = useState<SubSessionEvent[]>([]);
   const [distractionEvents, setDistractionEvents] = useState<DistractionEvent[]>([]);
+  const [focusRuns, setFocusRuns] = useState<FocusRun[]>([]);
   const [activeActivity, setActiveActivity] = useState<ActivityNode | null>(null);
 
   // View state
@@ -270,6 +271,34 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
           }
         }
 
+        try {
+          const runs = await invoke<FocusRun[]>("get_focus_runs_for_day", { date: selectedDate });
+          if (seq !== loadSeqRef.current) return;
+          setFocusRuns(prev => {
+            if (
+              prev.length === runs.length &&
+              prev.every((r, idx) =>
+                r.id === runs[idx].id &&
+                r.status === runs[idx].status &&
+                r.ended_at === runs[idx].ended_at &&
+                r.intention === runs[idx].intention
+              )
+            ) {
+              return prev;
+            }
+            return runs;
+          });
+        } catch (err) {
+          if (handleLockSignal(err)) return;
+          if (isVaultBusyError(err)) {
+            scheduleBusyRetry();
+            return;
+          }
+          if (!isVaultBusyOrLockedError(err)) {
+            logger.error("useActivityData", "load_focus_runs_failed");
+          }
+        }
+
         // Preload current week + yesterday summaries so Morning Prelude & WeeklyView have immediate data
         try {
           const weekRange = getWeekRange(selectedDate);
@@ -358,6 +387,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
     setActivities([]);
     setSubSessionEvents([]);
     setDistractionEvents([]);
+    setFocusRuns([]);
     setActiveActivity(null);
     setWeeklySummaries([]);
     setMonthlySummaries([]);
@@ -486,6 +516,7 @@ export function useActivityData({ trackingActive, isIncognito, setIsIncognito }:
     activities,
     subSessionEvents,
     distractionEvents,
+    focusRuns,
     activeActivity,
     chatMessages,
     setChatMessages,

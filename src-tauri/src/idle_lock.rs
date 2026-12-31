@@ -2,6 +2,7 @@ use crate::db::VaultError;
 use crate::vault_manager::{VaultManager, VaultStatus};
 use serde::Serialize;
 use std::sync::Arc;
+#[cfg(any(windows, test))]
 use std::time::Duration;
 
 #[derive(Serialize, Clone, Copy, Debug)]

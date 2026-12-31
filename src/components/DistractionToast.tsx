@@ -88,8 +88,13 @@ export function DistractionToast() {
       }
     });
 
+    const unlistenReset = listen("toast-reset", () => {
+      chimePlayedRef.current = false;
+    });
+
     return () => {
       unlisten.then(fn => fn());
+      unlistenReset.then(fn => fn());
     };
   }, [vaultUnlocked]);
 
@@ -101,7 +106,7 @@ export function DistractionToast() {
     try {
       sound.playFocusIgnite();
       chimePlayedRef.current = false;
-      await invoke("hide_toast");
+      await invoke("hide_toast", { cooldown: true });
     } catch {
       logger.error("DistractionToast", "hide_toast_failed");
     }
@@ -137,7 +142,7 @@ export function DistractionToast() {
   };
 
   return (
-    <div className="w-screen h-screen flex flex-col items-center justify-center bg-transparent overflow-hidden font-sans select-none">
+    <div className="w-screen h-screen flex flex-col items-end justify-end p-2 bg-transparent overflow-hidden font-sans select-none">
       <div 
         data-tauri-drag-region 
         className="relative flex flex-col w-[360px] p-4 bg-zinc-950/92 rounded-2xl border border-violet-500/30 shadow-2xl shadow-violet-950/50 backdrop-blur-2xl text-white overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-300"

@@ -413,12 +413,85 @@ pub fn evaluate_distraction_match<'a>(
     None
 }
 
+pub fn is_toast_window(app: &str, title: &str) -> bool {
+    let title_lower = title.trim().to_lowercase();
+    if title_lower == "distraction reminder" {
+        return true;
+    }
+    let app_lower = app.to_lowercase();
+    app_lower.contains("lifemirror") && title_lower.contains("distraction")
+}
+
+pub fn compute_bottom_right_position(
+    work_x: i32,
+    work_y: i32,
+    work_w: u32,
+    work_h: u32,
+    toast_w: u32,
+    toast_h: u32,
+    margin: i32,
+) -> (i32, i32) {
+    let max_x = work_x.saturating_add(work_w as i32);
+    let max_y = work_y.saturating_add(work_h as i32);
+    let x = max_x
+        .saturating_sub(toast_w as i32)
+        .saturating_sub(margin)
+        .max(work_x);
+    let y = max_y
+        .saturating_sub(toast_h as i32)
+        .saturating_sub(margin)
+        .max(work_y);
+    (x, y)
+}
+
+fn position_toast_bottom_right(toast_win: &tauri::WebviewWindow) {
+    let monitor = toast_win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| toast_win.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let work_area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let fallback = tauri::LogicalSize::new(380.0_f64, 230.0_f64).to_physical::<u32>(scale);
+        let raw_size = toast_win.outer_size().unwrap_or(fallback);
+        let toast_w = if raw_size.width >= 300 {
+            raw_size.width
+        } else {
+            fallback.width
+        };
+        let toast_h = if raw_size.height >= 180 {
+            raw_size.height
+        } else {
+            fallback.height
+        };
+        let margin = (16.0 * scale).round() as i32;
+        let (x, y) = compute_bottom_right_position(
+            work_area.position.x,
+            work_area.position.y,
+            work_area.size.width,
+            work_area.size.height,
+            toast_w,
+            toast_h,
+            margin,
+        );
+        let _ = toast_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+    }
+}
+
+fn hide_toast_and_reset(app_handle: &tauri::AppHandle, toast_win: &tauri::WebviewWindow) {
+    use tauri::Emitter;
+    let _ = toast_win.hide();
+    let _ = app_handle.emit("toast-reset", ());
+}
+
 pub fn start_window_tracker(
     vault_manager: Arc<VaultManager>,
     incognito: Arc<std::sync::atomic::AtomicBool>,
     tracking_active: Arc<std::sync::atomic::AtomicBool>,
     active_activity: Arc<Mutex<Option<ActivityLog>>>,
     capture_status: Arc<Mutex<CaptureStatus>>,
+    toast_cooldown_until: Arc<std::sync::atomic::AtomicI64>,
     app_handle: tauri::AppHandle,
 ) {
     thread::spawn(move || {
@@ -449,6 +522,7 @@ pub fn start_window_tracker(
         let mut current_distraction_title = String::new();
         let mut current_distraction_id: Option<i64> = None;
         let mut current_distraction_duration: i64 = 0;
+        let mut productive_return_ticks: u32 = 0;
 
         let provider = crate::window_provider::detect_environment();
         {
@@ -480,6 +554,7 @@ pub fn start_window_tracker(
                     current_distraction_app.clear();
                     current_distraction_title.clear();
                     current_distraction_id = None;
+                    productive_return_ticks = 0;
                     {
                         let mut active_lock = active_activity.lock().unwrap();
                         *active_lock = None;
@@ -487,7 +562,7 @@ pub fn start_window_tracker(
                 }
                 if let Some(toast_win) = app_handle.get_webview_window("toast") {
                     if toast_win.is_visible().unwrap_or(false) {
-                        let _ = toast_win.hide();
+                        hide_toast_and_reset(&app_handle, &toast_win);
                     }
                 }
                 if let Some(overlay_win) = app_handle.get_webview_window("overlay") {
@@ -669,6 +744,7 @@ pub fn start_window_tracker(
             use tauri::{Manager, Emitter};
 
             // Distraction evaluation
+            let on_toast = is_toast_window(&app, &title);
             let mut is_distracted = false;
             let mut distraction_type: Option<String> = None;
             let mut distraction_reason: Option<String> = None;
@@ -683,14 +759,17 @@ pub fn start_window_tracker(
                 .get_setting("distraction_allow_goal_keywords")
                 .map(|v| v != "false")
                 .unwrap_or(true);
+            let now_ts = Utc::now().timestamp();
             let snooze_until = db
                 .get_setting("distraction_snooze_until")
                 .ok()
                 .and_then(|v| v.parse::<i64>().ok())
                 .unwrap_or(0);
-            let is_snoozed = Utc::now().timestamp() < snooze_until;
+            let cooldown_until = toast_cooldown_until.load(std::sync::atomic::Ordering::SeqCst);
+            let is_snoozed = now_ts < snooze_until;
+            let in_cooldown = now_ts < cooldown_until;
 
-            if !is_snoozed && (always_guard || has_intention) {
+            if !on_toast && !is_snoozed && !in_cooldown && (always_guard || has_intention) {
                 if last_rule_check.elapsed() > Duration::from_secs(5) {
                     let rules = db.get_distraction_rules().unwrap_or_default();
                     compiled_rules.clear();
@@ -718,7 +797,12 @@ pub fn start_window_tracker(
                 }
             }
 
-            if is_distracted {
+            if on_toast {
+                // Keep distraction & toast state intact while the user hovers/clicks the toast
+                // without recording the toast itself as a window switch.
+                continue;
+            } else if is_distracted {
+                productive_return_ticks = 0;
                 if app == current_distraction_app && title == current_distraction_title {
                     current_distraction_duration += 1;
                     
@@ -757,18 +841,9 @@ pub fn start_window_tracker(
                 if current_distraction_duration >= 60 {
                     if let Some(toast_win) = app_handle.get_webview_window("toast") {
                         if !toast_win.is_visible().unwrap_or(false) {
-                            // Get primary monitor
-                            if let Ok(Some(monitor)) = toast_win.primary_monitor() {
-                                let size = monitor.size();
-                                let toast_size = toast_win.outer_size().unwrap_or(tauri::PhysicalSize::new(380, 140));
-                                
-                                // Calculate bottom right position with 24px padding
-                                let x = (size.width.saturating_sub(toast_size.width)).saturating_sub(24);
-                                let y = (size.height.saturating_sub(toast_size.height)).saturating_sub(24);
-                                
-                                let _ = toast_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x as i32, y as i32)));
-                            }
+                            position_toast_bottom_right(&toast_win);
                             let _ = toast_win.show();
+                            position_toast_bottom_right(&toast_win);
                         }
                         #[derive(serde::Serialize, Clone)]
                         struct DistractionPayload {
@@ -807,12 +882,6 @@ pub fn start_window_tracker(
                             custom_quote: custom_quote_opt,
                         });
                     }
-                } else {
-                    if let Some(toast_win) = app_handle.get_webview_window("toast") {
-                        if toast_win.is_visible().unwrap_or(false) {
-                            let _ = toast_win.hide();
-                        }
-                    }
                 }
             } else {
                 current_distraction_app.clear();
@@ -822,8 +891,21 @@ pub fn start_window_tracker(
 
                 if let Some(toast_win) = app_handle.get_webview_window("toast") {
                     if toast_win.is_visible().unwrap_or(false) {
-                        let _ = toast_win.hide();
+                        if is_snoozed || in_cooldown {
+                            productive_return_ticks = 0;
+                            hide_toast_and_reset(&app_handle, &toast_win);
+                        } else {
+                            productive_return_ticks = productive_return_ticks.saturating_add(1);
+                            if productive_return_ticks >= 10 {
+                                productive_return_ticks = 0;
+                                hide_toast_and_reset(&app_handle, &toast_win);
+                            }
+                        }
+                    } else {
+                        productive_return_ticks = 0;
                     }
+                } else {
+                    productive_return_ticks = 0;
                 }
             }
 
@@ -1043,7 +1125,33 @@ pub fn start_window_tracker(
 
 #[cfg(test)]
 mod tests {
-    use super::evaluate_distraction_match;
+    use super::{compute_bottom_right_position, evaluate_distraction_match, is_toast_window};
+
+    #[test]
+    fn toast_window_detection_matches_reminder_title() {
+        assert!(is_toast_window("lifemirror-desktop", "Distraction Reminder"));
+        assert!(is_toast_window("LifeMirror", "distraction alert"));
+        assert!(!is_toast_window("Google Chrome", "YouTube"));
+        assert!(!is_toast_window("lifemirror-desktop", "LifeMirror Desktop"));
+    }
+
+    #[test]
+    fn bottom_right_position_respects_work_area_and_margin() {
+        assert_eq!(
+            compute_bottom_right_position(0, 0, 1920, 1040, 380, 230, 16),
+            (1524, 794)
+        );
+        // Secondary monitor offset to the right
+        assert_eq!(
+            compute_bottom_right_position(1920, 40, 1920, 1040, 380, 230, 16),
+            (3444, 834)
+        );
+        // Clamps safely to work_area origin if viewport is smaller than toast
+        assert_eq!(
+            compute_bottom_right_position(100, 50, 300, 200, 380, 230, 16),
+            (100, 50)
+        );
+    }
 
     #[test]
     fn distraction_match_respects_mode_url_and_goal_keywords() {

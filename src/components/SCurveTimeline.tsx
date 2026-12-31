@@ -2,16 +2,17 @@ import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallba
 import { 
   Clock, Plus, 
   ShieldAlert, MessageSquare, ExternalLink, Sparkles,
-  Maximize2, Minimize2, ChevronDown, ChevronUp, Pencil
+  Maximize2, Minimize2, ChevronDown, ChevronUp, Pencil, Target
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { MemoryNode } from "../types";
+import { MemoryNode, type FocusRun } from "../types";
 import AppIcon, { extractDomain } from './AppIcon';
 import TimelineSidebar from './TimelineSidebar';
 import { LiveTimer } from './LiveTimer';
 import { formatDuration, calculateNonOverlappingDuration } from '../utils/formatDuration';
 import { doesSubEventBelongToActivity } from '../utils/sessionTimeline';
+import { resolveFocusIntentionForInterval } from '../utils/focusSessions';
 import { mapAppToCategory, CATEGORIES } from '../utils/categoryMapper';
 import { formatAppDisplayName } from '../utils/appName';
 import { sound } from '../utils/sound';
@@ -328,6 +329,8 @@ interface SCurveTimelineProps {
   activities: ActivityNode[];
   subSessionEvents: SubSessionEvent[];
   distractionEvents: DistractionEvent[];
+  focusRuns?: FocusRun[];
+  activeIntention?: string;
   onAddJournal: (activity: any) => void;
   onDeleteLog: (id: number) => void;
   onDeleteMemoryNode?: (id: number) => void;
@@ -376,6 +379,7 @@ export interface TimelineNode {
   detourCount?: number;
   detourSeconds?: number;
   isMicroNode?: boolean;
+  focusIntention?: string;
 }
 
 // extractDomain moved to AppIcon.tsx
@@ -477,6 +481,8 @@ export function SCurveTimeline({
   activities, 
   subSessionEvents,
   distractionEvents,
+  focusRuns = [],
+  activeIntention,
   onAddJournal, 
   onDeleteLog,
   onDeleteMemoryNode,
@@ -569,7 +575,7 @@ export function SCurveTimeline({
   }, []);
 
   // Group consecutive browser/editor usages together or show unbundled moments
-  const processedNodes = useMemo(() => {
+  const baseProcessedNodes = useMemo(() => {
     // If Stream (raw ground truth) mode is explicitly requested by user:
     if (timelinePerspective === 'stream' || isGrouped === false) {
       const unbundled: TimelineNode[] = [];
@@ -1163,6 +1169,28 @@ export function SCurveTimeline({
 
     return nodes;
   }, [memoryNodes, activities, subSessionEvents, distractionEvents, isDemoMode, timelinePerspective, isGrouped]);
+
+  // Attach the matching Focus Note intention to every non-distraction session cleanly
+  const processedNodes = useMemo(() => {
+    if (focusRuns.length === 0 && !(activeIntention && activeIntention !== "false")) {
+      return baseProcessedNodes;
+    }
+    return baseProcessedNodes.map((node) => {
+      if (node.isShield) return node;
+      const isLive = Boolean(activeNodeStartTime && node.start_time === activeNodeStartTime);
+      const focusIntention = resolveFocusIntentionForInterval({
+        startTime: node.start_time,
+        endTime: node.end_time,
+        durationSeconds: node.duration,
+        isShield: node.isShield,
+        isActive: isLive,
+        focusRuns,
+        activeIntention,
+      });
+      if (!focusIntention) return node;
+      return { ...node, focusIntention };
+    });
+  }, [baseProcessedNodes, focusRuns, activeIntention, activeNodeStartTime]);
 
   // Sync selectedNode when processedNodes updates to recalculate time/durations
   useEffect(() => {
@@ -1773,6 +1801,17 @@ export function SCurveTimeline({
                     >
                       {sessionTitle}
                     </h4>
+
+                    {/* Focus Note badge (non-distraction sessions during an active focus run) */}
+                    {node.focusIntention && !node.isShield && (
+                      <div
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 mb-1.5 rounded-md bg-violet-500/10 border border-violet-500/20 text-[10px] font-medium text-violet-700 dark:text-violet-300 max-w-full"
+                        title={`Focus Note: ${node.focusIntention}`}
+                      >
+                        <Target className="w-2.5 h-2.5 text-violet-500 shrink-0" />
+                        <span className="truncate">{node.focusIntention}</span>
+                      </div>
+                    )}
 
                     {/* Compact Shield Preview */}
                     {!isMaximized && node.isShield && node.distractionEvents && node.distractionEvents.length > 0 && (

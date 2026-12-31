@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Edit2, MessageSquare, Trash2, Sparkles, Copy, FolderOpen, CheckCheck, Shield } from 'lucide-react';
+import { X, Edit2, MessageSquare, Trash2, Sparkles, Copy, FolderOpen, CheckCheck, Shield, Target } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { logger } from '../utils/logger';
@@ -365,9 +365,12 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
         const noteStr = it.notes ? ` [User Note: "${it.notes}"]` : "";
         return `- ${it.app}: ${it.title} (${getFormatDuration(it.duration)})${noteStr}`;
       }).join("\n");
+      const focusPrefix = node.focusIntention && !node.isShield
+        ? `Focus Goal: ${node.focusIntention}\n\n`
+        : "";
       const enriched = await invoke<string>("enrich_session_note", {
         sessionTitle,
-        activitiesSummary: activitiesSummary || sessionTitle,
+        activitiesSummary: `${focusPrefix}${activitiesSummary || sessionTitle}`,
       });
       setSummaryText(enriched);
       const memoryIds = node.memoryNodeIds?.length
@@ -597,11 +600,20 @@ export default function TimelineSidebar({ node, onClose, onDeleteLog, onDeleteMe
               </div>
             </div>
 
-            {(node.dominantProject || (node.tools && node.tools.length > 0)) && (
+            {(node.dominantProject || (node.focusIntention && !node.isShield) || (node.tools && node.tools.length > 0)) && (
               <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap pt-1 text-xs text-[var(--text-muted)]">
                 {node.dominantProject && (
                   <span className="text-[11px] font-semibold text-violet-800 dark:text-violet-300 px-2.5 py-0.5 rounded-full bg-violet-500/12 border border-violet-500/25">
                     {node.dominantProject}
+                  </span>
+                )}
+                {node.focusIntention && !node.isShield && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/25 max-w-full"
+                    title={`Focus Note: ${node.focusIntention}`}
+                  >
+                    <Target className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{node.focusIntention}</span>
                   </span>
                 )}
                 {node.tools && node.tools.map((t, idx) => (

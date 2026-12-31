@@ -11,9 +11,10 @@ export function useFocus() {
     const target = (overrideIntention ?? intentionInput).trim();
     if (!target) return;
     try {
-      await invoke("set_db_setting", { key: "active_intention", value: target });
+      await invoke("start_focus_run", { intention: target });
       setActiveIntention(target);
       setIntentionInput("");
+      window.dispatchEvent(new CustomEvent("activity-data-changed"));
     } catch (e) {
       if (!handleVaultErrorSignal(e)) {
         logger.error("useFocus", "set_intention_failed");
@@ -23,8 +24,10 @@ export function useFocus() {
 
   const handleStopFocus = async () => {
     try {
-      await invoke("set_db_setting", { key: "active_intention", value: "false" });
+      await invoke("complete_focus_run");
+      await invoke("hide_toast").catch(() => {});
       setActiveIntention("");
+      window.dispatchEvent(new CustomEvent("activity-data-changed"));
     } catch (e) {
       if (!handleVaultErrorSignal(e)) {
         logger.error("useFocus", "clear_intention_failed");

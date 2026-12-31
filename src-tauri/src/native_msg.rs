@@ -173,7 +173,7 @@ enum NativeOpenError {
     VaultBusy,
     VaultMissing,
     NeedsUpgrade,
-    Database(String),
+    Database,
 }
 
 impl NativeOpenError {
@@ -183,7 +183,7 @@ impl NativeOpenError {
             VaultError::VaultBusy => Self::VaultBusy,
             VaultError::VaultNotFound(_) => Self::VaultMissing,
             VaultError::NeedsUpgrade => Self::NeedsUpgrade,
-            other => Self::Database(other.to_string()),
+            _ => Self::Database,
         }
     }
 
@@ -225,7 +225,7 @@ impl NativeOpenError {
                     "LifeMirror database requires upgrade. Please open the desktop application.",
                 );
             }
-            Self::Database(_) => {
+            Self::Database => {
                 crate::logging::log_category_err("native-host", "db_open_error");
                 write_native_error(writer, "vault_error", "Database error.");
             }
@@ -299,9 +299,9 @@ impl<'a, K: KeyStore> CachedNativeVault<'a, K> {
         // Acquire short-lived shared lock for this request/batch only
         let _lock = VaultLock::try_shared(db_dir).map_err(|e| match e {
             VaultError::VaultBusy => NativeOpenError::VaultBusy,
-            other => {
+            _ => {
                 crate::logging::log_category_err("native-host", "lock_failed");
-                NativeOpenError::Database(other.to_string())
+                NativeOpenError::Database
             }
         })?;
 

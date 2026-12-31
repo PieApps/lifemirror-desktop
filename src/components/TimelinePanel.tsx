@@ -2,12 +2,12 @@ import React, { useState, useMemo, useRef, lazy, Suspense } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Shield, ShieldAlert, Clock, Target, BookOpen, Maximize2, Minimize2,
-  Sparkles, ChevronLeft, ChevronRight, Headphones, Moon, Calendar, Pencil
+  Sparkles, ChevronLeft, ChevronRight, Headphones, Moon, Calendar, Pencil, Check
 } from "lucide-react";
 import { SCurveTimeline, formatCleanTitle, detectProjectContext } from "./SCurveTimeline";
 import { sound } from "../utils/sound";
 import { logger } from "../utils/logger";
-import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, MirrorInsightsData } from "../types";
+import type { ActivityNode, MemoryNode, SubSessionEvent, DistractionEvent, DailySummary, HourlyMetric, MirrorInsightsData, FocusRun } from "../types";
 import { getWeekRange, getLocalDateString } from "../hooks/useActivityData";
 import { formatDuration, type ProductivityMetrics } from "../services/analytics";
 import { buildMirrorCards } from "../services/mirrorInsights";
@@ -43,6 +43,7 @@ interface TimelinePanelProps {
   activities: ActivityNode[];
   subSessionEvents: SubSessionEvent[];
   distractionEvents: DistractionEvent[];
+  focusRuns?: FocusRun[];
   weeklySummaries: DailySummary[];
   monthlySummaries: DailySummary[];
   heatmapData: HourlyMetric[];
@@ -93,6 +94,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   activities,
   subSessionEvents,
   distractionEvents,
+  focusRuns = [],
   weeklySummaries,
   monthlySummaries,
   heatmapData,
@@ -471,9 +473,86 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <span>Focus Session</span>
               </div>
               {activeIntention ? (
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-color)]">
-                  {activeIntention}
-                </h2>
+                isEditingGoal ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const trimmed = editingGoalText.trim();
+                      if (trimmed) {
+                        sound.playIgniteFocus();
+                        await handleStartFocus(trimmed);
+                      } else {
+                        sound.playClearFocus();
+                        await handleStopFocus();
+                      }
+                      setIsEditingGoal(false);
+                    }}
+                    className="flex items-center gap-2 max-w-md mx-auto bg-[var(--bg-color)]/60 border border-violet-500/50 rounded-2xl px-3.5 py-2"
+                  >
+                    <Target className="w-4 h-4 text-violet-500 shrink-0" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingGoalText}
+                      onChange={(e) => setEditingGoalText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setIsEditingGoal(false);
+                        } else if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
+                      placeholder="What are you focusing on?"
+                      className="flex-1 bg-transparent border-none text-sm text-[var(--text-color)] focus:outline-none placeholder:text-[var(--text-muted)]/60 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingGoal(false)}
+                      className="px-2 py-1 rounded-lg text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer shrink-0"
+                    >
+                      Save
+                    </button>
+                  </form>
+                ) : (
+                  <div className="space-y-3">
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-color)]">
+                      {activeIntention}
+                    </h2>
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playClick();
+                          setEditingGoalText(activeIntention);
+                          setIsEditingGoal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-[var(--border-color)] hover:border-violet-500/40 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
+                        title="Edit focus note"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playClearFocus();
+                          handleStopFocus();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-600 dark:text-emerald-300 transition-colors cursor-pointer"
+                        title="Mark focus note as done"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Mark Done</span>
+                      </button>
+                    </div>
+                  </div>
+                )
               ) : (
                 <div className="flex items-center gap-2 max-w-sm mx-auto bg-[var(--bg-color)]/60 border border-[var(--border-color)] rounded-2xl px-3.5 py-2 focus-within:border-violet-500/50">
                   <Target className="w-4 h-4 text-violet-500 shrink-0" />
@@ -610,27 +689,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </Suspense>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto relative custom-scrollbar">
-          {/* Visual Lock overlay for Incognito Mode */}
-          {isIncognito && (
-            <div className="absolute inset-0 bg-[var(--bg-color)]/90 backdrop-blur-md z-30 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-300">
-              <ShieldAlert className="w-16 h-16 text-amber-500/90 mb-4 animate-bounce" />
-              <h3 className="text-xl font-bold text-[var(--text-color)]">Incognito Mode is On</h3>
-              <p className="text-sm text-[var(--text-muted)] mt-2 max-w-sm">
-                Nothing is being recorded right now. Turn off Incognito to resume your timeline.
-              </p>
-              <button
-                onClick={onToggleIncognito}
-                className="mt-6 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-semibold text-sm transition-all shadow-lg shadow-amber-500/20 cursor-pointer text-white"
-              >
-                Turn Off Incognito
-              </button>
-            </div>
-          )}
-
-          {/* Inline River Top Anchor: Quiet Typographic Day Headline */}
-          {viewMode === "daily" && selectedDate === getLocalDateString() && !isZenMode && (
-            <div className="px-5 sm:px-7 pt-5 pb-1">
+        <>
+          {/* Sticky / Pinned Daily Focus Note Bar */}
+          {viewMode === "daily" && selectedDate === getLocalDateString() && !isIncognito && (
+            <div className="px-5 sm:px-7 py-3 border-b border-[var(--border-color)]/60 bg-[var(--card-bg)] shrink-0 z-20">
               {activeIntention ? (
                 isEditingGoal ? (
                   <form
@@ -642,11 +704,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         await handleStartFocus(trimmed);
                       } else {
                         sound.playClearFocus();
-                        handleStopFocus();
+                        await handleStopFocus();
                       }
                       setIsEditingGoal(false);
                     }}
-                    className="flex items-center gap-2 pb-2 border-b border-violet-500/40"
+                    className="flex items-center gap-2 border-b border-violet-500/40 pb-1"
                   >
                     <label htmlFor="edit-daily-intention-input" className="sr-only">
                       Edit today&apos;s goal
@@ -682,7 +744,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     </button>
                   </form>
                 ) : (
-                <div className="group flex items-baseline justify-between gap-3 pb-2 border-b border-[var(--border-color)]/50">
+                <div className="group flex items-baseline justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="w-2 h-2 rounded-full bg-violet-500 shrink-0 shadow-[0_0_8px_rgba(139,92,246,0.65)]" />
                     <h2
@@ -707,7 +769,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         <span>Guarded</span>
                       </button>
                     )}
-                    <div className="flex items-center gap-1.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-1.5">
                       <button
                         id="edit-daily-goal-btn"
                         type="button"
@@ -717,20 +779,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           setIsEditingGoal(true);
                         }}
                         className="p-1.5 rounded-lg hover:bg-violet-500/10 text-[var(--text-muted)] hover:text-[var(--text-color)] transition-colors cursor-pointer"
-                        title="Edit today's goal"
-                        aria-label="Edit today's goal"
+                        title="Edit focus note"
+                        aria-label="Edit focus note"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button
+                        id="mark-focus-done-btn"
                         type="button"
                         onClick={() => {
                           sound.playClearFocus();
                           handleStopFocus();
                         }}
-                        className="px-2.5 py-1 rounded-lg text-xs font-medium text-[var(--text-muted)] hover:text-violet-600 dark:hover:text-violet-300 hover:bg-violet-500/10 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                        title="Mark focus note as done"
                       >
-                        Done
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Mark Done</span>
                       </button>
                     </div>
                   </div>
@@ -744,7 +809,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     sound.playIgniteFocus();
                     handleStartFocus();
                   }}
-                  className="flex items-center gap-2 pb-2 border-b border-transparent focus-within:border-violet-500/40 transition-colors"
+                  className="flex items-center gap-2 border-b border-transparent focus-within:border-violet-500/40 transition-colors pb-0.5"
                 >
                   <label htmlFor="daily-intention-input" className="sr-only">
                     What matters today?
@@ -775,6 +840,24 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </div>
           )}
 
+        <div className="flex-1 overflow-y-auto relative custom-scrollbar">
+          {/* Visual Lock overlay for Incognito Mode */}
+          {isIncognito && (
+            <div className="absolute inset-0 bg-[var(--bg-color)]/90 backdrop-blur-md z-30 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-300">
+              <ShieldAlert className="w-16 h-16 text-amber-500/90 mb-4 animate-bounce" />
+              <h3 className="text-xl font-bold text-[var(--text-color)]">Incognito Mode is On</h3>
+              <p className="text-sm text-[var(--text-muted)] mt-2 max-w-sm">
+                Nothing is being recorded right now. Turn off Incognito to resume your timeline.
+              </p>
+              <button
+                onClick={onToggleIncognito}
+                className="mt-6 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-semibold text-sm transition-all shadow-lg shadow-amber-500/20 cursor-pointer text-white"
+              >
+                Turn Off Incognito
+              </button>
+            </div>
+          )}
+
           {viewMode === "daily" ? (
             <>
               <SCurveTimeline 
@@ -782,6 +865,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 activities={[...activities].reverse()} 
                 subSessionEvents={subSessionEvents}
                 distractionEvents={distractionEvents}
+                focusRuns={focusRuns}
+                activeIntention={activeIntention}
                 onAddJournal={onAddJournal} 
                 onDeleteLog={onDeleteLog}
                 onDeleteMemoryNode={onDeleteMemoryNode}
@@ -837,6 +922,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </div>
           )}
         </div>
+        </>
       )}
       
       {/* Export Modal */}

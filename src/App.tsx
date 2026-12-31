@@ -722,6 +722,7 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
           memoryNodes={data.memoryNodes}
           subSessionEvents={data.subSessionEvents}
           distractionEvents={data.distractionEvents}
+          focusRuns={data.focusRuns}
           weeklySummaries={data.weeklySummaries}
           monthlySummaries={data.monthlySummaries}
           heatmapData={data.heatmapData}
