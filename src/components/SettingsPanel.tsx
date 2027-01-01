@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
-import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw, Volume2, Clock, Monitor, Sun, Moon } from "lucide-react";
+import { Settings, Shield, Sliders, Power, AlertCircle, X, Plus, Target, ShieldAlert, CheckCircle, XCircle, Loader2, Tag, Trash2, LifeBuoy, Heart, Globe, ExternalLink, Copy, Check, Sparkles, Smartphone, Ban, FileText, Cpu, Cloud, Eye, EyeOff, BookOpen, FolderOpen, ChevronDown, ChevronUp, RefreshCw, Volume2, Clock, Monitor, Sun, Moon, Minimize2 } from "lucide-react";
 import { sound } from "../utils/sound";
 import type { ThemePreference } from "../hooks/useSettings";
 import { CloudPrivacyDisclosureModal } from "./CloudPrivacyDisclosureModal";
@@ -69,6 +69,8 @@ interface SettingsPanelProps {
   updateMinSubSessionDuration: (duration: number) => void;
   isAutostartEnabled: boolean;
   toggleAutostart: () => Promise<void>;
+  minimizeToTrayOnClose?: boolean;
+  onToggleMinimizeToTrayOnClose?: () => void | Promise<void>;
   onSupportClick?: () => void;
   onDonateClick?: () => void;
   initialTab?: SettingsTab;
@@ -109,6 +111,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   updateMinSubSessionDuration,
   isAutostartEnabled,
   toggleAutostart,
+  minimizeToTrayOnClose = true,
+  onToggleMinimizeToTrayOnClose,
   onSupportClick,
   onDonateClick,
   initialTab = "general",
@@ -139,6 +143,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   }, [initialTab]);
   const [autostartError, setAutostartError] = React.useState<string | null>(null);
+  const [closeActionError, setCloseActionError] = React.useState<string | null>(null);
   const [inputValue, setInputValue] = React.useState(String(minLogDuration));
   const [subSessionInputValue, setSubSessionInputValue] = React.useState(String(minSubSessionDuration));
   const [distractionRules, setDistractionRules] = React.useState<Array<{id: number, rule_type: string, value: string, is_active: boolean}>>([]);
@@ -755,8 +760,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           aria-labelledby="settings-tab-general"
           className="space-y-5 animate-in fade-in duration-150"
         >
-          {/* Chunk 1: Startup */}
-          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20">
+          {/* Chunk 1: Startup & Window Close */}
+          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-color)]/20 divide-y divide-[var(--border-color)]/60">
             <div className="p-4 space-y-1.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -781,6 +786,41 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </p>
               )}
             </div>
+
+            {onToggleMinimizeToTrayOnClose && (
+              <div className="p-4 space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Minimize2 className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+                      <span className="text-sm font-medium text-[var(--text-color)]">Minimize to Tray on Close</span>
+                    </div>
+                    <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                      Keep tracking in the background when closing the window. Turn off to quit on close.
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    checked={minimizeToTrayOnClose}
+                    onChange={async () => {
+                      sound.playClick();
+                      setCloseActionError(null);
+                      try {
+                        await onToggleMinimizeToTrayOnClose();
+                      } catch {
+                        setCloseActionError("Could not save window close preference.");
+                      }
+                    }}
+                    label="Minimize to Tray on Close"
+                  />
+                </div>
+                {closeActionError && (
+                  <p role="alert" className="text-[11px] text-red-500 font-medium flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    <span>{closeActionError}</span>
+                  </p>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Compact Browser Extension Callout */}

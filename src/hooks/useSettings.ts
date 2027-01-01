@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { logger } from "../utils/logger";
@@ -99,6 +99,8 @@ export function useSettings() {
   const [minLogDuration, setMinLogDurationState] = useState(60);
   const [minSubSessionDuration, setMinSubSessionDurationState] = useState(60);
   const [isAutostartEnabled, setIsAutostartEnabled] = useState(false);
+  const [minimizeToTrayOnClose, setMinimizeToTrayOnClose] = useState(true);
+  const closeActionInFlightRef = useRef(false);
 
   // Excluded domains callbacks
   const loadExcludedDomains = useCallback(async () => {
@@ -244,6 +246,9 @@ export function useSettings() {
           if (!isNaN(parsed)) setMinSubSessionDurationState(Math.max(0, parsed));
         }
 
+        const closeAction = await invoke<string>("get_db_setting", { key: "close_action" });
+        setMinimizeToTrayOnClose(closeAction.trim().toLowerCase() !== "quit");
+
         try {
           const autostartActive = await isAutostartActive();
           setIsAutostartEnabled(autostartActive);
@@ -330,6 +335,27 @@ export function useSettings() {
       logger.error("useSettings", "toggle_autostart_failed");
       setIsAutostartEnabled(!nextState);
       throw e;
+    }
+  };
+
+  const toggleMinimizeToTrayOnClose = async () => {
+    if (closeActionInFlightRef.current) return;
+    closeActionInFlightRef.current = true;
+    const next = !minimizeToTrayOnClose;
+    setMinimizeToTrayOnClose(next);
+    try {
+      await invoke("set_db_setting", {
+        key: "close_action",
+        value: next ? "tray" : "quit",
+      });
+    } catch (e) {
+      setMinimizeToTrayOnClose(!next);
+      if (!handleVaultErrorSignal(e)) {
+        logger.error("useSettings", "save_close_action_failed");
+      }
+      throw e;
+    } finally {
+      closeActionInFlightRef.current = false;
     }
   };
 
@@ -510,6 +536,8 @@ export function useSettings() {
     updateMinSubSessionDuration,
     isAutostartEnabled,
     toggleAutostart,
+    minimizeToTrayOnClose,
+    toggleMinimizeToTrayOnClose,
     handleToggleIncognito,
     handleToggleTracking,
     excludedDomains,

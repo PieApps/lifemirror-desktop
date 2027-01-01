@@ -105,6 +105,13 @@ pub struct IncognitoState(pub Arc<std::sync::atomic::AtomicBool>);
 #[derive(Clone)]
 pub struct ToastCooldownState(pub Arc<std::sync::atomic::AtomicI64>);
 
+#[derive(Clone)]
+pub struct CloseToTrayState(pub Arc<std::sync::atomic::AtomicBool>);
+
+pub fn is_close_to_tray_value(value: &str) -> bool {
+    !value.trim().eq_ignore_ascii_case("quit")
+}
+
 pub const ALLOWED_NATIVE_ORIGINS: &[&str] = &[
     "chrome-extension://pblffjiaheggbamkjaojabdaemkflhmm/",
     "chrome-extension://hcpagmeofngagbmahpccoajilpndckab/",
@@ -523,13 +530,37 @@ pub fn set_db_setting_impl(vm: &VaultManager, key: &str, value: &str) -> Result<
     Ok(())
 }
 
+pub fn set_db_setting_with_close_state_impl(
+    vm: &VaultManager,
+    close_to_tray: Option<&CloseToTrayState>,
+    key: &str,
+    value: &str,
+) -> Result<(), String> {
+    set_db_setting_impl(vm, key, value)?;
+    if key == "close_action" {
+        if let Some(state) = close_to_tray {
+            state
+                .0
+                .store(is_close_to_tray_value(value), std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_db_setting(
+    app: tauri::AppHandle,
     state: State<'_, Arc<VaultManager>>,
     key: String,
     value: String,
 ) -> Result<(), String> {
-    set_db_setting_impl(state.inner(), &key, &value)
+    let close_state = app.try_state::<CloseToTrayState>();
+    set_db_setting_with_close_state_impl(
+        state.inner(),
+        close_state.as_deref(),
+        &key,
+        &value,
+    )
 }
 
 pub fn toggle_tracking_db_impl(
@@ -2099,6 +2130,15 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
     if let Some(spotlight) = app.try_state::<SpotlightShortcutState>() {
         spotlight.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    if let Some(close_to_tray) = app.try_state::<CloseToTrayState>() {
+        let should_hide = db
+            .get_setting("close_action")
+            .map(|v| is_close_to_tray_value(&v))
+            .unwrap_or(true);
+        close_to_tray
+            .0
+            .store(should_hide, std::sync::atomic::Ordering::SeqCst);
+    }
     update_tray_icon_by_state(app);
     let _ = app.emit("tracking-changed", initial_tracking);
     let _ = app.emit("incognito-changed", is_incognito_init);
@@ -2249,6 +2289,56 @@ pub fn on_vault_unlocked(app: &tauri::AppHandle, vm: &Arc<VaultManager>) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCloseAction {
+    HideToast,
+    HideSecondary,
+    HideMain,
+    QuitApp,
+}
+
+pub fn resolve_window_close_action(
+    window_label: &str,
+    vm: Option<&VaultManager>,
+    close_to_tray: bool,
+) -> WindowCloseAction {
+    if window_label == "toast" {
+        return WindowCloseAction::HideToast;
+    }
+    if window_label != "main" {
+        return WindowCloseAction::HideSecondary;
+    }
+
+    let Some(vm) = vm else {
+        return WindowCloseAction::QuitApp;
+    };
+    if vm.is_busy() {
+        return WindowCloseAction::HideMain;
+    }
+    if !vm.is_unlocked() {
+        return WindowCloseAction::QuitApp;
+    }
+    if close_to_tray {
+        WindowCloseAction::HideMain
+    } else {
+        WindowCloseAction::QuitApp
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn fix_wayland_headerbar_input(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    if let Ok(gtk_win) = window.gtk_window() {
+        if let Some(titlebar) = gtk_win.titlebar() {
+            if let Ok(event_box) = titlebar.downcast::<gtk::EventBox>() {
+                // tao <= 0.35 wraps the Wayland HeaderBar in an EventBox with
+                // set_above_child(true), which steals clicks from close/min/max buttons.
+                event_box.set_above_child(false);
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     logging::init_logging();
@@ -2330,6 +2420,7 @@ pub fn run() {
                 std::sync::atomic::AtomicBool::new(vm.is_unlocked()),
             ));
             let toast_cooldown = ToastCooldownState(Arc::new(std::sync::atomic::AtomicI64::new(0)));
+            let close_to_tray = CloseToTrayState(Arc::new(std::sync::atomic::AtomicBool::new(true)));
 
             app.manage(vm.clone());
             app.manage(incognito_state);
@@ -2338,6 +2429,7 @@ pub fn run() {
             app.manage(capture_status);
             app.manage(spotlight_shortcut);
             app.manage(toast_cooldown);
+            app.manage(close_to_tray);
 
             // Setup system tray menu and states
             let tray_menu_state = setup_system_tray(app)?;
@@ -2356,6 +2448,11 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             let _ = fix_autostart_registry_path();
 
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                fix_wayland_headerbar_input(&window);
+            }
+
             // If the app was not launched with the --hidden flag (autostart boot), show it.
             let args: Vec<String> = std::env::args().collect();
             if !args.contains(&"--hidden".to_string()) {
@@ -2371,31 +2468,72 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _ = window.hide();
-
                 let app = window.app_handle();
-                #[cfg(not(windows))]
-                if window.label() == "main" {
-                    if let Some(vm) = app.try_state::<Arc<VaultManager>>() {
-                        let cfg = vm.vault_config_cached();
-                        if cfg.lock_on_sleep || cfg.idle_lock_minutes > 0 {
-                            idle_lock::trigger_auto_lock_async(app.clone(), vm.inner().clone());
-                        }
+                let vm_state = app.try_state::<Arc<VaultManager>>();
+                let close_to_tray = app
+                    .try_state::<CloseToTrayState>()
+                    .map(|s| s.0.load(std::sync::atomic::Ordering::SeqCst))
+                    .unwrap_or(true);
+                let action = resolve_window_close_action(
+                    window.label(),
+                    vm_state.as_ref().map(|s| s.inner().as_ref()),
+                    close_to_tray,
+                );
+
+                api.prevent_close();
+                match action {
+                    WindowCloseAction::HideToast => {
+                        let _ = window.hide();
+                        let _ = app.emit("toast-reset", ());
                     }
-                }
-                let current_env = env::AppEnvironment::detect(Some(app));
-                if let Some(vm) = app.try_state::<Arc<VaultManager>>() {
-                    if let Ok(db) = vm.db() {
-                        let has_shown = db.get_setting("has_shown_close_notification").unwrap_or_default() == "true";
-                        if !has_shown {
-                            let _ = db.set_setting("has_shown_close_notification", "true");
-                            let _title = current_env.app_display_name();
+                    WindowCloseAction::HideSecondary => {
+                        let _ = window.hide();
+                    }
+                    WindowCloseAction::QuitApp => {
+                        let _ = window.hide();
+                        app.exit(0);
+                    }
+                    WindowCloseAction::HideMain => {
+                        let _ = window.hide();
+
+                        if let Some(vm) = vm_state {
+                            #[cfg(not(windows))]
+                            {
+                                let cfg = vm.vault_config_cached();
+                                if cfg.lock_on_sleep || cfg.idle_lock_minutes > 0 {
+                                    idle_lock::trigger_auto_lock_async(
+                                        app.clone(),
+                                        vm.inner().clone(),
+                                    );
+                                }
+                            }
+
                             #[cfg(target_os = "linux")]
                             {
-                                let _ = std::process::Command::new("notify-send")
-                                    .args([_title, &format!("{_title} is still running in the background. You can quit from the system tray icon.")])
-                                    .status();
+                                let vm_notify = vm.inner().clone();
+                                let title = env::AppEnvironment::detect(Some(app))
+                                    .app_display_name()
+                                    .to_string();
+                                std::thread::spawn(move || {
+                                    if let Ok(db) = vm_notify.db() {
+                                        let has_shown = db
+                                            .get_setting("has_shown_close_notification")
+                                            .unwrap_or_default()
+                                            == "true";
+                                        if !has_shown {
+                                            let _ = db.set_setting(
+                                                "has_shown_close_notification",
+                                                "true",
+                                            );
+                                            let _ = std::process::Command::new("notify-send")
+                                                .args([
+                                                    &title,
+                                                    &format!("{title} is still running in the background. You can quit from the system tray icon."),
+                                                ])
+                                                .status();
+                                        }
+                                    }
+                                });
                             }
                         }
                     }
@@ -3406,6 +3544,84 @@ mod tests {
         assert_eq!(ok_parsed["event"], "desktop_status_response");
 
         drop(vm_auto);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn window_close_action_respects_window_label_vault_state_and_setting() {
+        assert_eq!(
+            resolve_window_close_action("toast", None, true),
+            WindowCloseAction::HideToast
+        );
+        assert_eq!(
+            resolve_window_close_action("overlay", None, true),
+            WindowCloseAction::HideSecondary
+        );
+        assert_eq!(
+            resolve_window_close_action("main", None, true),
+            WindowCloseAction::QuitApp
+        );
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lm_close_action_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db_path = temp_dir.join("lifemirror-desktop.db");
+        let store = Arc::new(db::MockKeyStore::new());
+        let vm = VaultManager::new(db_path, store);
+
+        // NeedsSetup quits rather than hiding an uninitialized window
+        let setup_status = vm.startup();
+        assert_eq!(setup_status.state, vault_manager::VaultSessionKind::NeedsSetup);
+        assert_eq!(
+            resolve_window_close_action("main", Some(&vm), true),
+            WindowCloseAction::QuitApp
+        );
+
+        // Unlocked hides when close_to_tray is enabled, quits when disabled
+        let cfg = vault_meta::VaultConfig::default();
+        vm.init_new_vault("close-test-pass", &cfg).unwrap();
+        let close_state = CloseToTrayState(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        assert_eq!(
+            resolve_window_close_action(
+                "main",
+                Some(&vm),
+                close_state.0.load(std::sync::atomic::Ordering::SeqCst),
+            ),
+            WindowCloseAction::HideMain
+        );
+
+        set_db_setting_with_close_state_impl(&vm, Some(&close_state), "close_action", " Quit ")
+            .unwrap();
+        assert_eq!(
+            resolve_window_close_action(
+                "main",
+                Some(&vm),
+                close_state.0.load(std::sync::atomic::Ordering::SeqCst),
+            ),
+            WindowCloseAction::QuitApp
+        );
+
+        set_db_setting_with_close_state_impl(&vm, Some(&close_state), "close_action", "tray")
+            .unwrap();
+        assert_eq!(
+            resolve_window_close_action(
+                "main",
+                Some(&vm),
+                close_state.0.load(std::sync::atomic::Ordering::SeqCst),
+            ),
+            WindowCloseAction::HideMain
+        );
+
+        // Locked window quits rather than hiding to tray
+        vm.lock().unwrap();
+        assert_eq!(
+            resolve_window_close_action("main", Some(&vm), true),
+            WindowCloseAction::QuitApp
+        );
+
+        drop(vm);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

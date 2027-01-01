@@ -2507,6 +2507,7 @@ dependencies = [
  "chrono",
  "fs2",
  "futures-util",
+ "gtk",
  "interprocess",
  "keyring",
  "libc",

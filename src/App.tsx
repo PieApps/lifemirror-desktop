@@ -809,6 +809,8 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                     updateMinSubSessionDuration={settings.updateMinSubSessionDuration}
                     isAutostartEnabled={settings.isAutostartEnabled}
                     toggleAutostart={settings.toggleAutostart}
+                    minimizeToTrayOnClose={settings.minimizeToTrayOnClose}
+                    onToggleMinimizeToTrayOnClose={settings.toggleMinimizeToTrayOnClose}
                     onSupportClick={() => setIsSupportOpen(true)}
                     onDonateClick={() => setIsDonateOpen(true)}
                     initialTab={settingsDefaultTab}
