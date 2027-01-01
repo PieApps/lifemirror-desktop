@@ -829,8 +829,6 @@ function UnlockedDashboard({ vaultStatus, onVaultStatusChange }: UnlockedDashboa
                     cloudDisclosureAccepted={settings.cloudDisclosureAccepted}
                     onSaveCloudConfig={settings.saveCloudConfig}
                     onRevokeCloudAccess={settings.revokeCloudAccess}
-                    vaultStatus={vaultStatus}
-                    onVaultStatusChange={onVaultStatusChange}
                     activeIntention={focus.activeIntention}
                   />
                   </Suspense>

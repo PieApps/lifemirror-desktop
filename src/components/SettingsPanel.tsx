@@ -12,8 +12,6 @@ import { CATEGORIES, ActivityCategory, getCategoryOverrides, saveCategoryOverrid
 import { ExclusionEntry, PurgePreview, PurgeReport, JournalEntry } from "../types";
 import { normalizeDomain } from "../utils/domainRules";
 import { logger } from "../utils/logger";
-import { VaultSecuritySection } from "./VaultSecuritySection";
-import type { VaultStatus } from "../types/vault";
 
 type SettingsTab = "general" | "focus" | "ai" | "about";
 
@@ -91,8 +89,6 @@ interface SettingsPanelProps {
   cloudDisclosureAccepted?: boolean;
   onSaveCloudConfig?: (provider: "gemini" | "groq" | "openai" | "openrouter" | "custom", apiKey: string, baseUrl: string, model: string) => Promise<void>;
   onRevokeCloudAccess?: () => Promise<void>;
-  vaultStatus?: VaultStatus | null;
-  onVaultStatusChange?: (next: VaultStatus) => void;
   activeIntention?: string;
 }
 
@@ -132,8 +128,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   cloudModel = "llama-3.3-70b-versatile",
   onSaveCloudConfig,
   onRevokeCloudAccess,
-  vaultStatus,
-  onVaultStatusChange,
   activeIntention = "",
 }) => {
   const [activeTab, setActiveTab] = React.useState<SettingsTab>(initialTab);
@@ -672,7 +666,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   const tabs: Array<{ id: SettingsTab; label: string; title: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "general", label: "General", title: "General & Tracking", icon: Clock },
-    { id: "focus", label: "Privacy", title: "Privacy, Focus & Vault Lock", icon: Shield },
+    { id: "focus", label: "Privacy", title: "Privacy & Focus", icon: Shield },
     { id: "ai", label: "AI", title: "AI Engine Settings", icon: Sparkles },
     { id: "about", label: "About", title: "Support & Companion Apps", icon: BookOpen },
   ];
@@ -1121,7 +1115,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 2: PRIVACY, FOCUS & VAULT LOCK */}
+      {/* TAB 2: PRIVACY & FOCUS */}
       {activeTab === "focus" && (
         <div
           role="tabpanel"
@@ -1471,12 +1465,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             )}
           </section>
-
-          {/* 3. Vault Lock & Passphrase */}
-          <VaultSecuritySection
-            vaultStatus={vaultStatus}
-            onVaultStatusChange={onVaultStatusChange}
-          />
         </div>
       )}
 
