@@ -12,7 +12,8 @@
     "tauri:dev": "node scripts/tauri-cli.mjs dev",
     "dev:reset-data": "node scripts/reset-dev-data.mjs",
     "dev:merge-data": "node scripts/merge-prod-data.mjs",
-    "package:extension": "node scripts/package-extension.mjs"
+    "package:extension": "node scripts/package-extension.mjs",
+    "mcp:setup": "npm --prefix tools/tauri-mcp/mcp-server-ts install && npm --prefix tools/tauri-mcp/mcp-server-ts run build"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.1",

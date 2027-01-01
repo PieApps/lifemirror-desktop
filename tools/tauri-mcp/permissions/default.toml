@@ -1,0 +1,18 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Default permissions for the Tauri MCP plugin"
+permissions = [
+  "allow-click-element",
+  "allow-control-window",
+  "allow-eval-js",
+  "allow-get-element-text",
+  "allow-get-html",
+  "allow-get-title",
+  "allow-get-url",
+  "allow-list-windows",
+  "allow-ping",
+  "allow-set-element-value",
+  "allow-take-screenshot",
+  "allow-type-text"
+]

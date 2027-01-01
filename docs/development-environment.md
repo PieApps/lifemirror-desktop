@@ -134,3 +134,26 @@ Production user data in `~/.local/share/lifemirror-desktop` will remain complete
 
 - **Chrome Companion Extension**: Because Chrome connects to a single native messaging host identified by `com.lifemirror.desktop`, browser tab focus events will flow exclusively to the production instance when both are running.
 - **System Tray Icon Density**: Running multiple instances creates two system tray icons. Look for the `(Dev)` tooltip or menu entry to distinguish the development icon.
+
+---
+
+## 7. AI Editor MCP Testing Setup
+
+LifeMirror Desktop includes a vendored `tauri-plugin-mcp` server in `tools/tauri-mcp/` that lets AI editors inspect the DOM, capture screenshots, execute JavaScript, and drive UI interactions against a running dev instance.
+
+### Initial Setup (Fresh Clone)
+Build the MCP Node server dependencies once:
+```bash
+npm run mcp:setup
+```
+
+Workspace MCP configs are already provided in [`.mcp.json`](../.mcp.json) and [`.cursor/mcp.json`](../.cursor/mcp.json), connecting over `/tmp/lifemirror-mcp.sock`.
+
+### Running in Dev / Isolated Test Mode
+`npm run tauri:dev` automatically enables `--features dev-mcp` and the `dev-mcp` capability in `src-tauri/tauri.dev.conf.json`. To test against an isolated throwaway data directory:
+```bash
+export LIFEMIRROR_DATA_DIR=/tmp/lifemirror-throwaway-data
+mkdir -p "$LIFEMIRROR_DATA_DIR"
+npm run tauri:dev
+```
+Production builds (`npm run tauri build`) exclude the plugin via `#[cfg(all(debug_assertions, feature = "dev-mcp"))]` and `import.meta.env.DEV`.

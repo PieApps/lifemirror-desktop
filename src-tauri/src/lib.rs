@@ -2381,7 +2381,23 @@ pub fn run() {
         env::AppEnvironment::Testing => "com.lifemirror.desktop.test",
     };
 
-    tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(all(debug_assertions, feature = "dev-mcp"))]
+    {
+        let socket_path = std::env::var("TAURI_MCP_IPC_PATH")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/tmp/lifemirror-mcp.sock".to_string());
+        builder = builder.plugin(tauri_plugin_mcp::init_with_config(
+            tauri_plugin_mcp::PluginConfig::new("LifeMirror Desktop".to_string())
+                .start_socket_server(true)
+                .socket_path(std::path::PathBuf::from(socket_path)),
+        ));
+    }
+
+    builder
         .plugin(
             tauri_plugin_single_instance::Builder::new()
                 .dbus_id(single_instance_id)
